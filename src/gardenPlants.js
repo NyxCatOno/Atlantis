@@ -114,6 +114,7 @@ function pinnate(seed, close) {
 export function datePalm(seed) {
   const near = pinnate(seed, true);
   near.userData.distant = pinnate(seed, false);
+  near.userData.canopy = true;
   return near;
 }
 
@@ -183,5 +184,6 @@ function stem(rows, sides) {
 export function palmStem() {
   const trunk = mergeGeometries([stem(60, 26), sheaths()]);
   trunk.userData.distant = stem(27, 12);
+  trunk.userData.canopy = true;
   return trunk;
 }

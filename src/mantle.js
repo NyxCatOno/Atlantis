@@ -40,6 +40,7 @@ function mantle(variant, p) {
   silk.setIndex(triangles);
   silk.computeVertexNormals();
   silk.userData.detailDistance = 85;
+  silk.userData.statuary = true;
   const edges = lines.map((points) => {
     const border = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 45, .008, 5);
     border.userData.detailDistance = 39;

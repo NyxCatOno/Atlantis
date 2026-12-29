@@ -1,4 +1,6 @@
 import { sequence, tau, sides } from './peopleMesh.js';
+import { harborLot } from './harborLots.js';
+import landUse from './landUse.js';
 
 const { PI, sin, cos, abs, floor, hypot } = Math;
 
@@ -191,8 +193,10 @@ export default function districtLife({ path, stop, setKind }, walk) {
         const a = (i + .5) * tau / count;
         const bend = 1.84 * sin(a * 17) + 1.13 * sin(a * 9 + .73);
         const tilt = shore ? 0 : (31.28 * cos(a * 17) + 10.17 * cos(a * 9 + .73)) / radius;
-        const r = radius + (shore ? 0 : bend) + (random() - .5) * 1.22;
-        const heading = a + PI / 2 - tilt + (random() - .5) * .037;
+        const block = !shore && radius > 1369
+          ? harborLot(a, radius, span, landUse(sin(a) * radius, cos(a) * radius).street) : null;
+        const r = radius + (shore ? 0 : bend) + (block?.offset ?? 0) + (random() - .5) * 1.22;
+        const heading = a + PI / 2 - tilt + (block?.bend ?? 0) + (random() - .5) * .037;
         const x = sin(a) * r;
         const z = cos(a) * r;
         const half = span * .484;

@@ -1,7 +1,7 @@
 import { anchorages, secureBoat } from './anchorage.js';
 import { voyages } from './canal.js';
 import { followVessel, passages, sailing, mooredView } from './pilotage.js';
-import { active } from './activity.js';
+import { active, activityDensity, releaseBatch, releasePose } from './activity.js';
 import { shipSheds } from './seafront.js';
 import tieShip from './moorings.js';
 import { paintedShip, livery } from './sailmakers.js';
@@ -29,7 +29,9 @@ export function routes(seed = 6317) {
     const group = passages(r, count, lane, seed);
     group.forEach((channel,i) => {
       const a = asin(first/r) + (channel?.offset ?? 0);
-      ships.push({ a, r, speed, channel, type: i ? Math.floor(rng()*4) : lane%4 });
+      // Draw even for a close-up so later vessels keep their seeded sequence.
+      const type = i ? Math.floor(rng() * 4) : lane % 4;
+      ships.push({ a, r, speed, channel, type: channel?.fixedType ?? type });
     });
   });
   // 閒置船收帆、泊在船塢的兩道深槽內。
@@ -114,6 +116,9 @@ export default function fleet(scene, sea, seed = typeof window === 'undefined' ?
   const distant = library.map(({ low }) => makeBatch(low));
   const farBatches = library.map(({ far }) => makeBatch(far));
   const allBatches = distant.concat(farBatches);
+  const sailingBatches = [...distant.slice(0, berth), ...farBatches.slice(0, berth)];
+  let suspended = false;
+  let retainedVessel = null;
   const obj = new THREE.Object3D();
   function outfit(index, track) {
     const { type } = track;
@@ -142,14 +147,27 @@ export default function fleet(scene, sea, seed = typeof window === 'undefined' ?
     let berthDistance = 48;
     sea.berth?.set(9e4, 9e4, 0, 1);
     for (const batch of allBatches) for (const mesh of batch) mesh.count = 0;
-    const populated = cycle?.population !== 0;
-    // 最近的槳仍需要船身骨架計算水線，不能低於 62 公尺。
-    const range = Math.min(118, 65 + (camera.userData.quality?.percent ?? 100));
+    const populated = activityDensity('fleet', cycle) !== 0;
+    // 只關航行船隊時，搭船模式仍保留所在船隻。人口總數為零時維持原本的空景航線。
+    const aboard = cycle?.population === 0 ? null : passage.aboard;
+    // 停航期間下船或將總人口降到零，連原本保留的座船也一併釋放。
+    if (!populated && (!suspended || (retainedVessel != null && retainedVessel !== aboard))) {
+      for (const batch of sailingBatches) batch.forEach(releaseBatch);
+      ships.forEach((track, i) => {
+        if (track.speed && i !== aboard) track.ship?.traverse(releasePose);
+      });
+    }
+    suspended = !populated;
+    retainedVessel = populated ? null : aboard;
+    // 電影版需要 62 公尺內的船身骨架計算槳葉水線。效能版只保留船首浪及尾流，
+    // 近景以外的船帆和船身可合批繪製。
+    const fast = camera.userData.quality?.performance === true;
+    const range = fast ? 32 : Math.min(118, 65 + (camera.userData.quality?.percent ?? 100));
+    const farRange = fast ? 155 : 260;
     // 停航時只更新船塢。先隱藏上一幀的近船，避免留下船員或位置錯亂的投影。
     for (const ship of detailed) ship.visible = false;
-    (populated ? ships : docked).forEach((track, index) => {
-      const i = populated ? index : berthsByIndex[index];
-      if (track.speed && i !== passage.aboard && !active('fleet', i, cycle)) return;
+    const show = (track, i) => {
+      if (track.speed && i !== aboard && !active('fleet', i, cycle)) return;
       const { type } = track;
       const [x, z, yaw, rate, curve, opacity = 1, serial = 0] = sailing(
         track, track.passage ? seconds + passage.offset : seconds,
@@ -193,7 +211,7 @@ export default function fleet(scene, sea, seed = typeof window === 'undefined' ?
         }
       } else {
         obj.updateMatrix();
-        const tier = d > 260 ? farBatches : distant;
+        const tier = d > farRange ? farBatches : distant;
         for (const mesh of tier[variant(track)]) {
           mesh.geometry.attributes.owner.setX(mesh.count, livery(identity) + .25 * (1 - opacity));
           mesh.setMatrixAt(mesh.count, obj.matrix);
@@ -201,7 +219,12 @@ export default function fleet(scene, sea, seed = typeof window === 'undefined' ?
         }
       }
       if (track.speed && d < 390) nearest.push({ d, x, z, yaw, track, rate, curve, scale, opacity });
-    });
+    };
+    if (populated) ships.forEach(show);
+    else {
+      docked.forEach((track, index) => show(track, berthsByIndex[index]));
+      if (aboard != null && ships[aboard]?.speed) show(ships[aboard], aboard);
+    }
     for (let i = detailed.length - 1; i >= 0; i -= 1) {
       if (!detailed[i].visible) {
         root.remove(detailed[i]);
@@ -222,23 +245,29 @@ export default function fleet(scene, sea, seed = typeof window === 'undefined' ?
       }
     }
     nearest.sort((a, b) => a.d - b.d);
-    sea.wakeLimit.value = nearest[sea.wake.length]?.d ?? 390;
+    const wakeCount = fast ? 4 : sea.wake.length;
+    sea.wakeLimit.value = nearest[wakeCount]?.d ?? 390;
     sea.wake.forEach((data, i) => {
-      const wake = nearest[i];
+      const wake = i < wakeCount ? nearest[i] : null;
       if (wake) {
         const { type } = wake.track;
         const { half, long } = library[type].size;
         data.set(wake.x, wake.z, sin(wake.yaw), cos(wake.yaw));
         sea.vesselForms[i].set(half * wake.scale, long * wake.scale, wake.rate * wake.opacity, wake.curve);
-        if (sea.oars && wake.d < 62 && wake.opacity === 1) {
+        if (!fast && sea.oars && wake.d < 62 && wake.opacity === 1) {
           const { oars } = library[type].low.userData;
           oarWaterline(sea.oars[2 * i], wake.track.ship, oars[0]);
           oarWaterline(sea.oars[2 * i + 1], wake.track.ship, oars[1]);
-        } else if (sea.oars) {
-          sea.oars[2 * i].set(9e4, 9e4, 0, 0);
-          sea.oars[2 * i + 1].set(9e4, 9e4, 0, 0);
+          return;
         }
-      } else data.set(9e4, 9e4, 0, 1);
+      } else {
+        data.set(9e4, 9e4, 0, 1);
+        sea.vesselForms[i].set(0, 0, 0, 0);
+      }
+      if (sea.oars) {
+        sea.oars[2 * i].set(9e4, 9e4, 0, 0);
+        sea.oars[2 * i + 1].set(9e4, 9e4, 0, 0);
+      }
     });
   };
 }

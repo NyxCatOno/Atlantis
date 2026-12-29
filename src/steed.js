@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import equine from './equine.js';
 import face from './horseFace.js';
 import coat from './horseCoat.js';
+import hoofPath from './hoofPath.js';
 import { seeded } from './builder.js';
 import {
   workshop, sides, brass, hide, edge, iron,
@@ -16,6 +17,8 @@ const hoof = [0x504239, 0.65, 0, 8];
 const muzzle = new THREE.Color(0x292321);
 const palettes = [0x9e5432, 0x5c3828, 0xc0b6a3, 0x372821, 0xba8758, 0x7f4026];
 const templates = new Map();
+const hoofBase = 19;
+const tailTip = 23;
 let grit;
 
 // 沙地快步在著蹄位置揚起細塵。粒子和蹄印共用步幅與相位，重設時間仍然可重現。
@@ -226,9 +229,12 @@ function bindWeights(geometry) {
       const tail = z < -0.86;
       const blend = tail ? smoothstep(-z, 0.862, 1.104)
         : smoothstep(z * 0.69 + y, 1.689, 2.184);
+      const tip = tail ? smoothstep(1.31 - y, 0, .58) : 0;
       ids[k] = tail ? 2 : 1;
-      weights[k] = blend;
+      weights[k] = blend * (1 - tip);
       weights[k + 1] = 1 - blend;
+      ids[k + 2] = tailTip;
+      weights[k + 2] = blend * tip;
     } else {
       const leg = (z > 0 ? 0 : 2) + Number(x > 0);
       const top = 3 + leg * 4;
@@ -252,6 +258,15 @@ function bindWeights(geometry) {
       weights[k] = influence * (1 - blend);
       weights[k + 1] = influence * blend;
       weights[k + 2] = 1 - influence;
+      // The hoof capsule is rigid even when the pastern flexes under load.
+      if (y < .145) {
+        const rigid = craft.getZ(i) === 8 ? 1 : 1 - smoothstep(y, .071, .145);
+        ids[k + 3] = hoofBase + leg;
+        weights[k] *= 1 - rigid;
+        weights[k + 1] *= 1 - rigid;
+        weights[k + 2] *= 1 - rigid;
+        weights[k + 3] = rigid;
+      }
     }
   }
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(ids, 4));
@@ -300,68 +315,154 @@ export function horse(low) {
 }
 
 // 骨骼以馬身局部座標表示。首尾關節各自定位，兩端夾角與微量伸縮由同一矩陣解出。
-function bone(joint, y, z, endY, endZ, toY, toZ, tipY, tipZ) {
+function bone(joint, x, y, z, endY, endZ, toX, toY, toZ, tipX, tipY, tipZ, yaw = 0) {
   const dy = endY - y;
   const dz = endZ - z;
   const length = dy * dy + dz * dz;
-  const a = ((tipY - toY) * dy + (tipZ - toZ) * dz) / length;
-  const b = ((tipZ - toZ) * dy - (tipY - toY) * dz) / length;
+  const tx = tipX - toX;
+  const ty = tipY - toY;
+  const tz = tipZ - toZ;
+  // 用新的骨軸建立正交基，轉向時沿軸扭轉，避免把腿橫向剪切。
+  const plane = Math.hypot(ty, tz);
+  const span = Math.hypot(tx, plane);
+  const ny = -tz / plane;
+  const nz = ty / plane;
+  const c = cos(yaw);
+  const s = sin(yaw);
+  const xx = c * plane / span;
+  const xy = s * ny - c * nz * tx / span;
+  const xz = s * nz + c * ny * tx / span;
+  const nx = -s * plane;
+  const by = c * ny * span + s * nz * tx;
+  const bz = c * nz * span - s * ny * tx;
+  const yx = (tx * dy - nx * dz) / length;
+  const yy = (ty * dy - by * dz) / length;
+  const yz = (tz * dy - bz * dz) / length;
+  const zx = (tx * dz + nx * dy) / length;
+  const zy = (ty * dz + by * dy) / length;
+  const zz = (tz * dz + bz * dy) / length;
   joint.matrix.set(
-    1, 0, 0, 0,
-    0, a, -b, toY - a * y + b * z,
-    0, b, a, toZ - b * y - a * z,
+    xx, yx, zx, toX - xx * x - yx * y - zx * z,
+    xy, yy, zy, toY - xy * x - yy * y - zy * z,
+    xz, yz, zz, toZ - xz * x - yz * y - zz * z,
     0, 0, 0, 1,
   );
   joint.matrixWorldNeedsUpdate = true;
 }
 
-// 常步四拍，快步則以對角肢交替承重。支撐期在馬身座標中以車速反向平移，
-// 使蹄底在地面靜止，回收期用 Hermite 曲線連接兩端的速度與位置。
-function stride(joints, leg, phase, cycle, trot, rise, print) {
+// 常步四拍，快步則以對角肢交替承重。回收期用 Hermite 曲線連接兩端的速度與位置。
+function stride(joints, leg, step, cycle, trot, rise, print, detail, path, steer) {
   const fore = leg < 2;
   const stance = trot ? 0.414 : 0.601;
   const toe = fore ? 0.631 : -0.644;
-  const u = (phase + 0.5 * (leg % 2) + (fore ? 0 : (trot ? 0.5 : 0.235))) % 1;
+  const side = (leg % 2 ? 1 : -1) * (fore ? .145 : .156);
+  const offset = 0.5 * (leg % 2) + (fore ? 0 : (trot ? 0.5 : 0.235));
+  const beat = Math.floor(step + offset);
+  const u = step + offset - beat;
   const swing = Math.max(0, (u - stance) / (1 - stance));
-  const reach = cycle * (stance * 0.5 - u + swing * swing * (3 - 2 * swing));
-  const lift = sin(PI * swing) ** 2 * (trot ? 0.253 : 0.15) * (fore ? 1 : 0.82);
-  const roll = sin(PI * swing) * (0.47 + 0.62 * cos(PI * swing));
-  const footZ = toe + reach;
-  const footY = 0.069 + lift + 0.05 * roll;
-  const ankleY = footY + 0.091 * cos(roll) + 0.06 * sin(roll);
-  const ankleZ = footZ - 0.06 * cos(roll) + 0.091 * sin(roll);
+  const blend = swing * swing * (3 - 2 * swing);
+  const placement = path?.place(leg, beat - offset + stance * .5, toe, side, blend);
+  const yaw = placement?.yaw ?? 0;
+  const ca = cos(yaw);
+  const sa = sin(yaw);
+  const load = u < stance ? sin(PI * u / stance) ** 2 : 0;
+  const arc = sin(PI * swing) ** 2;
+  const recovery = cos(PI * swing);
+  const lift = arc * (trot ? .224 : .126) * (fore ? 1 : .82)
+    * (1 + detail * (fore ? .34 : -.13) * recovery);
+  // Ease into breakover, tuck the toe early, then level it before impact.
+  const roll = arc * (.39 + .94 * recovery) * (fore ? 1 : .82);
+  const c = cos(roll);
+  const s = sin(roll);
+  const footX = (placement?.x ?? side) + side * arc * Math.abs(steer) * .35;
+  const footZ = placement?.z ?? toe + cycle * (stance * 0.5 - u + blend);
+  const reach = footZ - toe;
+  const footY = .069 * c + lift + (roll > 0 ? .102 : -.056) * s;
+  const shoe = joints[hoofBase + leg];
+  const base = .069 * s + toe * c;
+  shoe.matrix.set(
+    ca, sa * s, sa * c, footX - side * ca - sa * base,
+    0, c, -s, footY - .069 * c + toe * s,
+    -sa, ca * s, ca * c, footZ + side * sa - ca * base,
+    0, 0, 0, 1,
+  );
+  shoe.matrixWorldNeedsUpdate = true;
+  // The fetlock descends and moves aft under load without pitching the shoe.
+  const flex = roll - load * detail * (trot ? .241 : .156);
+  const ankleY = footY + .091 * cos(flex) + .06 * sin(flex);
+  const pastern = -.06 * cos(flex) + .091 * sin(flex);
+  const ankleZ = footZ + ca * pastern;
+  const ankleX = footX + sa * pastern;
   const upperY = fore ? 0.958 : 0.894;
   const upperZ = fore ? 0.49 : -0.356;
-  const axisZ = upperZ + (fore ? 0.43 : 0.36) * reach + (fore ? 0 : 0.38) * lift;
-  const axisY = upperY + rise * 0.38 + (fore
+  let axisZ = upperZ + (fore ? 0.43 : 0.36) * reach + (fore ? 0 : 0.38) * lift;
+  let axisY = upperY + rise * .38 - detail * load * (trot ? .029 : .021) + (fore
     ? 0.25 * lift - 0.194 * reach * reach - 0.052 * reach
     : 0.41 * lift + 0.076 * reach);
+  let rootX = side + (fore ? .063 : -.024) * steer;
+  let axisX = rootX + .32 * (ankleX - rootX);
+  const pivotY = fore ? 1.271 : 1.334;
+  const pivotZ = fore ? .585 : -.585;
+  let rootY = pivotY + rise;
+  let rootZ = pivotZ + .15 * reach;
+  const a = fore ? .414 : .517;
+  const b = fore ? .395 : .399;
+  const upper = Math.hypot(pivotY - upperY, pivotZ - upperZ);
+  if (path) {
+    // 先讓股骨繞髖部轉動，肩胛則保留較大的滑動範圍。重心從內腿移向
+    // 外腿時，肘與膝沿球面擺動，避免只在正側面限制骨長。
+    const swingRadius = Math.hypot(axisX - rootX, axisY - rootY, axisZ - rootZ);
+    const arcWeight = (fore ? .14 : .79) * (1 - upper / swingRadius);
+    axisX += (rootX - axisX) * arcWeight;
+    axisY += (rootY - axisY) * arcWeight;
+    axisZ += (rootZ - axisZ) * arcWeight;
+    // 蹄已在地面鎖定。剩餘伸展交由身體前移與肩胛下沉吸收，接近
+    // 伸直時保留少量彎曲，避免過伸或在單幀內翻膝。
+    const span = Math.hypot(ankleX - axisX, ankleY - axisY, ankleZ - axisZ);
+    const excess = span - (a + b - .004);
+    const follow = .5 * (excess + Math.hypot(excess, .009)) / span;
+    axisX += (ankleX - axisX) * follow;
+    axisY += (ankleY - axisY) * follow;
+    axisZ += (ankleZ - axisZ) * follow;
+  }
+  const dx = ankleX - axisX;
   const dy = ankleY - axisY;
   const dz = ankleZ - axisZ;
-  const distance = Math.hypot(dy, dz);
-  const a = fore ? 0.414 : 0.517;
-  const b = fore ? 0.395 : 0.399;
+  const plane = Math.hypot(dy, dz);
+  const distance = Math.hypot(dx, plane);
   const along = (a * a - b * b + distance * distance) / (2 * distance);
-  const height = (fore ? 1 : -1) * Math.sqrt(Math.max(0, a * a - along * along));
-  const kneeY = axisY + (dy * along + dz * height) / distance;
-  const kneeZ = axisZ + (dz * along - dy * height) / distance;
+  // A soft extension limit avoids the knee snapping between bent and straight.
+  const bend = a * a - along * along;
+  const height = (fore ? 1 : -1) * Math.sqrt(.5 * (bend + Math.hypot(bend, .0018)));
+  const kneeX = axisX + dx * along / distance;
+  const kneeY = axisY + dy * along / distance + dz * height / plane;
+  const kneeZ = axisZ + dz * along / distance - dy * height / plane;
   const start = 3 + leg * 4;
   const jointY = fore ? 0.555 : 0.557;
   const jointZ = fore ? 0.584 : -0.748;
-  const pivotY = fore ? 1.271 : 1.334;
-  const pivotZ = fore ? 0.585 : -0.585;
-  bone(joints[start], pivotY, pivotZ, upperY, upperZ,
-    pivotY + rise, pivotZ + 0.15 * reach, axisY, axisZ);
-  bone(joints[start + 1], upperY, upperZ, jointY, jointZ, axisY, axisZ, kneeY, kneeZ);
-  bone(joints[start + 2], jointY, jointZ, 0.16, toe - 0.06, kneeY, kneeZ, ankleY, ankleZ);
-  bone(joints[start + 3], 0.16, toe - 0.06, 0.069, toe, ankleY, ankleZ, footY, footZ);
+  if (path || (fore && detail > 0)) {
+    const length = Math.hypot(rootX - axisX, rootY - axisY, rootZ - axisZ);
+    const glide = (path ? 1 : detail * .88) * (1 - upper / length);
+    rootX -= glide * (rootX - axisX);
+    rootY -= glide * (rootY - axisY);
+    rootZ -= glide * (rootZ - axisZ);
+  }
+  bone(joints[start], side, pivotY, pivotZ, upperY, upperZ,
+    rootX, rootY, rootZ, axisX, axisY, axisZ, yaw * .16);
+  bone(joints[start + 1], side, upperY, upperZ, jointY, jointZ,
+    axisX, axisY, axisZ, kneeX, kneeY, kneeZ, yaw * .37);
+  bone(joints[start + 2], side, jointY, jointZ, 0.16, toe - 0.06,
+    kneeX, kneeY, kneeZ, ankleX, ankleY, ankleZ, yaw * .72);
+  bone(joints[start + 3], side, 0.16, toe - 0.06, 0.069, toe,
+    ankleX, ankleY, ankleZ, footX, footY, footZ, yaw);
+  print.x = footX;
   print.z = footZ;
-  print.scale = 1 - smoothstep(lift, 0.01, 0.177);
+  print.scale = (1 - smoothstep(lift, .01, .177)) * (.91 + .12 * load);
 }
 
-export default function steed(seed, trot, contact, shadow) {
+export default function steed(seed, trot, contact, shadow, route) {
   const group = new THREE.Group();
-  const joints = Array.from({ length: 19 }, () => {
+  const joints = Array.from({ length: tailTip + 1 }, () => {
     const joint = new THREE.Bone();
     joint.matrixAutoUpdate = false;
     return joint;
@@ -383,35 +484,66 @@ export default function steed(seed, trot, contact, shadow) {
   contact(group, 0, 0.08, 1.6, 3.36);
   const eye = new THREE.Matrix4();
   const bit = new THREE.Vector3(0, 1.615, 1.245);
+  const rings = sides.map(() => new THREE.Vector3());
   const cycle = (trot ? 2.19 : 1.447) + 0.023 * (seed % 5);
+  const path = route && hoofPath(route, cycle, group, seed * .147);
   const spray = trot ? sand(cycle) : null;
   if (spray) group.add(spray);
-  function animate(distance, high, cast) {
+  function animate(distance, high, cast, detail = Number(high), x, z, yaw) {
     mesh.geometry = horse(!high);
     projected.visible = cast;
-    const phase = (distance / cycle + seed * 0.147) % 1;
+    const step = path ? path.begin(distance, x, z, yaw) : distance / cycle;
+    const steer = path?.steering(distance) ?? 0;
+    const strideStep = step + seed * .147;
+    const phase = strideStep - Math.floor(strideStep);
     if (spray) {
       spray.visible = cast;
       spray.material.uniforms.stridePhase.value = phase;
     }
     const time = phase * tau;
-    const rise = (trot ? 0.045 : 0.015) * cos(time * 2 + 0.19);
-    const sway = 0.014 * sin(time);
-    const nod = 0.025 + (trot ? 0.043 : 0.069) * sin(time * 2 - 0.4);
-    joints[0].matrix.makeTranslation(sway, rise, 0);
+    // Weight passes over the planted foreleg. At a walk the pelvis is
+    // almost a quarter stride ahead of the shoulder; the trot is diagonal.
+    const breath = sin(distance * .887 + seed * 3.61);
+    const rise = (trot ? .045 : .015) * cos(time * 2 + .19)
+      + detail * (.004 * breath - .006 * cos(4 * time - .88));
+    const bank = detail * (trot ? .023 : .044) * sin(time - .32) - .063 * steer;
+    const pitch = detail * (trot ? .018 : .032) * sin(2 * time + .63);
+    const sway = .014 * sin(time) - detail * .028 * sin(time - .62) + .021 * steer;
+    const nod = .025 + (trot ? .043 : .069) * sin(time * 2 - .4)
+      + detail * (.022 * breath + .016 * sin(time * 4 - .99));
+    joints[0].matrix.makeTranslation(sway, 1.24 + rise, 0)
+      .multiply(eye.makeRotationY(.076 * steer))
+      .multiply(eye.makeRotationZ(bank)).multiply(eye.makeRotationX(pitch))
+      .multiply(eye.makeTranslation(0, -1.24, 0));
     joints[0].matrixWorldNeedsUpdate = true;
-    const look = 0.047 * sin(distance * 0.86 + seed) + 0.035 * sin(time);
-    joints[1].matrix.makeTranslation(sway, 1.35 + rise, 0.45)
-      .multiply(eye.makeRotationY(look)).multiply(eye.makeRotationX(nod))
+    const look = 0.047 * sin(distance * 0.86 + seed) + 0.035 * sin(time) + .246 * steer;
+    joints[1].matrix.copy(joints[0].matrix).multiply(eye.makeTranslation(0, 1.35, .45))
+      .multiply(eye.makeRotationY(look)).multiply(eye.makeRotationX(nod - pitch * .74))
+      .multiply(eye.makeRotationZ(-bank * .67))
       .multiply(eye.makeTranslation(0, -1.35, -0.45));
     joints[1].matrixWorldNeedsUpdate = true;
     bit.set(0, 1.615, 1.245).applyMatrix4(joints[1].matrix);
-    joints[2].matrix.makeTranslation(sway, 1.38 + rise, -0.825)
+    for (let i = 0; i < 2; i += 1) {
+      rings[i].set(.095 * sides[i], 1.615, 1.225).applyMatrix4(joints[1].matrix);
+    }
+    joints[2].matrix.copy(joints[0].matrix).multiply(eye.makeTranslation(0, 1.38, -.825))
       .multiply(eye.makeRotationX(0.09 + sin(time + 0.48) * 0.063))
       .multiply(eye.makeRotationZ(0.131 * sin(time + 1) + 0.065 * sin(distance * 2.1)))
       .multiply(eye.makeTranslation(0, -1.38, 0.825));
     joints[2].matrixWorldNeedsUpdate = true;
-    for (let i = 0; i < 4; i += 1) stride(joints, i, phase, cycle, trot, rise, prints[i]);
+    const flick = smoothstep(sin(distance * .741 + seed * 1.93), .58, 1);
+    joints[tailTip].matrix.copy(joints[2].matrix)
+      .multiply(eye.makeTranslation(0, 1.15, -1.01))
+      .multiply(eye.makeRotationZ(detail * (.082 * sin(time - .66) + .36 * flick * sin(distance * 4.3))))
+      .multiply(eye.makeRotationX(detail * (.06 * sin(time * 2 - .48) + .13 * flick)))
+      .multiply(eye.makeTranslation(0, -1.15, 1.01));
+    joints[tailTip].matrixWorldNeedsUpdate = true;
+    for (let i = 0; i < 4; i += 1) {
+      const side = i % 2 ? 1 : -1;
+      const shoulder = rise - (i < 2 ? .585 : -.585) * pitch + side * .156 * bank;
+      stride(joints, i, strideStep, cycle, trot, shoulder, prints[i], detail, path, steer);
+    }
+    return steer;
   }
-  return { group, bit, animate };
+  return { group, bit, rings, animate };
 }

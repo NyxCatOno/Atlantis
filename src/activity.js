@@ -1,4 +1,4 @@
-// 一天壓縮為 120 秒。每種活動依序列出最早抵達、到齊、開始離場及最後離開。
+// 以城內鐘點排程。每種活動依序列出最早抵達、到齊、開始離場及最後離開。
 // 看台與環場步道先於競車開放，散場則在最後的車隊離開以後。
 const schedules = {
   freight: [4.35, 8.55, 16.6, 20.8],
@@ -39,8 +39,34 @@ export function presence(kind, seed, cycle) {
   return t * t * (3 - 2 * t);
 }
 
+// 駕駛和水手隨所乘交通工具，行人、碼頭居民與看台觀眾共用人潮倍率。
+// 早期呼叫者只提供 population，缺省時沿用各自原有的預設值。
+export function activityDensity(kind, cycle) {
+  if (kind === 'fleet') return cycle?.ships ?? cycle?.population;
+  if (kind === 'freight' || kind === 'racing') return cycle?.carriages ?? cycle?.population;
+  return cycle?.people ?? cycle?.population;
+}
+
 export function active(kind, seed, cycle) {
-  return inPopulation(seed, cycle?.population) && presence(kind, seed, cycle) > 0;
+  const density = activityDensity(kind, cycle);
+  // 少量車馬時保留兩個跟拍機位的主車，行人避讓也使用這份清單。
+  const leadCart = cycle?.performance
+    && ((kind === 'freight' && seed === 0) || (kind === 'racing' && seed === 51));
+  const tracked = density > 0 && (leadCart || cycle?.featured?.[kind] === seed);
+  return (tracked || inPopulation(seed, density)) && presence(kind, seed, cycle) > 0;
+}
+
+// 僅用於有獨立幾何的動態實例批次。保留 CPU 陣列和共用材質，恢復時由
+// Three.js 上傳已重新填好的資料。instanceMatrix 與 geometry 各自負責釋放。
+export function releaseBatch(mesh) {
+  mesh.count = 0;
+  mesh.visible = false;
+  mesh.dispose();
+  mesh.geometry.dispose();
+}
+
+export function releasePose(mesh) {
+  if (mesh.isSkinnedMesh) mesh.skeleton.dispose();
 }
 
 // 過渡中的人物依螢幕座標抖色，保留深度寫入，不需要重新排序半透明物件。

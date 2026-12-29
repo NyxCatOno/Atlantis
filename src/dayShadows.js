@@ -354,7 +354,27 @@ export default function dayShadows(renderer, scene, sun, mobile) {
     sun.position.copy(target).addScaledVector(direction, 2500);
   }
 
+  // 水下也會綁定比較取樣器。停用後只保留一格合法的深度紋理，
+  // 將動態權重歸零，重啟時強制刷新兩層靜態投影。
+  let fallback;
+  function suspend() {
+    if (fallback && uniforms.solarAtlas.value === fallback) return;
+    if (!fallback) {
+      fallback = new THREE.DepthTexture(1, 1);
+      fallback.compareFunction = THREE.LessEqualCompare;
+      fallback.needsUpdate = true;
+    }
+    uniforms.solarAtlas.value = fallback;
+    atlas.dispose();
+    live.length = 0;
+    blend.set(0, 0, 0);
+    harborBlend.x = 0;
+    lastResolution = 0;
+    lastWidth = 0;
+  }
+
   function draw(camera, direction) {
+    uniforms.solarAtlas.value = texture;
     collectCasters(roots, camera, casters, receive);
     const { y } = camera.position;
     const air = smoothstep(y, 64, 108);
@@ -443,5 +463,5 @@ export default function dayShadows(renderer, scene, sun, mobile) {
       renderer.shadowMap.needsUpdate = pending;
     }
   }
-  return { advance, draw, uniforms };
+  return { advance, draw, suspend, uniforms };
 }

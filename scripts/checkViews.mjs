@@ -26,6 +26,7 @@ async function sweep(width, height, hour, density, indices) {
   });
   const url = new URL(base);
   url.search = new URLSearchParams({ view: 1, hour, hold: 1, population: density, quality: mobile ? 0 : 100 });
+  if (process.env.MODE === 'performance') url.searchParams.set('mode', 'performance');
   await page.goto(url.href);
   await page.waitForFunction(() => document.getElementById('status').hidden
     || !document.querySelector('#status button').hidden, null, { timeout: 90000 });
@@ -54,7 +55,8 @@ async function sweep(width, height, hour, density, indices) {
     await page.screenshot({ path: process.env.SHOTS + '/github-' + width + '.jpg', quality: 94 });
   }
   if (compact) await page.click('#close');
-  const checks = await page.evaluate(async (views) => {
+  const horizonView = places.findIndex(({ english }) => english === 'Olive Grove and Mountains') + 1;
+  const checks = await page.evaluate(async ({ views, horizon }) => {
     const source = document.getElementById('world');
     const list = document.getElementById('menu').children;
     const gl = source.getContext('webgl2');
@@ -82,13 +84,24 @@ async function sweep(width, height, hour, density, indices) {
       const n = data.length / 4;
       const mean = total / n;
       const deviation = Math.sqrt(Math.max(0, squares / n - mean * mean));
+      // 此機位右上角是遠平面。只測日間橫幅，避免重演半解析度 AO 壓黑天空。
+      if (id === horizon) {
+        let sky = 0;
+        for (let y = 1; y <= 4; y += 1) {
+          for (let x = 52; x < 62; x += 1) {
+            const i = (y * check.width + x) * 4;
+            sky += .21 * data[i] + .72 * data[i + 1] + .07 * data[i + 2];
+          }
+        }
+        if (sky / 40 < 150) throw new Error(`Daylight sky too dark in view ${id}: ${sky / 40}`);
+      }
       results.push({
         id, mean, deviation, error: gl.getError(), lost: gl.isContextLost(),
         selected: item.getAttribute('aria-current') === 'true',
       });
     }
     return results;
-  }, indices);
+  }, { views: indices, horizon: !mobile && hour === 10 ? horizonView : 0 });
   const failed = checks.filter((v) => v.lost || v.error || !v.selected || v.deviation < .65);
   const lowest = checks.reduce((a, b) => (a.deviation < b.deviation ? a : b));
   console.log({ width, height, hour, density, views: checks.length, lowest, failed });

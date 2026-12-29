@@ -10,29 +10,50 @@ function wornBlock(variant, far) {
   const uv = [];
   const axis = [0, .005, .018, .089, .21, .34, .5, .63, .75, .87, .97, .994, 1];
   const hollows = Array.from({ length: 3 }, () => [rng(), .028 + rng()*.26, rng()*.047]);
-  const breaks = Array.from({ length: 2 }, () => [rng(), rng()*.053]);
+  // 只在破口邊緣加密截面，避免寬闊踏面跟著崩角一起下陷。
+  const scars = [[.31], [.125, .62], [.75], [.414, .905]];
+  const breaks = scars[variant].map((center) => {
+    const radius = .016 + rng() * .024;
+    const depth = .077 + rng() * .107;
+    const stations = [center - radius, center - radius * .32, center + radius * .13,
+      center + radius * .64, center + radius];
+    for (const s of stations) {
+      if (axis.every((u) => Math.abs(u - s) > .003)) axis.push(s);
+    }
+    return { center, radius, depth };
+  });
+  axis.sort((a, b) => a - b);
   function ring(u, index) {
     const t = Math.min(u, 1-u);
     const end = 1 - THREE.MathUtils.smoothstep(t, 0, .012);
     const wear = hollows.reduce((d, [x, w, h]) => d + h * Math.exp(-(((u-x)/w) ** 2)), 0);
-    const chip = breaks.reduce((d, [x, h]) => d + h * Math.exp(-(((u-x)/.047) ** 2)), 0);
+    const chip = breaks.reduce((d, { center, radius, depth }) => {
+      const side = (u - center) / radius;
+      return d + depth * Math.max(0, Math.min(1, 1.51 * (1 + side), 1.19 * (1 - side)));
+    }, 0);
     const fault = end*(.033+.089*rng()) + chip;
     const drop = wear + .74*fault + rng()*.008;
     const pitch = .5-drop;
-    const front = .5 - fault*.44 - wear*.12 - .01*rng();
-    const jog = (u-.5)*(1-end*(.002+.011*rng()));
+    // 破口止於鼻端。踢面恢復原石位置，不讓局部缺口拉成整道凹槽。
+    const front = .5 - wear*.12 - .005*rng();
+    const nose = front - fault*.24;
+    const jog = (u-.5)*(1-end*(.001+.005*rng()));
     // 依序沿後緣、踏面、圓磨的鼻端、立面回到底面。
     const row = [
-      [-.5, -.5], [.456, -.5], [.493-end*.02, -.496],
+      [-.548, -.5], [.456, -.5], [.493-end*.02, -.496],
       [.498-end*.024,-.477],[.5-end*.039,-.31],
-      [.5-.21*drop, .174], [pitch+.016, front-.058-.35*fault],
-      [pitch, front-.022-fault*.16], [pitch-.035-fault*.32, front-.004],
-      [pitch-.118-fault*.57, front], [-.39, front], [-.48, front-.014], [-.5, front-.024], [-.5, front-.05],
+      [.5-.21*drop, .174], [pitch+.016, nose-.058-.35*fault],
+      [pitch, nose-.022-fault*.16], [pitch-.035-fault*.32, nose-.004],
+      // 立面下沿伸進下一階約 8 mm，壓住石料的高差與後緣倒角。
+      [pitch-.118-fault*.57, front], [-.39, front], [-.48, front-.006],
+      [-.548, front-.009],
     ];
     const n = row.length;
     for (const [j, [y,z]] of row.entries()) {
       points.push(jog, Math.min(.5,y), z);
-      uv.push(u, j/n);
+      // 沿用切石材質的 vBreak，把崩裂斷面位置帶給法線與積塵，無須新屬性。
+      const fracture = j >= 6 && j <= 8 ? Math.min(1, fault * 5.7) : 0;
+      uv.push(-3 - fracture, j/n);
       const k = index*n+j;
       const next = index*n+((j+1)%n);
       if (index) triangles.push(k-n, next-n, k, k, next-n, next);

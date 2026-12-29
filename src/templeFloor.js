@@ -166,6 +166,7 @@ function mosaic(b, pattern, round) {
   const stone = b.mats.marble;
   const material = stone.clone();
   material.name = '石嵌飾';
+  material.userData.inlayPattern = pattern;
   material.roughness = 0.32;
   material.customProgramCacheKey = () => (round ? 'hall-palm' : 'hall-braid');
   material.onBeforeCompile = (shader) => {

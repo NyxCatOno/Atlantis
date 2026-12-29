@@ -52,13 +52,28 @@ export const limework = `
     float dab = length(max(stroke,.0))+min(.0,max(stroke.x,stroke.y))-.127
       +1.48*rough+.034*(grain.x-.26);
     float fresh = (1.-smoothstep(-.053,.049+pixel,dab))*smoothstep(.61,.84,loose);
-    float decay = max(.0,1.-length(fromJamb/vec2(.43,.57)));
-    float exposed = .64*decay+.31*rain+.57*salts-3.3*rough
+    // Cracks leave the loaded corner of the sill. At a door they climb
+    // from the threshold instead. Taper their width and coverage separately
+    // so that coarse pixels retain the larger flakes, not a thick black line.
+    float travel = mix(-q.y,q.y,door);
+    float fault = side-halfSpan-(.53-.76*phase)*travel;
+    fault += (.58*grain.b-.43*grain.r-.04)+.24*rough;
+    fault += (.22-.37*loose)*max(.0,travel-.23);
+    float reachEnd = .39+.51*phase;
+    float trace = smoothstep(.01,.13,travel)*(1.-smoothstep(.23,reachEnd,travel));
+    float shear = trace*smoothstep(.28,.69,phase)*(1.-fresh);
+    float splitEdge = abs(fault) + .004*travel;
+    float fissure = shear*(1.-smoothstep(.002,.007+pixel,splitEdge))
+      *(1.-smoothstep(.004,.039,pixel));
+    float flaking = shear*(1.-smoothstep(.014,.126+pixel,splitEdge+1.35*rough));
+    float decay = max(.0,1.-length(fromJamb/vec2(.33+.28*phase,.42+.37*loose)));
+    float exposed = .73*decay+.24*flaking+.27*rain+.57*salts-3.3*rough
       +.27*(1.-smoothstep(-.08,.34,tide))+.12*phase;
-    float loss = smoothstep(.65,.78,exposed)*(1.-fresh);
+    float loss = max(.49*fissure,smoothstep(.65,.79+pixel,exposed)*(1.-fresh));
     float curl = (1.-smoothstep(.024,.115+pixel,abs(exposed-.69)))*(1.-fresh)
       +.61*salts+.44*(1.-smoothstep(.004,.021+pixel,abs(dab)))*fresh;
-    return vec4(loss,fresh,rain,curl);
+    float seep = rain*(.49+.53*phase)+.38*flaking+.86*fissure;
+    return vec4(loss,fresh,min(1.24,seep),curl*(1.-fissure));
   }
 
   vec3 limeColor(vec3 coat, vec4 state, float grain) {

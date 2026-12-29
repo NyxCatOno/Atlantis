@@ -3,6 +3,12 @@ export const breakwater = {
   centerX: 148, fromZ: 6355, toZ: 6465, width: 11.5, headZ: 6456, radius: 10,
 };
 
+// 水下網格、游泳碰撞與水面透光共用此縱剖面，單位為場景公尺。
+export const channelBed = {
+  depth: 11.8, bankRise: 2.63, bankWidth: 27, scour: .84, halfRun: 18,
+  bend: 1.7, frequency: .021,
+};
+
 // 岸臺首尾各留出一段供船靠岸，兩側錯開，以免對向船舶同時進出。
 export const landings = [
   [1, 1455], [-1, 1548], [1, 1628], [-1, 1748],

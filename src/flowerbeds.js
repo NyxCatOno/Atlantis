@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import clearBrazierLeaves from './brazierClearance.js';
 import { seeded } from './builder.js';
 import { husk } from './botany.js';
+import { releasePlants } from './groundCover.js';
 import petals from './petalSurface.js';
 import { overhang, undergrowth, wildflowers } from './wildflowers.js';
 
@@ -176,14 +177,22 @@ export default function flowerbeds(herbs) {
     let field = 0;
     let lastQuality = -1;
     let lastSealed = false;
+    let lastFlora;
     return (camera) => {
+      const { flora, percent } = camera.userData.quality ?? {};
+      if (flora === 0) {
+        if (lastFlora !== 0) releasePlants(root);
+        lastFlora = flora;
+        return;
+      }
       const eye = camera.position;
-      const quality = camera.userData.quality?.percent ?? 50;
+      const quality = flora ?? percent ?? 50;
       const sealed = Boolean(camera.userData.templeSealed);
       camera.getWorldDirection(facing);
-      if (last.distanceToSquared(eye) < .021 && Math.abs(camera.fov - field) < 2
+      if (lastFlora === flora && last.distanceToSquared(eye) < .021 && Math.abs(camera.fov - field) < 2
         && previous.dot(facing) > .997 && quality === lastQuality && sealed === lastSealed) return;
       lastQuality = quality;
+      lastFlora = flora;
       lastSealed = sealed;
       last.copy(eye);
       previous.copy(facing);
@@ -203,9 +212,10 @@ export default function flowerbeds(herbs) {
       }
       draws.forEach((mesh) => { mesh.count = 0; });
       const budget = quality < 50 ? 0 : Math.min(maxDetail, quality === 100 ? 18 : 10);
+      const reach = flora === 50 ? .72 : 1;
       close.length = 0;
       for (const { u, v, entries } of cells.values()) {
-        if ((u - eye.x) ** 2 + (v - eye.z) ** 2 > 248 ** 2) continue;
+        if ((u - eye.x) ** 2 + (v - eye.z) ** 2 > (232 * reach + 16) ** 2) continue;
         // 整格位於視錐外側時直接跳過，保留鄰近相機的格以承接腳邊投影。
         if ((u - eye.x) ** 2 + (v - eye.z) ** 2 > 24 ** 2) {
           pt.set(u, eye.y, v);
@@ -219,7 +229,7 @@ export default function flowerbeds(herbs) {
           const sq = dx * dx + dy * dy + dz * dz;
           const flower = p.variety < 8;
           if (p.variety === 12 && sq > 24 * 24) continue;
-          if (sq > (flower ? 66 : 232) ** 2) continue;
+          if (sq > ((flower ? 66 : 232) * reach) ** 2) continue;
           const forward = dx * facing.x + dy * facing.y + dz * facing.z;
           // 近處保留全方位投影與腳邊花草，8 公尺外按實際視錐剔除畫面外植株。
           if (sq > 64) {

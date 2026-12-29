@@ -16,7 +16,9 @@ export const cuttingPlane = `
   vec3 stock = position * size;
   vec3 grainAxis = abs(normal);
   if (craft == 15.) {
-    vStock = vec4(stock.xz,.5-abs(position.x),position.y);
+    // 留下實際半寬，在片段才取絕對值。方石四角的邊距均為零，不可內插。
+    // z 用負值，與木料、牆面投影的正值識別碼分開。
+    vStock = vec4(stock.xz,-.5*size.x,position.y);
   } else if (craft == 14.) {
     vStock = vec4(stock.xz,0.,position.y);
   } else if (craft == 11.) {
@@ -110,19 +112,33 @@ export const handFinish = `
       finishRoughness = marble * (.085*vein - .036 + .08*crystal);
       if (craft == 15.) {
         // 石縫、踢面根部和兩端積下砂土。往來踏亮的前緣反射更集中。
-        vec2 face = vec2(vStock.x,vStock.y+vStock.w*.11);
+        vec2 face = vec2(vStock.x,vStock.y+vStock.w*.168);
         vec3 grit = texture2D(displacement,face*3.83+vSalt.yx).rgb;
-        float crevice = min(vStock.z*1.8,min(vStock.y+.2,(vStock.w+.5)*.16));
-        float sand = 1.-smoothstep(.002,.046,crevice+.026*(grit.b-.5));
+        float endGap = max(0.,-vStock.z-abs(vStock.x));
+        float crevice = min(endGap,min(vStock.y+.2,(vStock.w+.5)*.168));
+        float sand = 1.-smoothstep(.003,.051,crevice+.041*(grit.b-.5)+.009*pores);
         float nose = smoothstep(.08,.18,vStock.y)*smoothstep(.21,.49,vStock.w);
-        float dark = smoothstep(.12,.87,grit.b)*sand;
+        float dark = (.27+.73*smoothstep(.26,.76,grit.b))*sand;
         float scrape = smoothstep(.34,.74,grit.g);
-        float shine = (1.-sand)*(.58+.42*scrape)*nose;
+        float shine = (1.-sand)*(.38+.62*scrape)*nose*(1.-chips);
         float gritLight = (grit.b-.5)*closeUp;
-        diffuseColor.rgb *= 1.+nearCraft*(.054*shine-.41*dark+.16*gritLight);
-        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.192,.134,.083),nearCraft*.24*sand);
-        finishHeight += .00034*gritLight + .00079*dark;
-        finishRoughness += .13*sand-.17*shine;
+        // 少數石材從鼻端一側開細縫。將立面沿鼻端展開，讓裂隙連到踏面。
+        float splitSide = sign(vSalt.x-.5);
+        float origin = (.14+.61*vSalt.y)*vStock.z*splitSide;
+        float turn = .207-vStock.y + (.5-vStock.w)*.168;
+        float run = face.x-origin + (.7*vSalt.y-.48)*turn;
+        run += .015*(grit.b-.5)+.011*(grit.r-.5)+.0024*pores;
+        float pixel = max(.0005,fwidth(face.x)+.35*fwidth(face.y));
+        float fracture = (1.-smoothstep(.0006,.0029+pixel,abs(run)))
+          * (1.-smoothstep(.003,.017,pixel)) * smoothstep(.29,.43,abs(vSalt.x-.5))
+          * (1.-smoothstep(.044,.146+.08*vSalt.y,turn));
+        float opened = smoothstep(.35,.89,chips+.61*gritLight);
+        vec3 stoneTint = (vSalt.y-.5)*vec3(.139,.177,.221);
+        diffuseColor.rgb *= 1.+nearCraft*(stoneTint+.072*shine-.42*dark+.26*gritLight-.51*fracture);
+        vec3 soil = vec3(.147,.093,.057)*(.79+.48*grit.b);
+        diffuseColor.rgb = mix(diffuseColor.rgb,soil,nearCraft*(.31*sand+.21*opened));
+        finishHeight += .00042*gritLight + .00085*dark - .0017*fracture - .0012*opened;
+        finishRoughness += .17*sand-.21*shine+.13*opened+.08*fracture;
       }
     } else if (craft == 11.) {
       // 三股麻纜。沿弧長每隔固定距離絞合，濕纖維顏色較深。

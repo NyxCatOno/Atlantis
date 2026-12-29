@@ -210,6 +210,7 @@ function form(olive, rng, broad = false) {
   }
   const close = mergeGeometries(wood);
   close.userData.distant = mergeGeometries(far);
+  close.userData.canopy = true;
   return [close, canopy(sprays, olive ? 'olive' : 'cypress')];
 }
 
@@ -282,9 +283,15 @@ export function streetOlives(scene, source) {
   }
   centre.divideScalar(count);
   parts.forEach((mesh) => mesh.computeBoundingSphere());
-  return (eye) => {
-    const close = centre.distanceToSquared(eye) < 91 ** 2;
-    parts.forEach((mesh) => { mesh.visible = close; });
+  return (eye, enabled = true) => {
+    const close = enabled && centre.distanceToSquared(eye) < 91 ** 2;
+    parts.forEach((mesh) => {
+      mesh.visible = close;
+      if (!enabled) {
+        mesh.dispose();
+        mesh.geometry.dispose();
+      }
+    });
     // Suppress the proxy in the depth pass as well as the color pass.
     source.count = close ? 0 : count;
   };

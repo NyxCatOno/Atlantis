@@ -143,7 +143,8 @@ export function rig(geometry, material) {
     joint(off + 3, 0, -0.286, 0);
   });
   joint(2, 0, 0.109, 0.073);
-  joint(2, 0, 0.04, 0.067);
+  // 顎關節向耳側後移，張口時頦部繞顳顎關節向下後方轉。
+  joint(2, 0, 0.061, 0.02);
   joint(12, 0, -0.339, 0);
   person.bind(new THREE.Skeleton(bones));
   person.frustumCulled = false;

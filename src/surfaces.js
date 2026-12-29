@@ -114,6 +114,10 @@ export const fragment = `
   // 每件石材或木件有獨立的截取位置，地面維持連續的紋理。
   #ifdef STREET_PAVING
   if(surface.x > 0. && w.y>.98 && closeUp>.01) p.xz = recess(p.xz,toEye/range,closeUp);
+  // 石板的一條接縫小於像素後，同一塊掃描的明暗仍會每隔數公尺重複。
+  // 依實際投影寬度同時收斂顏色、凹陷、粗糙度和法線，保留港區與商路的分布。
+  float pixelSpan = max(length(dFdx(vStone.xz)),length(dFdy(vStone.xz)));
+  float farPaving = smoothstep(.085,.43,pixelSpan)*smoothstep(46.,162.,range)*w.y;
   #else
   p += vSalt.xyx * vec3(.83,.66,.57);
   #endif
@@ -136,6 +140,12 @@ export const fragment = `
   }
   #else
   albedo = flatCut ? texture2D(map,cutTex).rgb : projectStone(map,p,w);
+  #endif
+  #ifdef STREET_PAVING
+  if (farPaving > .001) {
+    vec3 average = textureLod(map,vec2(.5),12.).rgb;
+    albedo = mix(albedo,average*clamp(.88+.86*dust,.85,1.18),farPaving);
+  }
   #endif
   float value = dot(albedo,vec3(.30,.54,.16))*finish.y;
   vec3 stained = mix(vec3(value),albedo*finish.y,.23);
@@ -163,6 +173,9 @@ export const fragment = `
   vec3 orm = vec3(1.,.74,0.);
   if(surface.y>.5) {
     orm = flatCut ? texture2D(cavities,cutTex).rgb : projectStone(cavities,p,w);
+    #ifdef STREET_PAVING
+      orm = mix(orm,vec3(.966,.77,0.),farPaving);
+    #endif
     diffuseColor.rgb *= mix(.36,1.02,orm.r*orm.r);
   }
   // 受踩踏的淺色石板與暗色接縫。
@@ -252,7 +265,7 @@ export const fragment = `
   #ifdef STREET_PAVING
   if(surface.x>0.) {
     float h = texture2D(displacement,p.xz).r;
-    float grime = smoothstep(.04,.48,.52-h);
+    float grime = mix(smoothstep(.04,.48,.52-h),.09,farPaving);
     diffuseColor.rgb *= (.8 + .19*value + .16*salt) * (1.-.48*grime);
     diffuseColor.rgb *= mix(vec3(.82,.81,.78),vec3(1.08,1.,.93),smoothstep(.09,.24,dust));
   }
@@ -292,6 +305,9 @@ export const relief = `
   bevelN = addRelief(bevelN,vStone,raised,proximity*(rough+substrate.y*.35));
   float flank = 1. + chips * proximity;
   vec3 relief = bumpWorld * finish.w + detail*(.18*closeUp*min(1.,finish.w*1.8));
+  #ifdef STREET_PAVING
+    relief *= 1.-farPaving;
+  #endif
   normal = normalize(mat3(viewMatrix) * (bevelN + relief*flank));
   #ifdef STREET_PAVING
   float polish = surface.x>0. ? .26*clamp(.67 + (dust-.13)*2. - cover*.37,0.,1.) : 0.;

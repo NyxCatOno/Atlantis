@@ -5,6 +5,7 @@ import { Figure, rig, sides } from './peopleMesh.js';
 import { portrait, skin } from './people.js';
 import { gripOrigin, reins } from './reinHands.js';
 import streetSandals from './streetSandals.js';
+import { eyelidAngle } from './eyeMotion.js';
 
 const { cos, sin, acos, atan2, hypot, PI } = Math;
 const wardrobe = new WeakMap();
@@ -124,23 +125,27 @@ export default function charioteer(seed, trot, library, lap, group, far) {
   brace(bones, trot);
   const hands = sides.map(() => new THREE.Vector3());
   const rest = sides.map((s, i) => gripOrigin(s).applyMatrix4(high.skeleton.boneInverses[7 + i * 5]));
-  function drive(distance, range) {
+  function drive(distance, range, team, detail = 0, steer = 0) {
     const sway = sin(distance * 4.4 + seed);
     const shock = sin(distance * 8.39 - .6);
-    far.rotation.set(.021 * shock, 0, .018 * sway);
+    far.rotation.set(.021 * shock, .13 * steer, .018 * sway - .06 * steer);
     if (range > 25) return;
     const t = distance * (trot ? .37 : .77) + seed;
-    const tilt = .016 * sway;
+    const tilt = .016 * sway - .062 * steer;
     const glance = sin(t * .84);
-    bones[1].rotation.set((trot ? .137 : .073) + .018 * shock, .021 * glance, tilt);
-    bones[2].rotation.set((trot ? -.093 : -.047) - .021 * shock, .12 * glance, -.58 * tilt);
-    bones[13].rotation.x = .353 * (1 - THREE.MathUtils.smoothstep(t % 3.537, .02, .137));
+    bones[1].rotation.set((trot ? .137 : .073) + .018 * shock, .021 * glance + .146 * steer, tilt);
+    bones[2].rotation.set((trot ? -.093 : -.047) - .021 * shock,
+      .12 * glance + .33 * steer, -.58 * tilt);
+    bones[13].rotation.x = eyelidAngle(t, seed, style.type);
     looks.fold.set(t, .16);
     looks.gaze.set(.088 * cos(t * .67), -.057 + .047 * sin(t));
     looks.expression.set(-.21, -.34, .005 * glance);
     sides.forEach((s, i) => {
       const id = 6 + 5 * i;
-      const pull = .039 * sin(t * 1.8 + i * 3.14);
+      // 雙馬競車分手控馬，貨車的雙手各跟隨同一匹馬的一側銜鐵。
+      const ring = team?.[trot ? i : 0].rings[i];
+      const give = ring ? detail * ((ring.z - 1.225) * .67 - (ring.y - 1.615) * .35) : 0;
+      const pull = .039 * sin(t * 1.8 + i * 3.14) - give + s * .112 * steer;
       bones[id].rotation.set(-.168 + pull, -.039 * s, .143 * s);
       bones[id + 1].rotation.set(-1.916 - pull - .034 * shock, .026 * s, -.101 * s, 'YXZ');
       const hand = hands[i].copy(rest[i]);

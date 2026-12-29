@@ -92,6 +92,7 @@ function pleats(b, cast, jade) {
   cloth.setIndex(indices);
   cloth.computeVertexNormals();
   cloth.userData.detailDistance = 158;
+  cloth.userData.statuary = true;
   b.add(cast, cloth);
   [0, 3, 6, 59, 62].forEach((j) => {
     const hem = new THREE.CatmullRomCurve3(rings[j], true);
@@ -105,6 +106,7 @@ function pleats(b, cast, jade) {
 
 export function poseidon(b, statue) {
   statue.userData.detailDistance = 157;
+  statue.userData.statuary = true;
   const body = treasury(b.mats.gold, 'colossus');
   body.name = 'chryselephantine';
   body.vertexColors = true;

@@ -39,9 +39,14 @@ function bounds(values, limit) {
   return [(start + end) / 2, (end - start) / 2];
 }
 
-export function streetBed(b, trees, width, x, z, yaw) {
+export function streetBed(b, trees, width, x, z, yaw, unedged = false) {
   const [u, w] = bounds(trees.map((tree) => tree[0]), width);
   const [v, d] = bounds(trees.map((tree) => tree[1]), 18.7);
+  if (!b.streetBeds) b.streetBeds = [];
+  b.streetBeds.push({ trees, x, z, yaw, u, v, w, d, unedged });
+  // Orchard trees grow in the underlying soil painted by harborGround.
+  // Only planted street beds need a raised grass surface and stone rim.
+  if (unedged) return;
   b.add('grass', plot, u, .04, v, 0, 0, 0, 2 * w, .08, 2 * d);
   // 矮石緣留在樹穴內。高度低於腳踝門檻，原有行人可繼續通行。
   rim.forEach(([a, t], i) => {
@@ -54,14 +59,12 @@ export function streetBed(b, trees, width, x, z, yaw) {
       v + (s + t) * .5 * d - .187 * dx / length, length - .074, height, .37,
       -Math.atan2(dz, dx));
   });
-  if (!b.streetBeds) b.streetBeds = [];
-  b.streetBeds.push({ trees, x, z, yaw, u, v, w, d });
 }
 
 // 草木與城內庭園共用實例池和遠近層級，獨立取樣以免改動後續街區。
 export function plantStreetBeds(b, plant) {
   const random = seeded(28717);
-  for (const { trees, x, z, yaw, u, v, w, d } of b.streetBeds || []) {
+  for (const { trees, x, z, yaw, u, v, w, d, unedged } of b.streetBeds || []) {
     const c = Math.cos(yaw);
     const s = Math.sin(yaw);
     for (const [tx, tz] of trees) {
@@ -79,7 +82,7 @@ export function plantStreetBeds(b, plant) {
             || trees.some(([a, t]) => Math.hypot(dx - a, dz - t) < .84)) continue;
           const height = size * (.49 + .57 * random());
           const bloom = j === 4 && random() < .48;
-          plant(bloom ? kind - 8 : kind, x + dx * c + dz * s, 12.073, z - dx * s + dz * c,
+          plant(bloom ? kind - 8 : kind, x + dx * c + dz * s, unedged ? 12 : 12.073, z - dx * s + dz * c,
             random() * 6.28, height * 1.18, height);
         }
       }

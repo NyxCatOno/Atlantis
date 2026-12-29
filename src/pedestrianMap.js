@@ -1,4 +1,6 @@
 import { onTowpath } from './towpathLife.js';
+import { harborBend } from './harborLots.js';
+import landUse from './landUse.js';
 import { landings } from './breakwater.js';
 import { courtLevel } from './districtLife.js';
 import { palaceHeight } from './palace.js';
@@ -140,7 +142,8 @@ function bearing(x, z, y) {
   if (z > 0 && (u < 98 || (r < 550 && u < 110))) return 0;
   const spokes = r < 550 ? 8 : 17;
   if (abs(sin(a * spokes)) * r < 4.5 * spokes) return a;
-  return a + PI / 2 - (31.28 * cos(a * 17) + 10.17 * cos(a * 9 + .73)) / r;
+  const bend = r > 1369 && r < 1750 ? harborBend(a, r, landUse(x, z).street) : 0;
+  return a + PI / 2 - (31.28 * cos(a * 17) + 10.17 * cos(a * 9 + .73)) / r + bend;
 }
 
 export default function pedestrianMap(walk) {

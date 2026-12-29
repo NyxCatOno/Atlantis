@@ -4,6 +4,7 @@ import { costume } from './chiton.js';
 import { citizenBody } from './people.js';
 import { rig, sides } from './peopleMesh.js';
 import gait from './gait.js';
+import { fixate } from './eyeMotion.js';
 import { rest, settleHands, stance } from './deckPose.js';
 import { takeHelm } from './steeringLine.js';
 import streetSandals from './streetSandals.js';
@@ -134,7 +135,8 @@ function balance(person, actor, time) {
     bones[1].rotation.x += .025;
   } else bones[2].rotation.y += glance;
   bones[2].rotation.x += seated ? .097 + .052 * breeze : .016 * breeze;
-  looks.gaze.set(.156 * sin(shift * 1.94), .048 * cos(shift * 1.56) - (seated ? .082 : 0));
+  fixate(looks.gaze, shift * 1.44, phase, actor.steer ? .113 : .184,
+    bones[2].rotation.y, seated ? .082 : 0);
   looks.expression.set(.23 * cos(shift), -.28 + .164 * sin(shift), .012 * breeze);
   looks.fold.set(shift, seated ? 0 : .243 + .081 * breeze);
   if (seated) {

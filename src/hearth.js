@@ -37,8 +37,16 @@ export function illumination(scene, b, uniforms, lamps, rooms) {
             float house = fract(dot(seed,vec2(33.23,19.65))+dot(floor(plane),vec2(.374,.751)));
             float lamp = smoothstep(.51+.38*asleep,.74+.25*asleep,house) * (1.-door) * afterDark;
             float warm = .93+.07*sin(flameTime*4.3+house*45.);
-            float mist = 1.-.86*smoothstep(450.,2280.,length(vViewPosition));
-            fireWindows = vec3(1.,.39,.101)*lamp*warm*(pane*.74+.042*lintel)*mist;
+            float distanceToLamp = length(vViewPosition);
+            float mist = 1.-.74*smoothstep(505.,3270.,distanceToLamp);
+            // 窗洞逐漸小於像素時，按單面牆的平均亮窗比例收斂。相鄰街廓
+            // 保留各自的作息，不讓快速移動的取樣把遠宅窗火切成亮暗噪點。
+            float farWindow = smoothstep(830.,2180.,distanceToLamp);
+            float dwelling = fract(dot(seed,vec2(71.17,47.35)));
+            float awake = smoothstep(.22+.54*asleep,.77+.22*asleep,dwelling);
+            float average = afterDark*awake*mix(.105,.036,asleep)*step(.5,vBlock.w);
+            float radiance = mix(lamp*warm*(pane*.74+.042*lintel),average,farWindow);
+            fireWindows = vec3(1.,.39,.101)*radiance*mist;
           }
           float grain = texture2D(chipped,metric`)
         .replace('#include <opaque_fragment>', 'outgoingLight += fireWindows;\n#include <opaque_fragment>');

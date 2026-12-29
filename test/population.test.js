@@ -7,6 +7,30 @@ import { places } from '../src/places.js';
 import audience, { spectators } from '../src/spectators.js';
 import streetView from '../src/streetView.js';
 
+test('人物機位保留一對交談者，人口為零、行人停用或收市後都會退場', () => {
+  const crowd = streetView(footpaths(), 158);
+  const camera = new PerspectiveCamera(30, 16 / 9, .1, 15000);
+  for (const id of [70, 71, 72, 73, 186]) {
+    const { eye, aim, featured, startTime = 0, fov } = places[id - 1];
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+    camera.position.fromArray(eye);
+    camera.lookAt(...aim);
+    const pair = (people, hour = 10) => {
+      crowd.update(camera, startTime, { hour, population: .5, people, featured });
+      return crowd.near.filter((actor) => actor.stall === featured.market);
+    };
+    const full = pair(1);
+    assert.equal(full.length, 2);
+    assert.ok(full.every((person) => person.distance < 3));
+    assert.deepEqual(pair(.5), full);
+    assert.deepEqual(pair(.1), full);
+    assert.deepEqual(pair(.01), full);
+    assert.equal(pair(0).length, 0);
+    assert.equal(pair(.5, 21).length, 0);
+  }
+});
+
 test('固定機位增減人口保留同一批居民和同行者，攤主與遠景一併退場', () => {
   const camera = new PerspectiveCamera(54, 1.7, .1, 15000);
   const crowd = streetView(footpaths(), 158);

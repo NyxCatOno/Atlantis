@@ -61,7 +61,7 @@ export function registerTexture(texture) {
 }
 
 export function setTextureBudget(next) {
-  if (next.percent === budget.percent) return;
+  if (next.edge === budget.edge && next.aniso === budget.aniso) return;
   budget = { ...next };
   assets.forEach((asset, texture) => update(texture, asset));
 }

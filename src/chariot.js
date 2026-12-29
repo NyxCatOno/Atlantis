@@ -84,6 +84,7 @@ export function castings(assembly) {
         return;
       }
       geometry.userData.detailDistance = 145;
+      geometry.userData.statuary = true;
       b.add(mat, geometry, x, y, z, yaw, 0, 0, scale, scale, scale);
     });
   }

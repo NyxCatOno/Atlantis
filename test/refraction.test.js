@@ -6,6 +6,32 @@ import tieShip, { cleat, fairlead } from '../src/moorings.js';
 import { routes, sailing } from '../src/fleet.js';
 import { vesselSize } from '../src/shipyard.js';
 import { shoals } from '../src/shoals.js';
+import { resolveBudget } from '../src/advancedSettings.js';
+
+test('效能模式的近水魚群隨高度淡出，切回電影模式恢復原折射範圍和手動開關', () => {
+  const scene = new THREE.Scene();
+  const pool = new THREE.Group();
+  pool.name = '水下世界';
+  scene.add(pool);
+  const uniforms = { nightLight: { value: 0 } };
+  const pass = refraction(scene, false, uniforms);
+  pass.prepare();
+  const camera = new THREE.PerspectiveCamera();
+  const sample = (height) => {
+    camera.position.set(300, height, 0);
+    pass.update(camera, true);
+    return uniforms.clarity.value;
+  };
+  camera.userData.quality = resolveBudget(50, {}, false, 'performance');
+  assert.equal(sample(3), 1);
+  assert.equal(sample(5.5), .5);
+  assert.equal(sample(7), 0);
+  assert.equal(pool.userData.throughSurface, false);
+  camera.userData.quality = resolveBudget(50, {});
+  assert.equal(sample(7), 1);
+  camera.userData.quality = resolveBudget(50, { water: 0 });
+  assert.equal(sample(3), 0);
+});
 
 test('水面下方、全夜、宮殿腹地和俯瞰時略過折射，水環和運河邊漸入', () => {
   const see = (r, y, n = 0) => transmission({ x: r, y, z: 0 }, n);

@@ -108,7 +108,9 @@ export function mantle(g, style, seated) {
       const seam = sin(27 * t - 2.9 * a) * .0036;
       const d = .006 * fold + seam;
       const crown = smooth(reach, .81, .99) * (1 - smooth(Math.abs(c), .16, .44));
-      const y = high - drop + .018 * crown + arch * d + (seated ? .042 * (1 - reach) : 0);
+      // Leave clearance for the rounded sleeve cap under the outer folds.
+      const cap = g.detail ? (wide ? .021 : .007) * (1 - smooth(t, 0, .62)) : 0;
+      const y = high - drop + (.018 + cap) * crown + arch * d + (seated ? .042 * (1 - reach) : 0);
       const hip = 1 - smooth(y, 1.014, 1.148);
       const skirt = 1 - smooth(y, .922, 1.009);
       const chest = Math.exp(-((y - 1.302) ** 2) * 126);

@@ -4,6 +4,8 @@ import { active } from './activity.js';
 import { landscapeHeight, flightFloor } from './flight.js';
 import { savePhoto } from './photograph.js';
 import populationControl from './populationControl.js';
+import { frameRateFor, nextFrameTime } from './renderMode.js';
+import { resolvePopulation } from './advancedSettings.js';
 import { sculptureView } from './nereids.js';
 import { basin, quayLimits, swimFloor, swimRoom, swimStep } from './navigation.js';
 import * as THREE from 'three';
@@ -21,6 +23,34 @@ export default function prepareControls(view, walk) {
   const { camera, render, clock } = view;
   const canvas = get('world');
   const hud = get('hud');
+  const fps = get('fps');
+  let intervalStart = 0;
+  let frameCount = 0;
+  let frameRate = 0;
+  // 只計算真正提交的畫面。靜止且偏好減少動態時，不為顯示數字而重新畫城。
+  function meter(now, rendered = false) {
+    const hidden = !camera.userData.settings?.fps || hud.hidden || takingPhoto;
+    if (hidden) {
+      if (!fps.hidden) fps.hidden = true;
+      intervalStart = 0;
+      return;
+    }
+    if (!intervalStart) {
+      intervalStart = now;
+      frameCount = 0;
+      frameRate = 0;
+      fps.hidden = false;
+    }
+    if (rendered) frameCount += 1;
+    const duration = now - intervalStart;
+    if (duration >= 600) {
+      frameRate = Math.round(frameCount * 1000 / duration);
+      intervalStart = now;
+      frameCount = 0;
+    }
+    const value = `${frameRate} FPS · ${canvas.width} × ${canvas.height}`;
+    if (fps.textContent !== value) fps.textContent = value;
+  }
   const menu = get('menu');
   const dialog = document.querySelector('dialog');
   const still = get('still');
@@ -57,10 +87,10 @@ export default function prepareControls(view, walk) {
   const journey = voyageControl(view.sea, reduced, () => { changed = true; });
 
   function moored(place) {
-    if (place.voyage) return false;
-    return place.vessel != null && !active('fleet', place.vessel, {
-      hour: clock.cycle.hour, population: camera.userData.population,
-    });
+    if (place.voyage || place.vessel == null) return false;
+    const { population, settings, quality, featured } = camera.userData;
+    const { ships } = resolvePopulation(population, settings, quality.performance);
+    return !active('fleet', place.vessel, { hour: clock.cycle.hour, ships, featured });
   }
 
   function notify(message) {
@@ -92,16 +122,30 @@ export default function prepareControls(view, walk) {
     get('stick').firstElementChild.style.transform = '';
   }
 
+  let performanceMode = Boolean(camera.userData.quality.performance);
+  let due = 0;
+  let previousRate = 0;
   const population = populationControl(camera, () => {
     resetInput();
     toggleMenu(false);
-  }, () => { changed = true; }, view.setQuality);
+  }, () => {
+    changed = true;
+    if (performanceMode !== Boolean(camera.userData.quality.performance)) {
+      performanceMode = Boolean(camera.userData.quality.performance);
+      due = 0;
+      intervalStart = 0;
+      // 兩個模式都有同一艘船就繼續跟拍。若船被抽樣略過則留在當前位置。
+      if (!journey.aboard && inDock !== moored(places[index])) selected = false;
+    }
+    meter(performance.now());
+  }, view.setQuality);
 
   function switchHUD() {
     population.close();
     toggleMenu(false);
     hud.hidden = !hud.hidden;
     camera.userData.clean = hud.hidden;
+    meter(performance.now());
     changed = true;
     get('toast').hidden = true;
     canvas.focus();
@@ -156,7 +200,12 @@ export default function prepareControls(view, walk) {
     index = (n + places.length) % places.length;
     const place = places[index];
     if (place.statue) Object.assign(place, sculptureView(statue));
-    if (place.orbit || place.speed || place.restart || place.dive || place.vessel != null) view.sea.time.value = 0;
+    // 這一機位的主車或主船不被人口抽樣漏掉。手動停駛、收航時段仍照常生效。
+    camera.userData.featured = place.vessel == null ? place.featured : { fleet: place.vessel };
+    // 在路線中途開始特寫。日照時鐘保持原時刻，離開機位後動作照常延續。
+    if (place.orbit || place.speed || place.restart || place.dive || place.vessel != null) {
+      view.sea.time.value = place.startTime ?? 0;
+    }
     if (place.restart || place.vessel != null) view.sea.passage.offset = 0;
     journey.attach(place);
     setWalking(!!place.walk);
@@ -250,6 +299,7 @@ export default function prepareControls(view, walk) {
     if (takingPhoto || canvas.inert) return;
     population.flushQuality();
     takingPhoto = true;
+    meter(performance.now());
     resetInput();
     population.close();
     toggleMenu(false);
@@ -272,6 +322,7 @@ export default function prepareControls(view, walk) {
       canvas.inert = !get('status').hidden;
       last = performance.now();
       takingPhoto = false;
+      meter(last);
       changed = true;
     }
   }
@@ -345,6 +396,10 @@ export default function prepareControls(view, walk) {
         visit(places.findIndex((place) => place.statue));
       }
       if (e.code === 'KeyF') mode();
+      if (e.code === 'KeyM' && !e.target.closest?.('select, textarea, [contenteditable], input:not([type=range])')) {
+        const current = population.toggleMode();
+        notify(current === 'performance' ? 'Performance' : 'Cinematic');
+      }
       if (e.code === 'KeyB') get('board').click();
       if (e.code === 'KeyV') visit(places.findIndex((place) => place.dive));
       if (e.code === 'KeyL') light();
@@ -500,9 +555,16 @@ export default function prepareControls(view, walk) {
     const elapsed = Math.max(0, now - last) / 1000;
     const moving = journey.playing || zoom || gait > .001 || keys.size || changed || drag || velocity.lengthSq() || stick.lengthSq()
       || lift || scroll || (walking && Math.abs(position.y - walk.floor(position.x, position.z)) > .001);
-    const { idleRate, movingRate } = camera.userData.quality;
-    if (!changed && elapsed + .0005 < 1 / (moving ? movingRate : idleRate)) return;
-    if (!moving && reduced.matches && clock.paused) return;
+    const rate = frameRateFor(camera.userData.quality, moving, camera.userData.portrait);
+    if (!changed && rate === previousRate && now + .5 < due) return;
+    if (!moving && reduced.matches && clock.paused) {
+      // A still frame can last minutes. Never charge that time on resume.
+      last = now;
+      if (!fps.hidden && (frameCount || frameRate)) meter(now);
+      return;
+    }
+    due = nextFrameTime(now, rate === previousRate ? due : now, rate);
+    previousRate = rate;
     const dt = Math.min(elapsed, .068);
     last = now;
     const route = places[index];
@@ -534,6 +596,7 @@ export default function prepareControls(view, walk) {
     }
     move(dt);
     render(delta, 0);
+    meter(now, true);
     updateClock();
     changed = false;
   }
@@ -556,6 +619,7 @@ export default function prepareControls(view, walk) {
     changed = false;
     canvas.inert = false;
     hud.hidden = false;
+    meter(last);
     requestAnimationFrame(frame);
   };
 }

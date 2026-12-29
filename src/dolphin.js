@@ -393,6 +393,7 @@ export default function dolphin(b, variant = 0, mount = 'gold') {
     const simple = new Map(build(variant, true, hall));
     fine.forEach(([material, geometry]) => {
       geometry.userData.detailDistance = 95;
+      geometry.userData.statuary = hall;
       geometry.userData.nearDistance = 12;
       geometry.userData.distant = simple.get(material);
     });

@@ -23,6 +23,9 @@ test('視點依原編號跳轉，古希臘文可省略附加符號，英文可�
   assert.deepEqual(matchingViews(places, 'inside canopy'), [183]);
   assert.deepEqual(matchingViews(places, 'ρανιδες θαλαττης'), [184]);
   assert.deepEqual(matchingViews(places, 'sea droplets'), [184]);
+  assert.deepEqual(matchingViews(places, 'διαλογος'), [185]);
+  assert.deepEqual(matchingViews(places, 'cart turn'), [186]);
+  assert.deepEqual(matchingViews(places, 'harbor lanes'), [187]);
   assert.deepEqual(matchingViews(places, '  '), places.map((_, i) => i));
 });
 

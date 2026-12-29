@@ -48,12 +48,16 @@ export default function footpaths(walk, seed = 8296) {
     person.yaw = yaw;
     return person;
   }
-  function pair(x, y, z, angle, a, b) {
+  function pair(x, y, z, angle, a, b, stall) {
     const dx = sin(angle) * 0.711;
     const dz = cos(angle) * 0.711;
     const first = stop(x - dx, y, z - dz, angle + 0.163, a, true);
     const other = stop(x + dx, y, z + dz, angle + PI - 0.23, b, true);
     other.arrival = first.arrival;
+    if (stall) {
+      first.stall = stall;
+      other.stall = stall;
+    }
   }
   function walkers(road, count, first, seed) {
     const interval = road.half * 2 / count;
@@ -137,10 +141,10 @@ export default function footpaths(walk, seed = 8296) {
   // 市集避開陶罐、編籃、台架，留兩列交錯通行的淨空。
   kind = 'market';
   walkers(path(85.065, 12.003, 386.2, 484.8, 0.381, false, 0.974), 43, 51.4, 7);
-  pair(86.565, 12.004, 433.06, -0.206, 8, 1);
+  pair(86.565, 12.004, 433.06, -0.206, 8, 1, 'textiles');
   pair(83.795, 12.004, 415.04, 0.156, 3, 2);
   pair(86.51, 12.004, 449.77, -0.275, 5, 10);
-  pair(83.582, 12.004, 397.5, 0.036, 7, 6);
+  pair(83.582, 12.004, 397.5, 0.036, 7, 6, 'baskets');
   [[83.68, 436.43, 6], [83.66, 428.53, 5], [86.43, 420.24, 9],
     [86.47, 409.69, 4], [83.88, 446.06, 10], [83.78, 463.45, 3],
     [86.51, 479.32, 8], [86.7, 400.2, 11]].forEach(([x, z, seed]) => {

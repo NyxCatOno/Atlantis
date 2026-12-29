@@ -51,8 +51,11 @@ export default function footfall(group, scene, limit) {
   const sun = new THREE.Vector3(0.51, 0.65, 0.31);
   const pose = Array.from({ length: 16 }, () => new THREE.Vector3());
   let count = 0;
-  const begin = () => {
+  let cast = true;
+  const begin = (resolution) => {
     count = 0;
+    cast = resolution !== 0;
+    if (!cast) return;
     if (light) sun.subVectors(light.position, light.target.position);
     sun.multiplyScalar(1 / Math.max(0.001, sun.y));
     sun.x = THREE.MathUtils.clamp(sun.x, -3.1, 3.1);
@@ -76,11 +79,12 @@ export default function footfall(group, scene, limit) {
     }
     shape(x, z, 0, 0.44, 0.446, -0.45);
     if (!close) {
-      shape(x - 0.85 * sun.x, z - 0.85 * sun.z, sun.x, sun.z, 0.32, 0.46);
+      if (cast) shape(x - 0.85 * sun.x, z - 0.85 * sun.z, sun.x, sun.z, 0.32, 0.46);
       return;
     }
     person.updateMatrixWorld(true);
     person.skeleton.bones.forEach((bone, i) => {
+      if (!cast && i !== 5 && i !== 10) return;
       const p = pose[i].setFromMatrixPosition(bone.matrixWorld);
       if (i === 5 || i === 10) {
         // 腳跟與前掌分開貼影，隨實際腳掌的朝向和離地高度改變。
@@ -95,10 +99,12 @@ export default function footfall(group, scene, limit) {
         patch(.002, .082, .117);
         patch(length * .62, .092, length * .68);
       }
+      if (!cast) return;
       const h = p.y - y + (i === 2 ? 0.173 * k : 0);
       p.x -= sun.x * h;
       p.z -= sun.z * h;
     });
+    if (!cast) return;
     function span(a, b, width, darkness, extend = 0) {
       const p = pose[a];
       const q = pose[b];
@@ -127,5 +133,11 @@ export default function footfall(group, scene, limit) {
     position.needsUpdate = true;
     opacity.needsUpdate = true;
   };
-  return { begin, stamp, end };
+  function release() {
+    count = 0;
+    batch.visible = false;
+    geo.setDrawRange(0, 0);
+    geo.dispose();
+  }
+  return { begin, stamp, end, release };
 }

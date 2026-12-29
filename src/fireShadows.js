@@ -159,7 +159,7 @@ export default function fireShadows(renderer, scene, batches, lamps, mobile) {
 
   function update(camera, cycle, seconds) {
     uniforms.activeFires.value = 0;
-    if (cycle.night < .001 || camera.position.y < 0 || camera.position.y > 122) return;
+    if ((cycle.lamplight ?? cycle.night) < .001 || camera.position.y < 0 || camera.position.y > 122) return;
     const selected = nearestFires(points, camera.position, limit);
     if (!selected.length) return;
     const actors = scene.userData.movingCasters ?? [];
@@ -213,7 +213,14 @@ export default function fireShadows(renderer, scene, batches, lamps, mobile) {
       renderer.autoClear = clear;
     }
   }
-  return { uniforms, update };
+  function release() {
+    if (uniforms.flameAtlas.value === unlit) return;
+    uniforms.activeFires.value = 0;
+    uniforms.flameAtlas.value = unlit;
+    for (const slot of slots) slot.point = null;
+    atlas.dispose();
+  }
+  return { uniforms, update, release };
 }
 
 // 只衰減該盞火焰的直射光。月光、另一側的火焰和間接反照仍可照到陰影區。

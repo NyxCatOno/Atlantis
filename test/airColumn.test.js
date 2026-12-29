@@ -16,6 +16,9 @@ test('aerial haze uses the current depth and sky before display conversion', () 
   const cloud = new THREE.Texture();
   const pass = airColumn(frame, cloud, sky, sun);
   const { fragmentShader, uniforms } = pass.material;
+  assert.equal(pass.material.glslVersion, THREE.GLSL3);
+  assert.doesNotMatch(pass.material.vertexShader, /\b(attribute|varying)\b/);
+  assert.match(fragmentShader, /textureLod\(radianceField,horizon,/);
   const apply = fragmentShader.indexOf('gl_FragColor.rgb = airColumn(');
   assert.ok(apply > fragmentShader.indexOf('void main()'));
   assert.ok(apply < fragmentShader.indexOf('gl_FragColor.rgb = ACESFilmicToneMapping('));

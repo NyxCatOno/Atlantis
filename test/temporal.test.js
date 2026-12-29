@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { N8AOPass } from 'n8ao';
 import { frameHistory } from '../src/temporal.js';
 
 function fixture() {
@@ -93,4 +94,36 @@ test('跳轉、旋轉、改變人口與日照、靜止、下潛及快門均不�
   assert.equal(step(), false);
   camera.rotateY(-.01);
   assert.ok(step());
+});
+
+test('切換 AO 取樣檔位後，重建的材質各自保有一次重投影與正確的歷史來源', () => {
+  const { camera, history, light } = fixture();
+  const ao = new N8AOPass(new THREE.Scene(), camera, 128, 128);
+  for (const count of [6, 12, 4, 6]) {
+    ao.configuration.aoSamples = count;
+    history.reset();
+    history.begin(camera, ao, light, true, true);
+    const { material } = ao.effectShaderQuad;
+    assert.equal(material.fragmentShader.match(/uniform sampler2D priorAO;/g)?.length, 1);
+    assert.equal(material.uniforms.priorAO.value, ao.accumulationRenderTarget.texture);
+    assert.equal(material.uniforms.previousClip, history.uniforms.previousClip);
+  }
+  ao.dispose();
+});
+
+test('半解析度遮蔽保留天空亮度，重建合成材質後仍只修補一次', () => {
+  const { camera, history, light } = fixture();
+  const ao = new N8AOPass(new THREE.Scene(), camera, 128, 128);
+  for (const halfRes of [true, false, true]) {
+    ao.configuration.halfRes = halfRes;
+    history.begin(camera, ao, light, false, false);
+    const { material } = ao.effectCompositerQuad;
+    if (halfRes) {
+      assert.match(material.fragmentShader, /vec4 texel = vec4\(0\.0\);\s*if \(depth == 1\.0\) \{\s*texel = vec4\(1\.0\);/);
+    }
+    const { version } = material;
+    history.begin(camera, ao, light, false, false);
+    assert.equal(material.version, version);
+  }
+  ao.dispose();
 });

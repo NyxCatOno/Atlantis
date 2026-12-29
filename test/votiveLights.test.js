@@ -54,6 +54,29 @@ test('懸燈和簷燈的銅盤與火焰共用位置，懸桿接到天花板', ()
   }
 });
 
+test('日落前漸次點燈，天亮後淡出，殿內反射和遠景使用同一盞燈的亮度', () => {
+  const scene = new THREE.Scene();
+  const cover = {};
+  const advance = nightFires(scene, builder(), undefined, cover);
+  const fire = scene.getObjectByName('王城火焰');
+  const camera = new THREE.PerspectiveCamera();
+  assert.equal(cover.lampPhase, fire.material.uniforms.afterDark);
+  assert.equal(cover.lampPhase, scene.userData.cityGlow.uniforms.afterDark);
+  let previous = 0;
+  for (let minute = 0; minute <= 180; minute += 1) {
+    const hour = 16 + minute / 60;
+    const evening = skyTime(hour);
+    advance(camera, minute, evening);
+    const level = cover.lampPhase.value;
+    assert.ok(level >= previous && level - previous < .022);
+    assert.ok(Math.abs(level - skyTime(24 - hour).lamplight) < 1e-12);
+    if (hour === 16) assert.equal(level, 0);
+    if (hour === 17.5) assert.ok(level > .3 && level < .6 && evening.night === 0);
+    if (hour === 19) assert.equal(level, 1);
+    previous = level;
+  }
+});
+
 test('白天熄火，午夜從廣場和遠處俯瞰仍保有相同殿燈', () => {
   const scene = new THREE.Scene();
   const advance = nightFires(scene, builder());

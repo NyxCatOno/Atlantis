@@ -3,6 +3,8 @@ import { seeded } from './builder.js';
 
 const { PI, sin, cos, abs, atan2, sign } = Math;
 const tau = PI * 2;
+// These camera positions depend on both the route and the deck layout.
+const closeUpTypes = new Map([[1, 1], [2, 3], [6, 2]]); // Foresail, awning, fishing tackle
 
 // 橋孔外的航道可重新分配空間。三個值為離開拱橋後的平均半徑、
 // 各船可自行選擇的左右餘量、受岸形與水流影響的共同偏移幅度。
@@ -35,7 +37,8 @@ export function passages(radius, count, lane, seed = 6317) {
   const gaps = weights.map((weight) => minimum + weight * scale);
   let run = 0;
   return gaps.map((gap, i) => {
-    const fixed = radius === 300 && [1, 2, 6].includes(i);
+    const fixedType = radius === 300 ? closeUpTypes.get(i) : undefined;
+    const fixed = fixedType !== undefined;
     const offset = run / radius;
     run += gap;
     const bias = 2 * random() - 1;
@@ -50,7 +53,7 @@ export function passages(radius, count, lane, seed = 6317) {
     const room = Math.min(gap, gaps[(i + count - 1) % count]);
     const slippage = Math.min(9.1, .47 * (room - 21.8));
     return {
-      offset, width, swing, bias, phase, chop, fixed, drift, rate,
+      offset, width, swing, bias, phase, chop, fixed, fixedType, drift, rate,
       reference,
       centre: center - radius,
       count: Math.round(radius / (fixed ? 24 + 19 * span : 19 + 19 * span)),

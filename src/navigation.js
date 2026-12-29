@@ -1,5 +1,5 @@
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
-import { breakwater, landings } from './breakwater.js';
+import { breakwater, channelBed, landings } from './breakwater.js';
 import { seeded } from './builder.js';
 import { highlands } from './hinterland.js';
 import { shipSheds, waterfront } from './seafront.js';
@@ -178,14 +178,16 @@ export function sandLevel(x, z) {
     // 護岸旁的沉積層沿兩岸堆高，轉過港角再伸入海中，避免沙脊橫穿入口。
     const end = Math.max(1350 - z, z - 6364, 0);
     bank = Math.hypot(Math.max(0, 25 - width), end);
-    const center = Math.min(1, Math.max(0, 1 - Math.abs(x - 1.7 * Math.sin(z * .021)) / 18));
-    scour = .84 * center ** 2 * Math.max(0, 1 - end / 27);
+    const bend = channelBed.bend * Math.sin(z * channelBed.frequency);
+    const center = Math.min(1, Math.max(0, 1 - Math.abs(x - bend) / channelBed.halfRun));
+    scour = channelBed.scour * center ** 2 * Math.max(0, 1 - end / channelBed.bankWidth);
   } else if (z < 1377) {
     const r = Math.hypot(x, z);
     for (const shore of shores) bank = Math.min(bank, Math.abs(r - shore));
   }
-  const shallow = Math.max(0, 1 - bank / 27);
-  const floor = -11.8 - scour + 2.63 * shallow * shallow + .74 * Math.sin(z * .206 + Math.sin(x * .25))
+  const shallow = Math.max(0, 1 - bank / channelBed.bankWidth);
+  const floor = -channelBed.depth - scour + channelBed.bankRise * shallow * shallow
+    + .74 * Math.sin(z * .206 + Math.sin(x * .25))
     + .4 * Math.sin(x * .46 + z * .126) + .22 * Math.cos(z * .67 - x * .294)
     + .057 * Math.sin(x * 3.77 + z * 2.23 + Math.cos(x * .911)) + .028 * Math.cos(z * 5.3);
   if (z < 6320) return floor;

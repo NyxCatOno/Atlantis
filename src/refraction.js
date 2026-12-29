@@ -1,6 +1,7 @@
 import { landscapeHeight } from './flight.js';
 import { shafts } from './caustics.js';
 import draught from './draught.js';
+import waterDetail from './waterDetail.js';
 import * as THREE from 'three';
 
 // 以折射率 1.333 計算光線穿過平水面的位置。求出水上水平距離後，
@@ -119,7 +120,14 @@ export default function refraction(scene, mobile, uniforms, light) {
     }
   }
   function update(eye, visible) {
-    lens.value = visible ? transmission(eye.position, uniforms.nightLight.value, terrain) : 0;
+    const budget = eye.userData?.quality;
+    // 效能模式只有貼近水面時才畫低解析度的魚群與海床。切換回一般水面
+    // 時仍依照原先的手動設定，包含關閉折射。
+    const fast = budget?.performance;
+    const off = (!fast && budget?.water === 0) || budget?.refraction === 0;
+    if (off && (target.width > 1 || target.height > 1)) target.setSize(1, 1);
+    lens.value = visible && !off ? transmission(eye.position, uniforms.nightLight.value, terrain) : 0;
+    if (fast) lens.value *= 1 - THREE.MathUtils.smoothstep(eye.position.y, 4, 7);
     if (lens.value <= .001) lens.value = 0;
     pool.userData.throughSurface = lens.value > 0;
   }
@@ -130,6 +138,7 @@ export default function refraction(scene, mobile, uniforms, light) {
   let prevFov = 0;
   let prevPop = -1;
   let prevQuality = -1;
+  let prevRevision;
   let prevSunX = NaN;
   let prevTick = -1;
   function draw(renderer, eye, time) {
@@ -140,10 +149,11 @@ export default function refraction(scene, mobile, uniforms, light) {
     }
     const tick = Math.floor(30 * time);
     const pop = eye.userData.population;
-    const pct = eye.userData.quality?.percent;
+    const pct = waterDetail(eye);
+    const revision = eye.userData.settingsRevision;
     const sunX = uniforms.sunDirection.value.x;
     const m = eye.matrixWorld.elements;
-    let same = hasPrev && eye.aspect === prevAspect && eye.fov === prevFov
+    let same = hasPrev && revision === prevRevision && eye.aspect === prevAspect && eye.fov === prevFov
       && pop === prevPop && pct === prevQuality && sunX === prevSunX && tick === prevTick;
     if (same) {
       for (let i = 0; i < 16; i += 1) {
@@ -192,6 +202,7 @@ export default function refraction(scene, mobile, uniforms, light) {
       prevFov = eye.fov;
       prevPop = pop;
       prevQuality = pct;
+      prevRevision = revision;
       prevSunX = sunX;
       prevTick = tick;
       hasPrev = true;

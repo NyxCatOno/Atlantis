@@ -3,6 +3,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { breakwater } from './breakwater.js';
 import { boundary, advect, divergence, relax, project } from './harbourFlow.js';
 import { extract, surface, surfaceBlocks } from './surgeSkin.js';
+import waterDetail from './waterDetail.js';
 
 const { smoothstep } = THREE.MathUtils;
 const frequency = 40;
@@ -83,14 +84,15 @@ export default function breakerVolume(scene, sea) {
   let previous = null;
   let tick = -1;
 
-  return (renderer, camera, visible) => {
-    const quality = camera.userData.quality?.percent ?? 0;
-    const region = visible && patch(camera.position, camera.getWorldDirection(direction), quality);
+  return (renderer, camera, visible, quality = waterDetail(camera) ?? 0) => {
+    const region = visible && quality >= 50
+      && patch(camera.position, camera.getWorldDirection(direction), quality);
     mesh.visible = false;
     if (!region || !renderer.extensions.has('EXT_color_buffer_float')) {
       if (quality < 50 && bed.width > 1) {
         bed.setSize(1, 1);
         volumes.forEach((buffer) => buffer.setSize(1, 1));
+        mesh.geometry.dispose();
       }
       previous = null;
       return;

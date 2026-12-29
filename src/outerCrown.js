@@ -63,6 +63,12 @@ function project(shader, shadow = false) {
     // The offset is in the original tree axes, independent of camera yaw.
     vec2 drift = fract(centre.xz * vec2(.231,.1387) + centre.zx * .0657) - .5;
     transformed.xz += .136 * smoothstep(.12,.84,transformed.y) * drift;
+    // Let the exposed side fan out. The lower trunk stays planted and
+    // the matching depth pass sees the same asymmetrical crown.
+    float crown = smoothstep(.15,.78,transformed.y);
+    float tilt = dot(transformed.xz,drift);
+    transformed.xz *= 1.+.13*crown*tilt;
+    transformed.y += .079*crown*tilt;
     float seed = fract(dot(trunk.xz,vec2(.0139,.1361)));
     float kind = w/h < .265 ? 5.+floor(seed*3.) : floor(seed*5.);
     vec2 dir = vec2(dot(right,treeX),-dot(right,treeZ));
@@ -73,22 +79,28 @@ function project(shader, shadow = false) {
     vec2 local = vec2(uv.x-.5,(uv.y-.61)/.78);
     vCrown = vec4(mat2(dir.x,dir.y,-dir.y,dir.x)*local,dir);
     float fading = cityFade(centre);
-    vBlend = vec4(smoothstep(.08,.92,fract(sector)),smoothstep(.4,.94,lift),max(nearTree(centre,h),groveTree(centre,h)),fading);
+    float branches = groveRange < 0. ? 0. : max(nearTree(centre,h),groveTree(centre,h));
+    vBlend = vec4(smoothstep(.08,.92,fract(sector)),smoothstep(.4,.94,lift),branches,fading);
     vMapUv = vec2((kind+.5)/8.,.9);
     vBough = right;
     vApex = apex;
   `);
   shader.fragmentShader = varying + shader.fragmentShader.replace('#include <map_fragment>', `
     ${shadow ? '' : stipple + 'if (fleck < max(vBlend.z,vBlend.w)) discard;'}
-    vec4 side0 = texture2D(map,vProfile.xy,-.69);
-    vec4 side1 = texture2D(map,vProfile.xz,-.69);
+    vec4 side0 = texture2D(map,vProfile.xy,-.86);
+    vec4 side1 = texture2D(map,vProfile.xz,-.86);
     vec2 topUV = vMapUv + clamp(vCrown.xy,vec2(-.493),vec2(.493))/vec2(8.,5.);
-    vec4 topLeaf = texture2D(map,topUV,-.69);
+    vec4 topLeaf = texture2D(map,topUV,-.86);
     topLeaf *= 1.-smoothstep(.45,.50,length(vCrown.xy));
     vec2 localNormal = topLeaf.rg - vec2(.5*topLeaf.a);
     topLeaf.rg = mat2(vCrown.z,-vCrown.w,vCrown.w,vCrown.z)*localNormal + vec2(.5*topLeaf.a);
-    vec4 twig = mix(side0,side1,vBlend.x);
-    vec4 sampleLeaf = mix(twig,topLeaf,vBlend.y);
+    // Favour the better covered sprig only where two directions overlap.
+    // This retains small forks through a camera turn without switching
+    // views abruptly, and leaves both ends of the blend unchanged.
+    float side = vBlend.x + .62*vBlend.x*(1.-vBlend.x)*(side1.a-side0.a);
+    vec4 twig = mix(side0,side1,side);
+    float heightMix = vBlend.y + .62*vBlend.y*(1.-vBlend.y)*(topLeaf.a-twig.a);
+    vec4 sampleLeaf = mix(twig,topLeaf,heightMix);
     diffuseColor.a *= sampleLeaf.a;
   `);
 }
@@ -115,13 +127,15 @@ export default function canopy(streets) {
       .replace('#include <normal_fragment_begin>', `
         #include <normal_fragment_begin>
         vec3 tuft = sampleLeaf.rgb / max(.01,sampleLeaf.a);
-        vec2 xy = tuft.rg*2.-1.;
+        vec2 xy = (tuft.rg-.5)*2.31;
         vec3 leafNormal = xy.x*vBough + xy.y*vApex + cross(vBough,vApex)
           * sqrt(max(.018,1.-dot(xy,xy)));
         normal = normalize(mat3(viewMatrix)*(leafNormal + vec3(.0,.39,.0)));
         float limb = 1.-smoothstep(.07,.159,tuft.b);
         float topLight = .816 + .322*mix(vProfile.w,1.,vBlend.y);
-        diffuseColor.rgb = mix(diffuseColor.rgb*(.245 + 1.44*tuft.b)*topLight,vec3(.096,.058,.031),limb);
+        vec3 tint = mix(vec3(.80,.89,1.08),vec3(1.15,1.06,.83),smoothstep(.16,.72,tuft.b));
+        diffuseColor.rgb = mix(diffuseColor.rgb*tint*(.19 + 1.57*tuft.b)*topLight,
+          vec3(.096,.058,.031),limb);
       `)
       .replace('#include <opaque_fragment>', `
         #if NUM_DIR_LIGHTS > 0 && defined(RE_Direct)

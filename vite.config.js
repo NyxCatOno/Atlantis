@@ -20,6 +20,7 @@ export default defineConfig(({ command }) => ({
       output: {
         manualChunks: {
           three: ['three'],
+          controls: ['src/controls.js', 'src/populationControl.js', 'src/advancedSettings.js'],
           lighting: [
             'n8ao', 'postprocessing', 'src/airColumn.js', 'src/atmosphere.js', 'src/haze.js',
             'src/occlusionHiZ.js', 'src/temporal.js', 'src/ashlar.js', 'src/portico.js', 'src/streetWear.js', 'src/workshop.js',

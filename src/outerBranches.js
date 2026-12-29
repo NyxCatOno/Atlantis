@@ -264,10 +264,10 @@ function material(range, middle = false) {
         float bend = dot(drift,position.zx)*2.1;
         float tip = sin(6.7*position.x+4.3*position.z+9.2*position.y+5.6*bend);
         crown *= ${middle ? 'smoothstep(.12,.72,vBranch.z)' : '1.'};
-        float fork = crown * (.075*tip+.09*bend);
+        float fork = crown * (.117*tip+.12*bend);
         transformed.xz += position.xz * fork;
-        transformed.y += growth * exposure * .143 + .36*fork;
-        vBranch.x *= 1.+.16*tip*crown;
+        transformed.y += growth * exposure * .181 + .41*fork;
+        vBranch.x *= 1.+.23*tip*crown;
         vHill = (instanceMatrix * vec4(transformed,1.)).xyz;
         if (light < 0.) vMapUv.y += dot(drift,vec2(.36,.63));
       `);
@@ -281,15 +281,22 @@ function material(range, middle = false) {
         vec3 grain = texture2D(barkScan,vMapUv).rgb;
         diffuseColor.rgb = grain * vec3(.52,.42,.33) + vec3(.029,.02,.012);
       } else {
-        vec4 sprig = texture2D(map,vMapUv,-.49);
-        diffuseColor.a *= sprig.a;
+        vec4 sprig = texture2D(map,vMapUv,-.74);
         relief = sprig.rgb / max(.1,sprig.a);
-        diffuseColor.rgb *= (.28+relief.b*1.33) * vBranch.x;
+        // A lobe spans a handful of pixels in flight. Carry the bend of
+        // the entire sprig beneath the fine leaf normals lost in its mips.
+        vec2 fan = fract(vMapUv*2.)-.5;
+        vec2 spread = vec2(1.18*fan.x+.53*fan.y,1.27*fan.y-.42*fan.x);
+        relief.xy += spread*(1.-sprig.a*.55);
+        float young = smoothstep(.24,.88,relief.b);
+        diffuseColor.a *= sprig.a * (.89+.15*young);
+        vec3 tint = mix(vec3(.74,.86,1.06),vec3(1.17,1.07,.81),young);
+        diffuseColor.rgb *= tint*(.21+relief.b*1.43)*vBranch.x;
       }
     `).replace('#include <normal_fragment_begin>', `
       #include <normal_fragment_begin>
       if (!wood) {
-        vec3 n = vec3(relief.r-.5,.39,relief.g-.5);
+        vec3 n = vec3((relief.r-.5)*1.45,.32+.29*(relief.b-.5),(relief.g-.5)*1.45);
         normal = normalize(faceDirection*normal + mat3(viewMatrix)*n);
       }
     `).replace('#include <opaque_fragment>', `
@@ -383,7 +390,24 @@ export default function outerBranches(scene) {
     batch.instanceColor.needsUpdate = true;
   }
 
-  const update = (eye, quality = 100) => {
+  const update = (eye, quality = 100, simple = false) => {
+    // Negative disables the far silhouette's normal crossfade to near
+    // branches. The lowest legacy preset still uses close trunks.
+    if (simple) {
+      if (range.value < 0) return;
+      range.value = -1;
+      previousQuality = undefined;
+      markets.forEach((showOlives) => showOlives(eye, false));
+      for (const layer of [batches, grove]) {
+        layer.forEach((mesh) => {
+          scene.remove(mesh);
+          mesh.dispose();
+          mesh.geometry.dispose();
+        });
+        layer.length = 0;
+      }
+      return;
+    }
     if (quality === previousQuality && eye.distanceToSquared(previous) < 24 * 24) return;
     previous.copy(eye);
     previousQuality = quality;

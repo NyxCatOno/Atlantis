@@ -4,10 +4,37 @@ import { marketLane } from './coastalMarket.js';
 const { abs, cos, sin, PI } = Math;
 const block = 64;
 const key = (x, z) => Math.floor(x / block) * 1024 + Math.floor(z / block);
+const fract = (u) => u - Math.floor(u);
+const dyes = [0xb87645, 0xe6c68e, 0x9b4331, 0x547776, 0xd7c3a4, 0x824632];
+export const canvasThickness = .084;
+
+// A continuous length of canvas is stretched between two bearing walls.
+// The different plate heights and the sheet use the same signed gradient.
+export function dryingSlope(x, z) {
+  return .123 * sin(.71 * x + .94 * z);
+}
+
+function shelter(plot, stone, seed) {
+  const { x, z, w, d, yaw, c, s } = plot;
+  const level = streetHeight(x, z);
+  const slope = dryingSlope(x, z);
+  const sill = level + 2.63 + .49 * seed + abs(slope * w);
+  const thick = .24 + .15 * fract(seed * 3.71);
+  const finish = seed < .6 ? 0xac9275 : 0xd2bd94;
+  for (const sign of [-1, 1]) {
+    const u = sign * (w - thick * .5 - .14);
+    const plate = sill + u * slope;
+    const foot = level - 1.1;
+    stone.push(x + c * u, (foot + plate) * .5, z - s * u, plate - foot,
+      yaw, thick, 2 * d - .38, finish, .88 + .16 * seed);
+  }
+  const hue = Math.floor(dyes.length * fract(.31 * x - .57 * z));
+  stone.push(x, sill, z, canvasThickness, yaw, 2 * w, 2 * d, dyes[hue], .81 + .27 * seed);
+}
 
 // Test both sets of axes. A circle alone would reject most of the narrow
 // plots between neighbouring roofs, especially on the curve of the harbour.
-function overlaps(a, b) {
+export function overlaps(a, b) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const dot = abs(a.c * b.c + a.s * b.s);
@@ -82,16 +109,25 @@ export function precincts(houses, roofs, stone, trees, layout) {
       const tree = group === trees;
       const w = group[i + 5] * (tree ? .27 : .5);
       const d = group[i + 6] * (tree ? .27 : .5);
-      const plot = { x, z, yaw, w, d, c: cos(yaw), s: sin(yaw) };
+      const plot = { x, z, yaw, w, d, c: cos(yaw), s: sin(yaw), tree };
       reserve(plot);
       if (!tree && group !== stone && Math.min(w, d) > 4.3) plots.push(plot);
     }
   }
-  function free(candidate, home) {
+  function free(candidate, home, cloth = false) {
     for (let i = -1; i <= 1; i += 1) {
       for (let j = -1; j <= 1; j += 1) {
         const group = parcels.get(key(candidate.x + i * block, candidate.z + j * block));
-        if (group?.some((b) => b !== home && overlaps(candidate, b))) return false;
+        if (!group) continue;
+        for (const other of group) {
+          if (other === home) continue;
+          // Wind turns each crown after the plots are decided. Clear the
+          // entire swept canopy above cloth without moving existing trees.
+          if (cloth && other.tree) {
+            const radius = Math.hypot(other.w, other.d) / .54;
+            if (overlaps(candidate, { ...other, w: radius, d: radius })) return false;
+          } else if (overlaps(candidate, other)) return false;
+        }
       }
     }
     return true;
@@ -131,7 +167,54 @@ export function precincts(houses, roofs, stone, trees, layout) {
     }));
     if (obstructs) continue;
     reserve(plot);
+    home.enclosed = true;
     layout.onCourt?.(x, z, flank);
     enclose({ ...plot, w, d }, stone, trees, mark, height, seed);
+  }
+  // Keep existing courts and all tree placements. The independent drying
+  // sheds occupy only the free backs and sides of broad houses near a port.
+  for (const home of plots) {
+    const { x, z } = home;
+    if (home.enclosed || z < 0 || abs(x) > 1460) continue;
+    const closeness = 1 - Math.min(1, abs(x) / 1460);
+    const chance = closeness * (.77 + .24 * sin(x * .021 + z * .015));
+    if (fract(4.61 * x - z * .37) > chance) continue;
+    const seed = fract(.4137 * x + .758 * z);
+    const rear = seed < .43;
+    const flank = rear ? 0 : (seed < .71 ? -1 : 1);
+    const yaw = home.yaw + (rear ? PI : flank * PI / 2);
+    const s = sin(yaw);
+    const c = cos(yaw);
+    const half = rear ? home.w : home.d;
+    const depth = rear ? home.d : home.w;
+    const cut = fract(.654 * z - .292 * x);
+    const w = Math.min(6.36, half * (.49 + .31 * cut));
+    const d = Math.min(3.85, 1.62 + depth * .227 * fract(x * .955 + z * .366));
+    if (w < 2.6 || d < 1.84) continue;
+    const v = depth + d + 1.63;
+    const u = (half - w) * (2 * fract(seed * 7.67) - 1);
+    const px = x + c * u + s * v;
+    const pz = z - s * u + c * v;
+    const edge = Math.hypot(w, d) + 2.6;
+    const r = Math.hypot(px, pz);
+    const delta = Math.atan2(px, pz) - centre;
+    const bearing = abs(Math.atan2(sin(delta), cos(delta)));
+    if (r < start + edge || r > end - edge || r * (span / 2 - bearing) < edge
+      || abs(px) < 49 + edge || marketLane(px, pz, edge + 15)) continue;
+    const plot = { x: px, z: pz, yaw, w: w + 2.47, d: d + 2.47, c, s };
+    if (!free(plot, home, true)) continue;
+    const use = landUse(px, pz);
+    if (use.street < edge + 7 || use.plaza) continue;
+    const level = streetHeight(px, pz);
+    const blocked = [w, -w].some((a) => [d, -d].some((b) => {
+      const cx = px + c * a + s * b;
+      const cz = pz - s * a + c * b;
+      const corner = landUse(cx, cz);
+      return corner.plaza || corner.street < 7 || abs(streetHeight(cx, cz) - level) > .42;
+    }));
+    if (blocked) continue;
+    reserve(plot);
+    layout.onCourt?.(x, z, flank);
+    shelter({ ...plot, w, d }, stone, seed);
   }
 }

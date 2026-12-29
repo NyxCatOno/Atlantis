@@ -10,6 +10,37 @@ const carts = deliveryRoutes();
 const horse = hitch(false);
 
 for (const aspect of [16 / 9, 390 / 844]) {
+  test(`#187 迴車時車輪、車夫和馬匹都留在畫面內，寬高比 ${aspect.toFixed(2)}`, () => {
+    const turn = places[186];
+    const { eye, aim, fov, span } = aspect < 1 ? { ...turn, ...turn.portrait } : turn;
+    const fit = span ? 360 / Math.PI * Math.atan(span / aspect) : fov;
+    const camera = new PerspectiveCamera(fit, aspect);
+    camera.position.fromArray(eye);
+    camera.lookAt(...aim);
+    camera.updateMatrixWorld();
+    const cart = carts[turn.featured.freight];
+    const point = new Vector3();
+    let arc = 0;
+    for (let frame = 0; frame <= 156; frame += 1) {
+      cart.at(turn.startTime + frame / 24, (x, z, yaw) => {
+        if (!frame) arc = -yaw;
+        if (frame === 156) arc += yaw;
+        for (const [right, y, lead] of [
+          [-.95, 12.62, -.73], [.95, 12.62, -.73], [0, 14.27, .25],
+          [0, 14.12, horse + 1.36], [-.26, 12, horse + 1.25], [.26, 12, horse + 1.25],
+        ]) {
+          point.set(x + right * Math.cos(yaw) + lead * Math.sin(yaw), y,
+            z - right * Math.sin(yaw) + lead * Math.cos(yaw)).project(camera);
+          assert.ok(Math.max(Math.abs(point.x), Math.abs(point.y)) < .98 && Math.abs(point.z) < 1,
+            `${frame} 幀超出畫面 ${point.toArray()}`);
+        }
+      });
+    }
+    assert.ok(arc > 2.4, '包括入彎、側向行走及出彎');
+  });
+}
+
+for (const aspect of [16 / 9, 390 / 844]) {
   const portrait = aspect < 1;
   test(`#48 ${portrait ? '直' : '橫'}向跟拍 24 秒，避開對向車且馬車保持在畫面中央`, () => {
     const { eye, aim } = portrait ? { ...view, ...view.portrait } : view;

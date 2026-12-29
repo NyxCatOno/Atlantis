@@ -4,6 +4,7 @@ import { waterLight, integrate, WaterPass, waterPath } from './waterLight.js';
 import { shafts } from './caustics.js';
 import silt from './silt.js';
 import seabed from './seabed.js';
+import waterDetail from './waterDetail.js';
 
 const fragmentShader = `
 uniform sampler2D tDiffuse, depths, currents, shaftField;
@@ -94,6 +95,7 @@ export default function immersion(scene, camera, sun, sea, ao, nightLight, mobil
     pass, root,
     refresh(lamp, shadows) {
       const { position } = camera;
+      if (camera.userData.quality?.water === 0) pass.field.setSize(1, 1);
       root.visible = position.y < .31;
       pass.enabled = root.visible;
       sediment.visible = position.y < 0 && nightLight.value < .98;
@@ -108,7 +110,7 @@ export default function immersion(scene, camera, sun, sea, ao, nightLight, mobil
         u.shadowReady.value = Number(Boolean(u.stoneDepth.value));
         u.sunSpace.value = lamp.shadow.matrix;
       }
-      const minimum = camera.userData.quality?.percent === 0;
+      const minimum = waterDetail(camera) === 0;
       bed(position, !pass.enabled && minimum, pass.enabled && !minimum);
       pass.uniforms.depths.value = ao.beautyRenderTarget.depthTexture;
     },

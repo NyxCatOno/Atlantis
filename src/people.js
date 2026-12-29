@@ -4,6 +4,8 @@ import { Figure, sides } from './peopleMesh.js';
 import { costume, garment, sandals, textileGLSL } from './chiton.js';
 import { uniforms, relief, scatter } from './dermis.js';
 import coiffure from './coiffure.js';
+import lips from './lips.js';
+import { skinPosition, skinMotion } from './skinMotion.js';
 import { grasp } from './basketGrip.js';
 import streetSandals from './streetSandals.js';
 
@@ -53,7 +55,7 @@ export function outlines(data, sculpt, shade) {
   return shapes;
 }
 
-function material(atlas) {
+function material(atlas, facialDetail) {
   const m = new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.83, side: THREE.DoubleSide,
   });
@@ -62,11 +64,35 @@ function material(atlas) {
   registerTexture(atlas);
   m.onBeforeCompile = (shader) => {
     shader.uniforms.skinMap = { value: atlas };
+    shader.uniforms.facialDetail = facialDetail;
     shader.uniforms.swatches = { value: complexion };
-    const varyings = 'varying vec3 vCloth; varying vec3 vMask;\n';
-    shader.vertexShader = varyings + 'attribute float surface;\n'
-      + shader.vertexShader.replace('#include <begin_vertex>', `
+    const varyings = 'varying vec3 vCloth; varying vec3 vMask; varying float vLid; varying vec2 vStrain;\n';
+    shader.vertexShader = varyings + skinPosition + 'attribute float surface;\n'
+      + shader.vertexShader.replace('#include <skinnormal_vertex>', `
+        #include <skinnormal_vertex>
+        vLid = 0.;
+        #ifdef USE_SKINNING
+          // 只讀眼瞼相對頭骨的轉角，排除頭部傾斜和角色縮放。
+          if (surface == 7. && facialDetail) {
+            // 角膜固定於頭骨，沿用上眼皮相對頭骨的轉角控制遮光。
+            vec3 lidAxis = getBoneMatrix(13.)[1].xyz;
+            float closure = dot(normalize(boneMatX[2].xyz),normalize(lidAxis));
+            vLid = smoothstep(.055,.466,closure);
+          } else if (skinIndex.x == 2. && skinIndex.y == 13.) {
+            float turn = dot(normalize(boneMatX[2].xyz),normalize(boneMatY[1].xyz));
+            vLid = smoothstep(.062,.452,turn)*skinWeight.y;
+            // 眼皮展開後，睫毛上方的皮膚貼著眼球。用頭骨空間中眼眶的
+            // 弧度鬆開原本朝下的摺面法線，避免把靜止的折線帶到眼球正中。
+            vec3 lidNormal = vec3((position.x-sign(position.x)*living.w)*32.,
+                                  (position.y-1.633)*31. - .24*vLid,1.);
+            vec3 arc = mat3(bindMatrixInverse*boneMatX*bindMatrix)*lidNormal;
+            float outer = smoothstep(.087,.098,position.z);
+            objectNormal = mix(objectNormal,normalize(arc),.86*outer*smoothstep(.04,.64,vLid));
+          }
+        #endif
+      `).replace('#include <begin_vertex>', `
         #include <begin_vertex>
+        ${skinMotion}
         vCloth = position + vec3(0.,dress.y,0.);
         vMask = vec3(uv, surface);
       `);
@@ -91,7 +117,9 @@ export async function portraits() {
     portraitData(new URL('./visages.bin', import.meta.url)),
     portraitData(new URL('./portraitShade.bin', import.meta.url)),
   ]);
-  return { forms: outlines(data, sculpt, shade), material: material(skin) };
+  // 同一套頭像由街上、車船及看台共用。只修改開關，切換畫質不重編著色器。
+  const facialDetail = { value: false };
+  return { forms: outlines(data, sculpt, shade), material: material(skin, facialDetail), facialDetail };
 }
 
 const sources = [0, 1, 2, 1, 3, 1];
@@ -128,6 +156,23 @@ export function skin(g, style, part, mirror = 0) {
     const neck = !mirror ? THREE.MathUtils.smoothstep(y, 1.43, 1.486) : 1;
     const z = depth * (0.64 + 0.36 * neck);
     const bone = [points[i + 3] + shift, points[i + 4] + shift, points[i + 5] / 65535];
+    // 匯入的閉眼權重最遠延伸到眉上約一公分。讓瞼緣保留完整行程，
+    // 沿上眼皮摺線逐漸解除牽引，眉弓留給表情肌控制。
+    if (!mirror && bone[1] === 13) {
+      const outer = THREE.MathUtils.smoothstep(Math.abs(x), .034, .049);
+      bone[2] *= 1 - THREE.MathUtils.smoothstep(y + outer * .0015, 1.6322, 1.6405);
+    }
+    // 較寬的兩種眼窩在外眼角仍有細縫，將上瞼末端的皮膚一併帶下。
+    if (!mirror && (type === 0 || type === 4) && y > 1.625 && y < 1.6365 && z > .084) {
+      const { smoothstep } = THREE.MathUtils;
+      const lateral = Math.abs(x) - .02961;
+      const pull = .68 * smoothstep(lateral, .007, .011) * (1 - smoothstep(lateral, .0128, .0158))
+        * smoothstep(y, 1.625, 1.62605) * (1 - smoothstep(y, 1.6295, 1.6355));
+      if (pull > bone[2]) {
+        bone[1] = 13;
+        bone[2] = pull;
+      }
+    }
     const u = points[i + 7] / 32765 - 1;
     const v = points[i + 8] / 32765 - 1;
     const face = u >= 0;
@@ -150,6 +195,7 @@ export function skin(g, style, part, mirror = 0) {
 export function portrait(g, style, forms) {
   const shape = forms[style.type];
   skin(g, style, shape.face);
+  lips(g, shape.face);
   coiffure(g, style, shape);
 }
 

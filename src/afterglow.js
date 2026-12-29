@@ -44,6 +44,7 @@ const common = `
   varying vec3 origin, outward;
   varying vec3 lamp;
   varying float reach;
+  varying vec4 footprint;
 `;
 
 // 以不透明場景的深度重建真正受光的點。亮度加在 HDR 緩衝區內，與近景同時曝光。
@@ -74,6 +75,15 @@ const vertexShader = common + `
     vec2 scale = vec2(projectionMatrix[0][0],projectionMatrix[1][1]);
     vec2 ndc = scale*edge/z-projectionMatrix[2].xy;
     gl_Position = vec4(clamp(ndc,-1.,1.),0.,1.);
+
+    // 遠景的燈焰和窗洞比像素小。按投影面積分配亮度，窗背面不透光。
+    float pixelScale = .5*resolution.y*scale.y/max(depth,1.);
+    float facing = max(0.,-dot(outward,center.xyz)/max(distanceEye,1.));
+    float flux = oil ? .43*source.z : .82*facing;
+    float width2 = .42 + .27*pixelScale*pixelScale;
+    float unresolved = 1.-smoothstep(.48,1.6,pixelScale);
+    vec2 pixel = .5*resolution*(1.+scale*center.xy/max(depth,1.)-projectionMatrix[2].xy);
+    footprint = vec4(pixel,.5/width2,flux*unresolved*pixelScale*pixelScale/width2);
   }
 `;
 
@@ -95,6 +105,12 @@ const fragmentShader = common + `
     } else {
       float front = smoothstep(-.24,.36,dot(delta,outward));
       amount = (.14+.86*front)*(.32/(3.5+d2)+.21*exp(-d2*.94));
+    }
+    // 只在光源附近可見的表面合成，前景屋牆及屋頂會遮住更遠的燈。
+    if (footprint.w > .0) {
+      vec2 offset = gl_FragCoord.xy-footprint.xy;
+      float visible = 1.-smoothstep(.38,oil ? 2.1 : 1.25,delta.z);
+      amount += visible*footprint.w*exp(-dot(offset,offset)*footprint.z);
     }
     float fade = 1.-smoothstep(reach*.09,reach,d2);
     gl_FragColor = vec4(vec3(1.,.391,.102)*amount*lamp.x*fade,1.);

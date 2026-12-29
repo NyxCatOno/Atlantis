@@ -21,7 +21,7 @@ async function waitForGPU(gl) {
   }
 }
 
-export default async function firstFrame({ renderer, render }, progress) {
+export default async function firstFrame({ renderer, render, warmAlternate }, progress) {
   const gl = renderer.getContext();
   let resized = false;
   const invalidate = () => { resized = true; };
@@ -33,6 +33,11 @@ export default async function firstFrame({ renderer, render }, progress) {
       context.getShaderInfoLog(fragment)].join('\n'));
   };
   try {
+    if (warmAlternate) {
+      progress(89, 'Preparing rendering modes');
+      await nextFrame();
+      warmAlternate();
+    }
     do {
       resized = false;
       // 先在起始視角產生影圖、殿內反射及後製所需的歷史影像，再以同一時刻合成。

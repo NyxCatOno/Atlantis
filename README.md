@@ -1,35 +1,74 @@
-# Atlantis
+<h1 align="center"><img src="public/trident.svg" width="34" height="34" alt=""> Atlantis</h1>
 
-Explore an imagined Atlantis on foot, from the air, or aboard a sailing ship. Follow the central avenue to the Temple of Poseidon, dive below the bridges, or take the canal from the outer harbor to the open sea. A day lasts two minutes.
+<p align="center">
+  <strong><a href="https://atlantis.luckyfish.app/">Explore in 3D</a></strong> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#run-locally">Run locally</a>
+</p>
 
-![A ship leaving the harbor, the temple at dusk, a weaver's stall and a garden](art/materials/frames.jpg)
+[![The Temple of Poseidon, gardens and sailing ships on the innermost ring, seen from above](docs/images/royal-island.webp)](https://atlantis.luckyfish.app/?view=15&hour=15.6&hold=1)
 
-## Run locally
+Follow the bridges to the Temple of Poseidon. Dive beneath the ships or board one for the passage to the open sea. This interactive city takes its layout from Plato’s *Critias* and runs in your browser with Three.js and WebGL 2.
 
-Use Node.js 22.12 or later and a browser with hardware acceleration and WebGL 2. The models, textures, lighting data and reference galleries ship with the project.
+## A day in Atlantis
 
-```sh
-git clone https://github.com/NyxCatOno/Atlantis.git
-cd Atlantis
-npm ci
-npm run dev
-```
+Each image opens the city at that viewpoint and time of day. Press **P** to let the light change. Sunrise to sunset takes two and a half minutes, and night takes another two and a half.
 
-Open the local URL printed by Vite. On macOS, after installing dependencies, you can also double-click `Atlantis.command` to launch the built preview. Run `npm run build` again after editing the source.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://atlantis.luckyfish.app/?view=47&amp;hour=9&amp;hold=1&amp;population=50"><img src="docs/images/merchant-ship.webp" width="100%" alt="A linen sail reflected in the water below the twin harbor towers"></a><br>
+      <strong>Merchant Ship</strong><br><sub>09:00 &nbsp;·&nbsp; View 47</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="https://atlantis.luckyfish.app/?view=51&amp;hour=10&amp;hold=1&amp;population=50"><img src="docs/images/potters-market.webp" width="100%" alt="Shoppers carrying baskets between painted jars and timber stalls"></a><br>
+      <strong>Potters’ Row</strong><br><sub>10:00 &nbsp;·&nbsp; View 51</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://atlantis.luckyfish.app/?view=44&amp;hour=10.5&amp;hold=1"><img src="docs/images/shoal.webp" width="100%" alt="Sunlight reaching a school of silver fish below the harbor"></a><br>
+      <strong>School of Fish</strong><br><sub>10:30 &nbsp;·&nbsp; View 44</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="https://atlantis.luckyfish.app/?view=35&amp;hour=14.5&amp;hold=1"><img src="docs/images/rings.webp" width="100%" alt="Three rings of blue water crossed by a single line of bridges, with mountains beyond"></a><br>
+      <strong>Three Rings</strong><br><sub>14:30 &nbsp;·&nbsp; View 35</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://atlantis.luckyfish.app/?view=186&amp;hour=15.3&amp;hold=1&amp;population=50"><img src="docs/images/weaver.webp" width="100%" alt="A weaver in conversation beside rolls of patterned cloth"></a><br>
+      <strong>The Weaver</strong><br><sub>15:18 &nbsp;·&nbsp; View 186</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="https://atlantis.luckyfish.app/?view=188&amp;hour=16.8&amp;hold=1"><img src="docs/images/harbor-lanes.webp" width="100%" alt="Courtyards and terracotta roofs along the outer harbor in the late afternoon"></a><br>
+      <strong>Harbor Lanes</strong><br><sub>16:48 &nbsp;·&nbsp; View 188</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://atlantis.luckyfish.app/?view=12&amp;hour=17.75&amp;hold=1"><img src="docs/images/temple-at-dusk.webp" width="100%" alt="The first fires lighting the columns of the temple at dusk"></a><br>
+      <strong>Temple Steps</strong><br><sub>17:45 &nbsp;·&nbsp; View 12</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="https://atlantis.luckyfish.app/?view=69&amp;hour=20&amp;hold=1"><img src="docs/images/hall-of-poseidon.webp" width="100%" alt="A lamp-lit aisle flanked by gilded Nereids, with Poseidon at the far end"></a><br>
+      <strong>The Sanctuary</strong><br><sub>20:00 &nbsp;·&nbsp; View 69</sub>
+    </td>
+  </tr>
+</table>
 
-## Sail out of the city
+These stills come from the live renderer in Cinematic mode at full quality. Ships and pedestrians take different routes on each visit. On slower devices, press **M** to switch to [Performance](#graphics-and-traffic).
 
-Press **B** to board a ship. Drag to look around, scrub the timeline, switch between **1×**, **8×** and **32×**, or choose **Skip to sea**. The ship steers itself. Move in any direction to leave it.
+## Explore the city
 
-Harbor traffic changes with daylight. Boats slow at the bridge, pass through separate arches and steer around occupied berths. Beyond the breakwaters, each departure takes a heading toward open water and fades at its own distance. Inbound ships appear on separate approaches. The camera rises clear of the rigging and lets the ship sail away.
+Choose the place name at the lower left to search **188 viewpoints** by number, English name or Ancient Greek name. Try `#187` to watch a horse turn a loaded cart between the colonnades. Select the same view to see the turn again.
 
-Board again to draw a new schedule. Rewinding preserves the current voyage, so you can photograph the same encounter from another angle. Reloading also changes the occupied docks, sail patterns and traffic around the rings.
+- **Walk the market.** Start at [the coastal square](https://atlantis.luckyfish.app/?view=174&hour=10&hold=1) or visit [the cloth stall](https://atlantis.luckyfish.app/?view=186&hour=10&hold=1&population=50). During market hours, two speakers exchange glances and gestures. The conversation is silent.
+- **Sail to sea.** Press **B** to board. Drag to look around, scrub the timeline or choose **Skip to sea**. The full voyage takes about 33 minutes at **1×**, four minutes at **8×** or one minute at **32×**. These speeds affect the voyage independently of the sun. Move to disembark.
+- **Visit the sanctuary.** Walk down [the central aisle](https://atlantis.luckyfish.app/?view=69&hour=20&hold=1) to see Poseidon’s chariot. Browse [the hundred Nereids](https://atlantis.luckyfish.app/hundred/) and pick a figure to see her sculpture in the temple.
 
-[![The route from the harbor bridge to the open sea](art/canal/passage.jpg)](art/canal/sea-gate.jpg)
-
-## Find a view
-
-Select the place name in the lower left and search by number or name. The 185 viewpoints have Ancient Greek names and English subtitles.
+<details>
+<summary>More viewpoints and routes</summary>
 
 | View | What to look for |
 | --- | --- |
@@ -59,51 +98,77 @@ Select the place name in the lower left and search by number or name. The 185 vi
 | 183 | Water breaking against the quay and draining from the stone |
 | 184 | A view through the crown of a garden tree, among its twisting branches |
 | 185 | A downward view of droplets falling back into the sea beside the breakwater |
+| 186 | Conversation at the cloth stall, with a close view of the weaver |
+| 187 | A horse taking a loaded cart around the bend between the colonnades |
+| 188 | Winding streets and open work yards behind the outer harbor |
 
-At 50% texture quality or above, try 184 at 09:00 and move through the garden. Individual leaves give way to folded twigs, then to curved sprays attached to the same branches. The last layer reaches up to 17 m at Medium and 27 m at higher settings. In the outer districts, views 142 and 172 show clusters of leaves around fixed trunks. Trees beyond the geometry budget use shaded side and overhead images.
+Harbor traffic changes with daylight. Boats slow at the bridge, pass through separate arches and steer around occupied berths. Beyond the breakwaters, each departure takes a heading toward open water and fades at its own distance. Inbound ships appear on separate approaches. At the end of the voyage, the camera rises clear of the rigging and lets the ship sail away.
 
-On desktop at Medium or above, play 183 to watch a wave hit the stone and 185 to see the drops land. Nearby droplets can deflect, merge or split. Faster impacts can produce smaller drops if there is enough energy to form new surfaces. The solver tracks their trajectories, subsequent collisions and individual ripple footprints. At 75% and above, large drops refract a live view of the quay and sea.
+Board again to draw a new schedule. Rewinding preserves the current voyage, so you can photograph the same encounter from another angle. Reloading also changes the occupied docks, sail patterns and traffic around the rings.
 
-Near either exposed breakwater, a 5.4 m wide volume follows the camera. WebGL 2 advances liquid fraction and velocity in three dimensions at 40 steps per second. A pressure solve redirects flow around the posts and the round beacon, and a surface mesh follows the crest as it curls back. Medium uses 48 × 24 × 48 cells. Higher settings use 64 × 32 × 64 cells.
+[Voyage sequence](art/canal/passage.jpg) · [Sea gate](art/canal/sea-gate.jpg) · [Canal banks](art/canal/banks.jpg)
 
-This is a local approximation. The grid exchanges water with the underlying wave surface. The airborne model shares the wave forcing but uses separate breakup and collision rules. Distant water, aerial views and devices without floating-point render targets use the ocean wave model. Select Minimum to release the local fluid buffers.
+To share a viewpoint, use a URL such as [`?view=188&hour=15.8&hold=1`](https://atlantis.luckyfish.app/?view=188&hour=15.8&hold=1). The hour is decimal, so `15.8` means 15:48. Removing `hold=1` lets the sun and moon move unless your device requests reduced motion. In that case, press **P** to start the clock or use the voyage’s play button to start sailing.
 
-Try **City and Plain** at 16:00 and **Blossom** at 09:00. Press **C** to save a photograph without the controls. GitHub and [luckyfish.app](https://www.luckyfish.app/) are in the header on wide screens and in the controls guide on smaller ones.
-
-Start at 174 to walk around the coastal market. From 154 or 155, press F to land on the same street. The walkable square spans 82 by 82 scene units. Switch to flight to cross the residential blocks between the market and the canal towpath.
-
-![The two raised canal paths in the morning](art/canal/banks.jpg)
-
-To open Canal Banks directly, append `?view=172&hour=10&hold=1&population=100&quality=0` to the local URL. This holds the morning light while traffic continues to move. If your device requests reduced motion, start the voyage with the play button.
+</details>
 
 ## Controls
 
 | Action | Input |
 | --- | --- |
-| Look around | Drag or use the arrow keys |
-| Move | W, A, S, D |
-| Move faster | Hold Shift |
-| Walk or fly | F |
-| Dive or rise in flight | Q or E |
-| Jump underwater | V |
+| Look around | Hold the left mouse button and drag, or use the arrow keys |
+| Move | W, A, S, D or the mouse wheel |
+| Move faster / zoom in | Hold Shift / hold Z |
+| Switch between walking and flying | F |
+| Dive / rise in flight | Q / E |
+| Jump to the school of fish underwater | V |
 | Board a ship | B |
-| Zoom | Hold Z |
-| Hold or resume daylight | P |
-| Change the time of day | L |
-| Hide controls | H |
+| Visit the first ten viewpoints | 1–9, then 0 for the tenth |
+| Previous / next Nereid | `[` / `]` |
+| Hold or resume the sun and moon | P |
+| Cycle through six times of day | L |
+| Switch between Cinematic and Performance | M |
+| Hide or show controls | H |
 | Save a clean PNG | C |
-| Show controls and shortcuts | ? |
+| Open the controls guide | ? |
 
-On a touch screen, drag to look around, use the left stick to move and the arrows on the right to change depth or altitude.
+On a touch screen, drag to look around, use the left stick to move and tap the arrows on the right to change depth or altitude. In flight, descend over a canal to dive. Switch to walking to return to shore.
 
-## Performance
+## Graphics and traffic
 
-Open **Settings** using the gear in the upper right. You can adjust the two sliders independently. The browser remembers your choices locally. URL parameters such as `?population=0&quality=0` apply to that visit without overwriting saved settings.
+Open **Settings** with the gear in the upper right. Press **M** to switch modes without losing your position or changing the time of day.
 
-- **Texture quality** starts at **50% (Medium)**. Five levels adjust image resolution, shadow maps, water reflections, post-processing and frame rate. At 0%, most surface textures are limited to 128 pixels on the long edge. Original images still load so you can raise quality without reloading the page.
-- **Population density** starts at **50% (Half)** and ranges from 0% to 100%. At zero, pedestrians, spectators, horses, chariots and sailing traffic stop. The 36 moored boats, fish and statues remain. You can still follow the voyage as a camera path.
+| | Cinematic | Performance |
+| --- | --- | --- |
+| Best for | Close views, reflections and photography | Exploring on a tighter GPU budget |
+| Rendering | Adjustable shadows, water and indirect light | Simplified geometry and water, no real-time shadows or planar reflections |
+| Traffic | Adjustable from empty streets to full crowds | Up to 50% ships, 10% pedestrians and 12% horse traffic. Empty grandstands |
+| PNG capture | Up to 3840 × 2160 at 16:9 on supported devices | Current rendering resolution |
 
-At Medium or above on desktop, nearby surfaces exchange a second bounce of light in screen space. The same settings enable spray close to the breakwaters. High-resolution photographs use multiple samples. Devices with limited memory, touch devices and the two lowest quality levels cap the long edge at 1920 pixels. Other configurations support up to 3840 pixels, subject to GPU limits.
+**Cinematic** opens on a first visit with **Quality preset** and **Population density** both at 50%. The five quality levels adjust resolution, shadows, reflections, effects and frame rate. At Minimum, most textures use at most 128 pixels on their long edge. The source files still load so you can raise quality without a reload.
+
+- Under **Advanced**, leave an option on **Auto** to follow the preset. A manual choice stays in place when you change presets or switch modes. **Reset** clears the advanced choices and keeps the two sliders.
+- Adjust traffic in Cinematic. Both modes respect lower density and the individual switches for pedestrians, carriages and ships. At 0%, fish, statues and 36 moored boats remain. The canal voyage still works as a camera path.
+- For a high-resolution photo, select **Medium** or higher in Cinematic and press **C**. The camera takes multiple samples and omits the controls. Touch devices, low-memory devices and the two lowest presets cap the long edge at 1920 pixels. The GPU and aspect ratio can lower the limit further.
+
+**Performance** targets 60 FPS at up to 2560 × 1440 on a 16:9 desktop. Actual frame rate depends on the hardware and view. Touch devices use a smaller pixel budget. Turn on **FPS Counter** to see the frame rate and render resolution.
+
+The browser remembers manual changes. Try [Performance](https://atlantis.luckyfish.app/?mode=performance) or [Cinematic with no traffic](https://atlantis.luckyfish.app/?mode=cinematic&population=0&quality=50) for one visit without changing saved preferences.
+
+<details>
+<summary>Rendering notes for close views, trees and breaking waves</summary>
+
+In Cinematic, the camera focuses on the nearer visible eye at the market stalls. At Medium or higher, the renderer adds geometry to nearby faces. Skin highlights follow the movement of the cheeks and lips. The upper eyelid shades the reflection of the sky as the eye closes. The braids use three interwoven sections and the beards follow the jaw. Performance and lower presets skip the extra face geometry, skin normal calculations and additional sky sample.
+
+In Cinematic with Advanced options on Auto, Medium and higher presets enable a second bounce of light in screen space on desktop. Visit **Inside the Canopy** (184) at 09:00. Individual leaves give way to folded twigs and then curved sprays attached to the same branches. The last layer reaches up to 17 m at Medium and 27 m at higher settings. Beyond the geometry budget, the renderer uses shaded side and overhead images.
+
+On desktop at Medium or above, play 183 to watch a wave hit the stone and 185 to see the drops land. Nearby droplets can deflect, merge or split. Faster impacts can produce smaller drops if there is enough energy to form new surfaces. The solver tracks their trajectories, subsequent collisions and individual ripple footprints. At 75% and above, large drops refract a live view of the quay and sea.
+
+Near either exposed breakwater, a 5.4 m wide volume follows the camera. WebGL 2 advances liquid fraction and velocity in three dimensions at 40 steps per second. A pressure solve redirects flow around the posts and the round beacon, and a surface mesh follows the crest as it curls back. Medium uses 48 × 24 × 48 cells. Higher settings use 64 × 32 × 64 cells.
+
+This is a local approximation. The grid exchanges water with the underlying wave surface. The airborne model shares the wave forcing but uses separate breakup and collision rules. Distant water, aerial views and devices without floating-point render targets use the ocean wave model. With water on Auto, Minimum releases the local fluid buffers. To turn off the local simulation independently, set **Water, Breakers & Refraction** to **Basic**.
+
+</details>
 
 ## Design references
 
@@ -113,6 +178,19 @@ The sanctuary contains a chariot drawn by six winged horses and a hundred Nereid
 
 [Temple details](art/materials/poseidon.jpg) · [Ships and rigging](art/materials/fleet.jpg) · [City gallery](art/materials/voyage.jpg) · [Asset credits and third-party licenses](public/credits.txt)
 
+## Run locally
+
+Use Node.js 22.12 or later and a browser with hardware acceleration and WebGL 2. The models, textures, lighting data and reference galleries ship with the project.
+
+```sh
+git clone https://github.com/NyxCatOno/Atlantis.git
+cd Atlantis
+npm ci
+npm run dev
+```
+
+Open the local URL printed by Vite. On macOS, after installing dependencies, you can also double-click `Atlantis.command` to launch the built preview. Run `npm run build` again after editing the source.
+
 ## Build and verify
 
 ```sh
@@ -121,18 +199,32 @@ npm run build
 npm run preview -- --port 4186
 ```
 
+<details>
+<summary>Browser checks and frame rate measurements</summary>
+
 For browser checks, keep the preview running and open a second terminal. The scripts use a local Chrome installation and Playwright Core.
 
 ```sh
 workdir=$(mktemp -d)
 npm install --prefix "$workdir" playwright-core
 export NODE_PATH="$workdir/node_modules"
+node scripts/checkSettings.mjs http://127.0.0.1:4186/
 node scripts/checkPassage.mjs
 node scripts/checkViews.mjs
+MODE=performance node scripts/checkViews.mjs
+node scripts/checkModes.mjs
+BENCH=1 node scripts/checkModes.mjs
+BENCH=cinematic node scripts/checkModes.mjs
 node scripts/checkStartup.mjs
 ```
 
 The checks exercise boarding, replay, quality changes and saved preferences, read back every viewpoint on desktop and emulated mobile, and verify that the loading screen stays in place when a texture is delayed or fails.
+
+Run `node scripts/checkClock.mjs` to check one full cycle in Chrome. The test starts with reduced motion and a paused clock at sunrise. It resumes playback and compares noon, sunset, midnight and the next sunrise with elapsed real time. Allow just over five minutes.
+
+The mode check switches between both modes with a custom population and carriages disabled. The optional `BENCH=1` run sets population to 50% with traffic enabled and counts frames submitted to the default WebGL framebuffer while moving at eight viewpoints. It uses a 1280 × 720 viewport at device pixel ratio 2 and verifies the actual drawing buffer size. Add `VIEWS='[47,48,49,160,172]'` for the merchant ship, horse cart, chariot race, sea departure and canal banks. Use `HOUR=21` for night, `LIVE=1` to advance the sun and moon, or `DURATION=5000` for five seconds per view after warm-up.
+
+`BENCH=cinematic` runs a separate stationary test with the 100% quality preset, 50% population and a 1920 × 1080 drawing buffer. The camera stays on each speaker for the entire sample, then visits the inner district, courtyards and harbor. This test counts frames presented from the temporal history buffer. At full quality the stationary camera targets 30 fps when a face fills the foreground and 24 fps elsewhere. Actual frame rates depend on the device and scene.
 
 To check droplet contacts against the moving wave surface, use the development server (`npm run dev`) and the same Playwright setup. The probe reads particle positions from WebGL2 and compares the main and reflected views. It checks that merged drops produce only one landing, that the ripple field clears between crests and that seeking and resolution changes reproduce the same field. The counts include repeated observations of each contact over time. The flow probe reads the three-dimensional grid before and after pressure projection. It checks for flow through solid walls, validates the surface crossings and verifies that moving the camera on a paused frame preserves the overlapping cells.
 
@@ -141,14 +233,39 @@ node scripts/checkDrops.mjs http://127.0.0.1:5173/
 node scripts/checkFlow.mjs http://127.0.0.1:5173/
 ```
 
+</details>
+
 <details>
-<summary>Reproduce the canal gallery and lighting data</summary>
+<summary>Reproduce the tours and lighting data</summary>
 
 With the development server running on port 5173, use the Playwright setup above to capture frames from the live scene. The recording script fixes the seeds for ships and pedestrians along the canal for repeatable images.
 
 ```sh
 CANAL=1 SAMPLE=1 node scripts/recordTour.mjs http://127.0.0.1:5173/ "$workdir/frames"
 ```
+
+For a silent 16-second sequence of the conversation, the cart turning and the harbor lanes, run the following with the development server running. The recorder renders each frame in Three.js. FFmpeg encodes the resulting 1920 × 1080 images at 24 fps.
+
+```sh
+DETAILS=1 node scripts/recordTour.mjs http://127.0.0.1:5173/ "$workdir/harbor"
+ffmpeg -framerate 24 -i "$workdir/harbor/%d.jpg" -an -c:v libx264 -pix_fmt yuv420p -preset fast -crf 16 -movflags +faststart "$workdir/Atlantis-Harbor.mp4"
+```
+
+For a 19-second tour of the market and its surrounding neighborhoods, use the portrait sequence. Each shot and reverse shot shares a continuous conversation clock. Add `SAMPLE=1` to check three frames from each shot before recording the full sequence.
+
+```sh
+PORTRAITS=1 node scripts/recordTour.mjs http://127.0.0.1:5173/ "$workdir/market"
+ffmpeg -framerate 24 -i "$workdir/market/%d.jpg" -an -c:v libx264 -pix_fmt yuv420p -preset fast -crf 16 -movflags +faststart "$workdir/Atlantis-Market.mp4"
+```
+
+For a 20-second sequence of tighter portraits, courtyards and the harbor skyline, use the following commands. The recorder renders 480 frames individually. Playback at 24 fps is independent of the browser's real-time frame rate.
+
+```sh
+PORTRAITS=close node scripts/recordTour.mjs http://127.0.0.1:5173/ "$workdir/expressions"
+ffmpeg -framerate 24 -i "$workdir/expressions/%d.jpg" -an -c:v libx264 -pix_fmt yuv420p -preset fast -crf 16 -movflags +faststart "$workdir/Atlantis-Expressions.mp4"
+```
+
+After changing head, hair or brow geometry, run `node scripts/portraitLight.js` to regenerate the 66 sets of facial occlusion values in `src/portraitShade.bin`. Run `node --test test/visages.test.js test/eyelids.test.js test/coiffure.test.js` to check the geometry and baked data.
 
 To rebuild indirect lighting after geometry changes, export the scene and run the offline sampler. The precomputed data is already included for normal use.
 

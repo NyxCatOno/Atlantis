@@ -116,9 +116,19 @@ void main() {
   clear += vec3(.28,.251,.211)*pow(facing,32.);
 
   vec3 lit = mix(vec3(.34,.408,.55),vec3(1.57,1.65,1.76),clamp(veil*.47+.39*scan.r+.13*lace,0.,1.));
-  float relief = texture2D(cloudMap,windUV+.005*sunRay.xz).r;
-  float sunlit = clamp(.77+.68*warm+(veil-relief)*.73,.49,1.52);
-  lit *= sunlit;
+  // 將日光投向全景圖的局部經緯線。迎光的薄邊和厚雲下方取自同一片雲，
+  // 水面反射與直接仰望沿用相同的透光率，天頂附近逐漸收斂。
+  float latitude = max(.02,dot(d.xz,d.xz));
+  vec2 tangent = vec2(.5*(d.x*sunRay.z-d.z*sunRay.x)/latitude,
+    (sunRay.y-d.y*phase)*inversesqrt(latitude));
+  vec2 reach = tangent*(.006/PI);
+  float lip = texture2D(weather,vec2(fract(coord.x+reach.x),coord.y+reach.y)).r;
+  float body = texture2D(weather,vec2(fract(coord.x+4.7*reach.x),coord.y+4.7*reach.y)).r;
+  float cover = smoothstep(.07,.55,.57*lip+.43*body-.18*horizon);
+  float rimLight = smoothstep(.016,.31,scan.r-.66*lip-.34*body);
+  float sunlit = .86+.52*warm+.23*rimLight;
+  lit *= mix(vec3(1.09,1.06,1.),vec3(.59,.68,.79),cover*thickness)*sunlit;
+  lit += vec3(1.,.924,.81)*rimLight*(.17+.75*forward);
   lit += vec3(.21,.29,.41)*max(.0,veil-lace)*thickness;
   vec3 blue = mix(clear,lit,clouds);
   // 日落時，低空積雲背光處偏冷，朝日的一緣仍接得到斜射光。

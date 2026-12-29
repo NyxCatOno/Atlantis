@@ -64,6 +64,20 @@ test('進場前旋轉螢幕會先依新尺寸重新合成', async (t) => {
   assert.equal(history.filter((item) => item === 'free').length, 2);
 });
 
+test('只在首次彩現前預熱一次另一種模式，重設尺寸不重複編譯', async (t) => {
+  const { view, progress, history, events } = setup(t, []);
+  view.warmAlternate = () => history.push('warm');
+  await firstFrame(view, (percent) => {
+    progress(percent);
+    if (percent === 97 && history.filter((entry) => entry === 97).length === 1) {
+      events.dispatchEvent(new Event('resize'));
+    }
+  });
+  assert.deepEqual(history.slice(0, 4), [89, 'warm', 91, 'draw']);
+  assert.equal(history.filter((entry) => entry === 'warm').length, 1);
+  assert.equal(history.filter((entry) => entry === 'draw').length, 4);
+});
+
 test('GPU 等候失敗、繪製錯誤與顯示中斷都不會開放進場', async (t) => {
   const { gl, view, progress, history } = setup(t, [2]);
   await assert.rejects(firstFrame(view, progress), /interrupted/);

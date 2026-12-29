@@ -103,7 +103,8 @@ void main() {
   float invW = 1. / (projectionInv[2].w*(z*2.-1.) + projectionInv[3].w);
   vec3 viewPos = vec3((vUv*2.-1.)*vec2(projectionInv[0][0],projectionInv[1][1])
     + vec2(projectionInv[3][0],projectionInv[3][1]), -1.) * invW;
-  float dist = min(200.,length(viewPos));
+  float rangeToSurface = length(viewPos);
+  float dist = min(200.,rangeToSurface);
   vec3 base = localLight(viewPos,dist,orig);
   float light = 0.;
   float w = .0001;
@@ -131,6 +132,16 @@ void main() {
   float clear = 1.-smoothstep(.999998,.99999997,z);
   vec3 color = base*(1.-opacity)+horizon*opacity*.22+scattered*(1.-exp(-integral*density));
   color = mix(base,color,clear);
+  // The local shaft march ends at 118 m. Beyond it, salt haze washes out
+  // distant hulls and the water beneath them in the same light. Hand off
+  // to the aerial scattering pass as the viewer climbs above the quays.
+  if (z < 1. && rangeToSurface > 118.) {
+    float salt = 1.-smoothstep(16.,104.,viewToWorld[3].y);
+    float grazing = 1.-smoothstep(.045,.28,abs(dir.y));
+    float column = min(4800.,rangeToSurface-118.)*(.00029+.065*density);
+    float veil = salt*grazing*(1.-exp(-column));
+    color = mix(color,horizon*.72,veil);
+  }
   sacred /= w;
   color = mix(color, vec3(.79,.74,.66), min(.106,sacred.x*.00255));
   color += vec3(.189,.071,.012)*sacred.y;
@@ -192,6 +203,7 @@ export default class Haze extends Pass {
         shift,
         sunInView: { value: new THREE.Vector3() },
         relief: { value: 1 },
+        portraitPlane: { value: new THREE.Vector2() },
         image,
         mist: { value: this.layer.texture },
         irradiance: { value: this.gi.texture },
@@ -206,6 +218,16 @@ export default class Haze extends Pass {
 
   setHistory(uniforms) {
     Object.assign(this.indirect.material.uniforms, uniforms);
+  }
+
+  release() {
+    this.enabled = false;
+    this.layer.dispose();
+    this.gi.dispose();
+    this.returnLight.dispose();
+    this.priorLight?.dispose();
+    this.priorLight = null;
+    this.indirect.material.uniforms.priorLight.value = null;
   }
 
   setSize(width, height) {
@@ -253,6 +275,8 @@ export default class Haze extends Pass {
     }
     mix.sunInView.value.copy(rays.sunDir.value).transformDirection(this.eye.matrixWorldInverse);
     mix.relief.value = 1 - .33 * (this.eye.userData.portrait ?? 0);
+    const focus = this.eye.userData.eyeFocus;
+    mix.portraitPlane.value.set(focus?.z ?? 0, focus?.w ?? 0);
     mix.airMix.value = THREE.MathUtils.smoothstep(this.eye.position.y, .16, .56);
     const strength = .00186 - .00108 * THREE.MathUtils.smoothstep(rays.sunDir.value.y, .16, .51);
     mix.density.value = this.lightStrength * strength * (1 - THREE.MathUtils.smoothstep(this.eye.position.y, 68, 119));

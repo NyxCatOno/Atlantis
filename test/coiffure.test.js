@@ -50,3 +50,60 @@ test('下頜的長鬚跟隨下巴，唇鬚與鬢角則留在頭骨', () => {
     assert.ok(jaw > 3000 && upper > 100);
   }
 });
+
+test('長短雙辮各有三股交織的髮束，髮梢伸出金箍並留在頭骨上', () => {
+  for (const seed of [7, 9, 31]) {
+    const g = new Figure(true);
+    portrait(g, costume(seed), forms);
+    const locks = [[], []];
+    const tips = [Infinity, Infinity];
+    const cuffs = [Infinity, Infinity];
+    for (let i = 0; i < g.fabric.length; i += 1) {
+      const [x, y, z] = g.positions.slice(3 * i, 3 * i + 3);
+      const side = Number(x > 0);
+      if (g.fabric[i] === 2 && g.uv[i * 2 + 1] < -1.05) {
+        assert.equal(g.joints[i * 4], 2);
+        if (g.uv[i * 2 + 1] > g.uv[i * 2 - 1] + .5 || g.uv[i * 2 - 1] >= -1.05) {
+          locks[side].push([]);
+        }
+        locks[side].at(-1).push(y);
+      }
+      if (z > -.085 || Math.abs(x) < .059) continue;
+      if (g.fabric[i] === 2) tips[side] = Math.min(tips[side], y);
+      if (g.fabric[i] === 9) cuffs[side] = Math.min(cuffs[side], y);
+    }
+    locks.forEach((strands, side) => {
+      assert.equal(strands.length, 3);
+      for (const strand of strands) {
+        assert.ok(Math.max(...strand) > 1.66);
+        assert.ok(Math.abs(Math.min(...strand) - cuffs[side]) < .009);
+      }
+      assert.ok(tips[side] < cuffs[side] - .014);
+    });
+    assert.notEqual(cuffs[0], cuffs[1]);
+  }
+});
+
+test('鬢鬚橫跨兩側顳骨，轉頭或張口時同根細鬚保留色澤與蒙皮權重', () => {
+  for (const seed of [20, 42]) {
+    const g = new Figure(true);
+    portrait(g, costume(seed), forms);
+    const tones = [new Set(), new Set()];
+    for (let i = 0; i < g.fabric.length; i += 1) {
+      if (g.fabric[i] !== 2 || g.uv[i * 2] > -1.5 || g.uv[i * 2 + 1] !== 0) continue;
+      const root = i;
+      // 四個截面，每面兩個頂點。即使根在界線外但梢在界線內也從毛根判斷。
+      i += 7;
+      const [x, y, z] = g.positions.slice(3 * root, 3 * root + 3);
+      if (Math.abs(x) < .055 || y < 1.6 || z > .05) continue;
+      const tone = Math.floor(-g.uv[root * 2]);
+      tones[Number(x > 0)].add(tone);
+      assert.equal(g.joints[root * 4], 2);
+      assert.equal(g.joints[root * 4 + 1], 14);
+      assert.ok(z > .018);
+      assert.equal(Math.floor(-g.uv[i * 2]), tone);
+      assert.equal(g.weights[root * 4], g.weights[i * 4]);
+    }
+    tones.forEach((side) => assert.ok(side.size > 15));
+  }
+});

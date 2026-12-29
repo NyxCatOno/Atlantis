@@ -15,7 +15,8 @@ export default function hairSurface(g, height) {
     const x = g.positions[i];
     const z = g.positions[i + 2] + 0.003;
     // 排除耳輪、鼻梁及顴骨，以免髮線跟著凸出。
-    if (y < 1.632 && (z > 0.048 || (Math.abs(x) > 0.07 && z > -0.029))) continue;
+    // 耳輪最高點因頭型可達 1.640 m。整圈一起排除，避免鬢角凸成尖板。
+    if ((y < 1.632 && z > .048) || (y < 1.643 && Math.abs(x) > .068 && z > -.035)) continue;
     vertices.push(x / 0.081, (y - 1.635) / lift, z / 0.109);
   }
   const table = new Float32Array(columns * (rows + 1));

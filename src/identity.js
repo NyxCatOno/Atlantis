@@ -59,6 +59,8 @@ export function identity(serial, style, seated = false) {
     fold: new THREE.Vector2(),
     gaze: new THREE.Vector2(),
     expression: new THREE.Vector3(),
+    articulation: new THREE.Vector4(),
+    diction: new THREE.Vector4(),
     beardTone: locks,
     traits: new THREE.Vector4(
       (silver ? 0.71 : 0.07) + random() * 0.26, beardStyle(style) * (0.91 + 0.09 * random()),
@@ -89,25 +91,91 @@ export const silhouette = `
     float front = smoothstep(.047,.09,p.z);
     float nose = (1. - smoothstep(.004,.026,abs(p.x))) * front
                * (1. - smoothstep(.007,.041,abs(y-1.595)));
+    float mouthY = 1.5658 - .011 * step(.0294,living.w);
     float lips = (1. - smoothstep(.005,.032,abs(p.x))) * front
-               * (1. - smoothstep(.001,.024,abs(y-1.557)));
+               * (1. - smoothstep(.001,.018,abs(y-mouthY)));
     p.x *= 1. + head * (.062 * features.x + .089 * cheek*features.y + .14 * jaw*features.z);
     p.x += .0022 * sign(p.x) * eye * features.w * front;
     p.z += head * (nose * .008 * habitus.z + jaw * .004 * features.z - eye*.002*features.w);
     p.x += head * front * (.0025 * jaw * habitus.y + .0018 * nose * features.w);
     p.y += head * front * p.x * (.036 * eye * habitus.w + .043 * lips * features.x);
-    // 嘴角上提時牽動顴肌，皺眉時內眉稍微靠攏。角膜和眼瞼留在同一個座標系。
-    float cheekLift = front*(1.-smoothstep(.012,.042,abs(y-1.585)))
-      * smoothstep(.015,.046,abs(p.x));
-    float corner = front*(1.-smoothstep(.001,.018,abs(abs(p.x)-.021)))
-      * (1.-smoothstep(.003,.025,abs(y-1.555)));
+    // 以連續權重分配左右表情，避免鼻樑與唇中央沿中線裂開。
+    float side = smoothstep(-.014,.014,position.x)*2.-1.;
+    float smile = expression.x + side*articulation.x;
+    // 微笑達最大行程後減速，避免唇角突然拉成尖角。
+    float excess = max(smile-.55,0.);
+    smile += excess/(1.+3.1*excess) - excess;
+    float lift = expression.y + side*articulation.y;
+    // 六個原始頭型嘴角距中線約 20–27 mm。在原始座標上沿唇線漸增
+    // 提拉，讓唇峰、嘴角與外側的皮膚連續，顴肌稍後向外隆起。
+    float lateral = abs(position.x);
+    float broad = step(.0294,living.w);
+    float rim = .0215 + .004*broad;
+    float corner = front*smoothstep(.004,rim,lateral)*(1.-smoothstep(rim,.053,lateral))
+      * (1.-smoothstep(.004,.031,abs(y-mouthY)));
+    float cheekLift = front*(1.-smoothstep(.011,.034,abs(y-1.591)))
+      * smoothstep(.013,.036,lateral)*(1.-smoothstep(.044,.072,lateral));
+    float hollow = front*(1.-smoothstep(.001,.008,abs(lateral-rim-.004+.32*(y-mouthY))))
+      * (1.-smoothstep(.003,.016,abs(y-mouthY)));
     float brow = front*smoothstep(1.632,1.64,y)*(1.-smoothstep(1.648,1.668,y))
-      * (1.-smoothstep(.031,.056,abs(p.x)));
+      * (1.-smoothstep(.038,.058,lateral));
+    float joy = smoothstep(.08,.78,smile);
+    float pull = .0052*smile + (.0039-.0018*broad)*joy;
+    float cheekTone = .48*smile + .68*articulation.z + .15*diction.z;
+    float arch = smoothstep(.016,.039,lateral);
     p.y += lips * abs(p.x) * .109 * habitus.y - .0025 * nose * features.y;
-    p.y += expression.x * (corner*.0043+cheekLift*.0025) + brow*.0037*expression.y;
-    p.x += sign(p.x) * (.0027*expression.x*corner + .0016*brow*expression.y);
-    p.z += .0015*cheekLift*expression.x + lips*.002*expression.z;
-    p.x -= lips*p.x*.104*expression.z;
+    p.y += brow*(.0048*lift + (.00145*arch-.00052)*joy);
+    p.x += side*.0016*brow*lift;
+    if (front > 0. && lateral < .075 && y > 1.52 && y < 1.626) {
+      // 唇緣上下部位靜止時在高度上重疊，依下顎的蒙皮權重區分。
+      // 口腔入口使用相同權重，牙齒則留在原本的上顎位置。
+      float lowerLip = 1.-smoothstep(-.003,.003,y-mouthY);
+      float tissue = 1.;
+      #ifdef USE_SKINNING
+        if (skinIndex.y == 14.) lowerLip = smoothstep(.12,.84,skinWeight.y);
+        if (tag == 0. && skinIndex.x == 2. && skinIndex.y == 0.) tissue = 0.;
+      #endif
+      float closed = 1.-smoothstep(.035,.53,articulation.w);
+      float seal = closed*(.23+.19*joy+.22*diction.x);
+      float pucker = max(0.,expression.z);
+      float spread = max(0.,-expression.z);
+      float tucked = diction.y*lowerLip;
+      float upper = diction.z*(1.-lowerLip);
+      float openLip = smoothstep(.04,.59,articulation.w);
+      // 唇輪匝肌向前收攏或向兩旁展開。唇齒音將下唇向齒緣內捲，
+      // 發閉唇音則讓肌肉先壓合，維持嘴角和黏膜的連續。
+      float seam = y-mouthY-.0009;
+      float mouthRise = .00098*joy*closed + .00118*upper + .00039*tucked
+        + .00121*diction.y*(1.-lowerLip)
+        + .00057*diction.x*(lowerLip-.48) - .00089*lowerLip*openLip;
+      // 圓唇把開口集中在正中，口角向內聚攏；展唇時則沿牙弓橫向拉開。
+      float rimShape = smoothstep(.003,.015,lateral);
+      mouthRise += pucker*openLip*(.48-lowerLip)*(.00352-.00634*rimShape);
+      p.y += tissue*(lips*mouthRise + corner*(pull-seam*seal)
+        + cheekLift*.0051*cheekTone);
+      p.x += tissue*side*corner*(.0032*smile + .0028*joy + .0024*spread - .0046*pucker);
+      p.x -= tissue*lips*p.x*(.14*expression.z+.082*pucker);
+      p.z += tissue*(.0034*cheekLift*cheekTone - .00131*hollow*joy
+        + lips*(.00372*pucker - .00117*spread - .00184*tucked
+        + .00046*diction.x + .00087*lowerLip*openLip));
+      // 從唇峰沿人中延伸到鼻翼。吸氣時鼻孔外擴，展唇時向上提拉；
+      // 提拉的幅度沿鼻梁衰減，不讓整個鼻尖跟著下顎跳動。
+      float ridge = front*(1.-smoothstep(.001,.006,abs(lateral-.004)))
+        * smoothstep(.003,.012,seam)*(1.-smoothstep(.013,.025,seam));
+      float wing = front*(1.-smoothstep(.0032,.0095,abs(lateral-.014)))
+        * (1.-smoothstep(.003,.013,abs(y-1.584+.003*broad)));
+      p.x += side*wing*(.00124*diction.w+.00052*diction.z);
+      p.y += wing*(.00107*diction.z+.00074*joy)
+        + ridge*(.00086*diction.z-.00031*diction.x);
+      p.z += ridge*(.00111*pucker+.00052*diction.z)+.00053*wing*diction.w;
+    }
+    // 笑時顴部將下瞼推向上方，睫毛與淚線跟進，角膜保留原曲面。
+    if (tag != 7. && y > 1.595 && y < 1.627) {
+      float lid = front*(1.-smoothstep(.007,.023,abs(abs(position.x)-living.w)))
+        * smoothstep(1.595,1.617,y)*(1.-smoothstep(1.623,1.627,y));
+      p.y += (.00211-.0004*broad)*lid*articulation.z;
+      p.z += .00064*lid*articulation.z;
+    }
     p.y += head * ((y - 1.485) * .041 * features.w + .0015 * features.z);
   }
   float dressed = float(tag == 1. || tag == 5. || tag == 8.);
@@ -126,6 +194,19 @@ export const silhouette = `
   transformed = p;
 `;
 
+// 毛尖在自然睜眼時向上捲，閉眼時沿眼瞼的轉軸向下掃。
+// 根部固定，上瞼邊緣的連續暗線與毛根共用 13 號骨骼。
+export const lashBend = `
+  #ifdef USE_SKINNING
+    if (skinIndex.x == 13. && skinIndex.y == 2. && tag == 0.) {
+      float closure = dot(normalize(boneMatY[2].xyz),normalize(boneMatX[1].xyz));
+      float sweep = smoothstep(.059,.42,closure) * uv.x;
+      transformed.y -= sweep*(.54+.51*uv.y);
+      transformed.z += sweep*(.56+.29*uv.y);
+    }
+  #endif
+`;
+
 export function characterMaterial(source, person) {
   const mat = source.clone();
   mat.userData.zPrepass = false;
@@ -133,7 +214,9 @@ export function characterMaterial(source, person) {
     source.onBeforeCompile(shader, renderer);
     const attributes = {
       dyeMain: person.base, dyeHem: person.trim, dyeHair: person.hair,
-      living: person.traits, expression: person.expression, gaze: person.gaze, beardTone: person.beardTone,
+      living: person.traits, expression: person.expression, articulation: person.articulation,
+      diction: person.diction,
+      gaze: person.gaze, beardTone: person.beardTone,
       eyeTone: person.iris, skinTone: person.skin,
       features: person.profile, habitus: person.body, dress: person.shape, drape: person.fold,
     };
@@ -142,10 +225,10 @@ export function characterMaterial(source, person) {
     });
     shader.vertexShader = `
       uniform vec3 expression, dyeMain, dyeHem, dyeHair, skinTone, eyeTone;
-      uniform vec4 features, habitus, dress;
+      uniform vec4 features, habitus, dress, living, articulation, diction;
       uniform vec2 drape;
       ${shader.vertexShader.includes('attribute float surface;') ? '' : 'attribute float surface;'}
-    ` + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + proportions + silhouette);
+    ` + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + proportions + silhouette + lashBend);
   };
   mat.customProgramCacheKey = () => source.customProgramCacheKey() + '-person';
   profiles.set(mat, person);

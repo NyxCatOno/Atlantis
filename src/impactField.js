@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { breakwater } from './breakwater.js';
 import { dropPhysics, sprayFlight, swellPhase, waveSurface } from './surf.js';
+import waterDetail from './waterDetail.js';
 
 // One vertex per physical particle, using exactly the launches that produce
 // visible spray. The camera is also the camera used to displace the ocean.
@@ -112,13 +113,15 @@ export default function impactField(spray, uniforms) {
   });
   let previous = '';
   const clear = new THREE.Color();
-  return (renderer, camera) => {
+  return (renderer, camera, quality = waterDetail(camera) ?? 0) => {
     active.value = false;
     const { x, y, z } = camera.position;
-    const quality = camera.userData.quality?.percent ?? 0;
     if (quality < 50) {
       // Release the half-float attachment when the user reduces GPU load.
-      if (target.width > 1) target.setSize(1, 1);
+      if (target.width > 1) {
+        target.setSize(1, 1);
+        banks?.forEach(({ points }) => points.geometry.dispose());
+      }
       previous = '';
       return;
     }

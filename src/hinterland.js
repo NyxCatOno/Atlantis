@@ -42,10 +42,34 @@ export function highlands(x, z, radius) {
   const uplands = 135 + 139 * noise.noise(px / 2650, pz / 2140, 15.38);
   const headland = 420 * belt(px + pz * .38, 8090, 2005)
     + 531 * belt(px - pz * .13, -7935, 1450);
-  const northern = (664 + 286 * Math.cos(px * .00072)) * belt(pz, -9530 + .06 * px, 1430);
+  // Keep the two skylines independent. A lower, broken ridge runs across
+  // the plain, with an oblique escarpment and long shoulder behind it.
+  const north = 1 - smoothstep(z, -4200, -2200);
+  let northern = 0;
+  let divide = 0;
+  if (north > 0) {
+    const warp = noise.noise(px / 3400, pz / 2600, 85.1);
+    const gap = belt(px + .53 * (pz + 9300), 1370, 1760);
+    const front = -9380 + .07 * px + 770 * warp;
+    const foothill = (564 + 274 * warp + 227 * belt(px, -2610, 2200)) * (1 - .66 * gap);
+    northern = north * foothill * belt(pz, front, pz > front ? 1740 : 970);
+    const strike = px + .37 * (pz + 11700) - 270 * warp;
+    const spine = -11700 - .09 * px + 570 * warp;
+    const crest = 463 + 290 * warp + 336 * belt(strike, -2980, 2700)
+      + 785 * belt(strike, 890, strike < 890 ? 2270 : 1090)
+      + 206 * belt(strike, 7050, 1690);
+    const spur = belt(px - .44 * (pz + 11440), 2990, 836);
+    // The exposed limestone cap runs obliquely across the drainage.
+    // Leave a lower saddle on the east instead of mirroring the summit.
+    const fault = px + 2260 + .51 * (pz + 11460);
+    const cap = belt(fault, 0, fault < 0 ? 1010 : 510)
+      * belt(pz - .38 * fault, -11460, 805);
+    divide = north * (crest * belt(pz, spine, pz < spine ? 1600 : 925)
+      + 493 * cap + 328 * spur * belt(pz, -11050, 1480));
+  }
   const mass = 721 * belt(px + pz * .32, 11340, 1360)
     + 986 * belt(px - pz * .34, -10560, 1516)
-    + (710 + 326 * Math.cos(px * .00091)) * belt(pz, -11730, 1119);
+    + divide;
   const valleys = noise.noise(px / 1392, pz / 1791, 53.16);
   const basin = Math.max(.08, .65 + .8 * valleys);
   let folds = 0;
@@ -76,6 +100,13 @@ export function highlands(x, z, radius) {
   // 山稜內側才刻出細谷。避免在海岸與平原增加地形位移。
   const drainage = noise.noise((px + pz * .28) / 322, pz / 510, 37.16);
   const strata = noise.noise((px + drainage * 126) / 154, (pz - px * .47) / 283, 28.4);
-  const gullies = 57 * (.21 - Math.abs(drainage)) + 31 * (.18 - Math.abs(strata));
-  return y + smoothstep(y, 260, 837) * (1 - smoothstep(z, 5120, 5710)) * gullies;
+  // 支谷順著不同走向的山體向平原延伸。只在谷線附近下切，
+  // 保留兩側脊頂，不在整片山地疊加等幅的細鋸齒。
+  const course = noise.noise((px + .34 * pz + 84 * drainage) / 486,
+    (pz - .26 * px + 108 * strata) / 654, 71.31);
+  const channel = 1 - smoothstep(Math.abs(course), .012, .245);
+  const incision = channel * (55 + 64 * smoothstep(drainage, -.38, .48));
+  const gullies = 101 * (.21 - Math.abs(drainage)) + 46 * (.18 - Math.abs(strata));
+  const relief = smoothstep(y, 260, 837) * (1 - smoothstep(z, 5120, 5710));
+  return y + relief * (gullies + 21 - incision);
 }

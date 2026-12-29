@@ -1,3 +1,4 @@
+import { GLSL3 } from 'three';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { skyCoordinates } from './skyField.js';
 
@@ -43,18 +44,18 @@ vec3 airColumn(vec3 color, vec2 uv) {
   float billow = texture2D(atmosphere,lower*.44+.39,1.).r;
   vec2 plane = projected*.87+.35+billow*.038;
   float cloud = texture2D(atmosphere,plane,1.25+lowSun).r;
-  float shadow = smoothstep(.462,.805,billow*.52+cloud*.48);
+  float shadow = smoothstep(.472,.78,billow*.45+cloud*.55);
   float deck = 1.-smoothstep(501.,882.,height);
   float direct = day*deck*(1.-.78*smoothstep(3300.,10300.,run));
   float amount = shadow*direct;
-  vec3 surface = color*(1.+vec3(.062,.052,.039)*direct-vec3(.52,.424,.308)*amount);
+  vec3 surface = color*(1.+vec3(.081,.066,.041)*direct-vec3(.573,.466,.327)*amount);
   // Keep a cool diffuse contribution in cloud shadow. Do not extinguish
   // the terrestrial lights after sunset.
   float shade = texture2D(atmosphere,plane-(ray.xz-ray.y*slope)*.000024,2.65).r;
   float gap = 1.-smoothstep(.38,.72,shade*.67+billow*.33);
   float coastal = 1.-smoothstep(.0,2.,abs(ground.y));
   float humidity = 1.+.22*coastal+.27*(billow-.5);
-  float dust = mist*.000106*humidity;
+  float dust = mist*.000093*humidity;
   float molecules = air*.000018;
   vec3 thickness = path*(vec3(.83,.961,1.12)*dust+vec3(.63,.98,1.6)*molecules);
   vec3 through = exp(-thickness);
@@ -62,12 +63,15 @@ vec3 airColumn(vec3 color, vec2 uv) {
   // fade away dependence on azimuth before reaching the pole.
   vec2 horizon = skyUV(vec3(dir.x,.096,dir.z));
   float tilt = smoothstep(.05,.92,-dir.y);
-  vec3 dome = texture2D(radianceField,horizon,7.7).rgb;
-  vec3 zenith = texture2D(radianceField,vec2(.5,.58)).rgb;
+  // 在天空圖上取固定立體角，避免縮放和經度接縫改變霧色。正下方則使用
+  // 最小 mip 的半球平均，消除單一方向的日落高光投射在整座城市的現象。
+  float level = log2(float(textureSize(radianceField,0).y));
+  vec3 dome = textureLod(radianceField,horizon,level-3.2).rgb;
+  vec3 zenith = textureLod(radianceField,vec2(.5),level+2.).rgb;
   vec3 sky = mix(dome,zenith,tilt);
   vec3 ambient = mix(vec3(.077,.133,.207),vec3(.009,.014,.025),nightLight);
   vec3 scattered = ambient*.42+sky*mix(.32,.19,nightLight);
-  float shaft = (gap-.54)*deck*day;
+  float shaft = (gap-.54)*deck*day*(1.-.47*tilt);
   scattered *= 1.+shaft*(.54+.67*lowSun);
   vec3 tint = mix(vec3(.22,.27,.31),vec3(.52,.214,.065),lowSun);
   scattered += tint*pow(forward,7.)*(.32+.68*gap)*(1.-nightLight);
@@ -84,7 +88,14 @@ export default function airColumn(frame, clouds, sky, sun) {
     viewDepth, eyeToWorld, inverseProjection, nightLight,
     atmosphere: { value: clouds }, radianceField: { value: sky.texture }, solarRay: { value: sun },
   });
-  pass.material.fragmentShader = pass.material.fragmentShader
+  // OutputPass 使用 RawShaderMaterial，不會自動補上 WebGL2 的輸入輸出宣告。
+  pass.material.glslVersion = GLSL3;
+  pass.material.vertexShader = pass.material.vertexShader
+    .replaceAll('attribute ', 'in ').replaceAll('varying ', 'out ');
+  pass.material.fragmentShader = `out highp vec4 displayColor;
+    #define gl_FragColor displayColor
+    #define texture2D texture
+    ${pass.material.fragmentShader.replaceAll('varying ', 'in ')}`
     .replace('void main()', `${column}\nvoid main()`)
     .replace('gl_FragColor = texture2D( tDiffuse, vUv );',
       '$&\n gl_FragColor.rgb = airColumn(gl_FragColor.rgb, vUv);');

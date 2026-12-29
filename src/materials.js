@@ -110,6 +110,8 @@ export async function loadMaterials(cover, progress, renderer) {
     const m = new THREE.MeshStandardMaterial({ color, map, normalMap, roughness, metalness });
     m.name = name;
     m.userData.zPrepass = true;
+    // 快速材質與原版共用掃描圖的尺寸、亮度校正和對比，複製雕像材質時一併保留。
+    m.userData.scan = [1 / scale, stoneSets[id][1], contrast];
     if (height) m.defines.STREET_PAVING = 1;
     else if (name === 'sand') m.defines.HIPPODROME_SAND = 1;
     else if (name === 'argent') m.defines.PORTICO_SILVER = 1;

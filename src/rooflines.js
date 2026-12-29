@@ -1,7 +1,33 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ceramicMap, tileShader } from './ceramic.js';
 import roofTerrace from './roofTerrace.js';
 import { capRoof, roofPlan } from './ridgeTiles.js';
+
+// A broad house can straddle two earlier plots. Keep both hips on the
+// original timber plate; the valley meets at a shared edge, never a gap.
+export function sharedRoof(width, depth, rise, site, district) {
+  if (!site || Math.max(width, depth) < 17.5 || Math.min(width, depth) < 10) return null;
+  const { x, z } = site;
+  const selection = Math.sin(x * 1.613 - z * .731) * 1327.191;
+  const parcel = selection - Math.floor(selection);
+  if (parcel > .31 + .24 * district) return null;
+  const along = width >= depth;
+  const span = along ? width : depth;
+  const cut = span * (.49 + .105 * Math.sin(x * 2.71 + z));
+  const lean = .77 + .18 * Math.cos(z * .87 + x);
+  const wing = (size, center, grade) => ({
+    x: along ? center : 0,
+    z: along ? 0 : center,
+    width: along ? size : width,
+    depth: along ? depth : size,
+    rise: Math.min(size * .31, rise * grade),
+  });
+  return [
+    wing(cut, (cut - span) * .5, .91),
+    wing(span - cut, cut * .5, lean),
+  ];
+}
 
 // Trace the rounded cover tiles above the pans. A shallow view shifts the
 // visible rim towards the neighbouring course. Filter with the original
@@ -15,13 +41,18 @@ const clayRelief = `
   float height = .0;
   float curved = 1.-smoothstep(.071,.52,max(foot.x,foot.y));
   if (curved>.0) {
+    // Individual pan rows settle along a batten. Keep the offset of the
+    // cover tile continuous up the slope, including at the eight-tile seam.
+    vec2 courses = floor(pitch.yx);
+    vec2 shift = fract(courses*vec2(.7163,.1823)+vPitch.yz)-.5;
+    sampleUv += shift*vec2(.009,.013)*curved;
     vec3 nRoof = normalize(vNormal);
     vec3 eye = normalize(vViewPosition);
     vec3 view = vec3(dot(eye,vTileAxis),dot(eye,cross(nRoof,vTileAxis)),max(.152,dot(eye,nRoof)));
-    float lip = fract(pitch.y);
-    float diameter = .057+.009*(1.-smoothstep(.055,.148,lip));
+    float lip = fract(sampleUv.y*8.);
+    float diameter = .047+.019*vPitch.z+.009*(1.-smoothstep(.055,.148,lip));
     float skew = (fract(floor(pitch.x)*.387+vPitch.x)-.5)*.016;
-    float lateral = .42*(fract(pitch.x)-.5)+skew;
+    float lateral = .42*(fract(sampleUv.x*8.)-.5)+skew;
     float a = dot(view.xz,view.xz);
     float det = max(.0,a*diameter*diameter-lateral*lateral*view.z*view.z);
     float hit = max(.0,(sqrt(det)-lateral*view.x)/a);
@@ -51,6 +82,12 @@ function tiles(random, mats) {
         vec3 loc = (instanceMatrix*vec4(position,1.)).xyz;
         vKiln = vec3(loc.xz,position.y);
         vPitch = fract(instanceMatrix[3].xyz*vec3(.716,.49,.325));
+        vPitch.y = fract(vPitch.y + dot(instanceMatrix[3].xz,vec2(.5183,.3931)));
+        // Clay beds cross several parallel streets. Individual firings
+        // still differ within each group, even in the same roof valley.
+        vec2 kilnSite = instanceMatrix[3].xz;
+        vec2 seam = sin(mat2(.0081,-.0217,.0162,.0063)*kilnSite);
+        vPitch.x = clamp(.5 + .71*(vPitch.x-.5)+dot(seam,vec2(.291,.173)),0.,1.);
       `);
     shader.fragmentShader = 'varying vec3 vKiln; varying vec3 vPitch; uniform sampler2D porosity;\n'
       + shader.fragmentShader.replace('#include <map_fragment>', `
@@ -60,7 +97,7 @@ function tiles(random, mats) {
         float pitting = texture2D(porosity,vKiln.xy * .61).r;
         float rain = (1.-smoothstep(.0,.2,vKiln.z+stain*.15));
         float bone = smoothstep(.16,.55,stain + .22*pitting);
-        vec3 kiln = mix(vec3(.67,.56,.58),vec3(1.27,1.51,1.42),vPitch.x);
+        vec3 kiln = mix(vec3(.62,.48,.51),vec3(1.32,1.58,1.47),vPitch.x);
         diffuseColor.rgb *= kiln * clamp(.62 + .76*stain+.58*pitting, .5, 1.44);
         diffuseColor.rgb += vec3(.058,.042,.030)*bone*fired.r;
         diffuseColor.rgb *= 1.-rain*.37;
@@ -78,6 +115,15 @@ function tiles(random, mats) {
         diffuseColor.rgb *= mix(vec3(.59,.56,.55),vec3(1.1,1.068,1.025),streaks);
         float hip = min(vRidge.x,min(vRidge.y,vRidge.z));
         diffuseColor.rgb *= .64+.36*smoothstep(.07,.37+bleed.g*.19,hip);
+        // Salt follows the pan, not the hip. A sheltered slope retains its
+        // firing colour, the exposed slope develops a pale carbonate bloom.
+        float exposure = .57+.38*dot(normalize(vNormal),normalize(mat3(viewMatrix)*vec3(.61,.12,.78)));
+        float chalk = smoothstep(.18,.86,vPitch.y*.69 + exposure*.41 + .52*stain);
+        float dry = smoothstep(.047,.25,bleed.g*.36+stain*.39+pitting*.25);
+        float tide = 1.-smoothstep(.013,.39,vKiln.z+bleed.r*.23);
+        vec3 clay = mix(vec3(.79,.67,.66),vec3(1.03,1.2,1.24),chalk);
+        diffuseColor.rgb *= clay * (1.-tide*(1.-dry)*vec3(.41,.31,.38));
+        diffuseColor.rgb += vec3(.085,.068,.038)*dry*chalk*chalk*fired.r;
       `);
     tileShader(shader, mats, 0);
   };
@@ -100,7 +146,9 @@ function slope(ridge, offset) {
       [-.5 * s, 0, .5 * s, 0, 0], [.5 * s, 0, .5 * s, 6, 0],
       [ridge * s, 1, offset, 3 + 6 * ridge, 2.5], [-ridge * s, 1, offset, 3 - 6 * ridge, 2.5],
     );
-    side([.5 * s, 0, .5 * s, 0, 0], [.5 * s, 0, -.5 * s, 4, 0], [ridge * s, 1, offset, 2, 2.5]);
+    if (ridge < .5) {
+      side([.5 * s, 0, .5 * s, 0, 0], [.5 * s, 0, -.5 * s, 4, 0], [ridge * s, 1, offset, 2, 2.5]);
+    }
   });
   const shape = new THREE.BufferGeometry();
   shape.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
@@ -109,20 +157,58 @@ function slope(ridge, offset) {
   return shape;
 }
 
+// On the longer halls, a pair of timber trusses carries the ridge to
+// the end walls. The triangular closures use plaster, never vertical tiles.
+const closure = new THREE.BufferGeometry();
+const ends = [-1, 1];
+closure.setAttribute('position', new THREE.Float32BufferAttribute(ends.flatMap((s) => [
+  s * .5, 0, s * .5, s * .5, 0, -s * .5, s * .5, 1, 0,
+]), 3));
+closure.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, .5, 1, 0, 0, 1, 0, .5, 1], 2));
+closure.computeVertexNormals();
+const truss = mergeGeometries(ends.flatMap((s) => [
+  new THREE.BoxGeometry(.017, .119, .986).translate(s * .5, .045, 0),
+  new THREE.BoxGeometry(.014, .881, .025).translate(s * .5, .515, 0),
+  ...ends.map((side) => new THREE.BoxGeometry(.014, .683, .021)
+    .rotateX(-side * .453).translate(s * .5, .392, side * .15)),
+  ...ends.map((side) => new THREE.BoxGeometry(.019, 1.122, .022)
+    .rotateX(-side * Math.atan(.5)).translate(s * .5, .477, side * .25)),
+]));
+truss.userData.detailDistance = 233;
+
+export function hallRoof(w, d, rise, site, district) {
+  if (!site || Math.max(w, d) < 14 || Math.min(w, d) < 8 || rise < 1.71) return false;
+  const seed = Math.sin(site.x * .31 + site.z * .217) * 191.7;
+  return seed - Math.floor(seed) < .39 - district * .25;
+}
+
 export default function rooflines(b, random) {
   const clay = tiles(random, b.mats);
   const spans = new Map();
   const flanks = [-1, 1];
-  function roof(x, y, z, width, depth, rise, material = clay) {
+  function roof(x, y, z, width, depth, rise, material = clay, hall = false) {
     const length = Math.max(width, depth);
     const run = Math.min(width, depth);
-    const plan = roofPlan(length, run, rise);
+    const plan = hall ? { ridge: .5, offset: 0, vent: false } : roofPlan(length, run, rise);
     const { ridge, offset } = plan;
     if (!spans.has(ridge)) spans.set(ridge, slope(ridge, offset));
     b.group(x, y, z, depth > width ? Math.PI / 2 : 0, () => {
       b.add(material, spans.get(ridge), 0, 0, 0, 0, 0, 0, length, rise, run);
+      if (hall) {
+        b.add('plaster', closure, 0, 0, 0, 0, 0, 0, length - .64, rise, run);
+        b.add('wood', truss, 0, 0, 0, 0, 0, 0, length - .64, rise, run);
+      }
       if (material === clay) capRoof(b, plan, length, run, rise);
     });
+  }
+
+  function houseRoof(y, width, depth, rise, site, district) {
+    const wings = sharedRoof(width, depth, rise, site, district);
+    if (!wings) {
+      roof(0, y, 0, width, depth, rise, clay, hallRoof(width, depth, rise, site, district));
+      return;
+    }
+    for (const part of wings) roof(part.x, y, part.z, part.width, part.depth, part.rise);
   }
 
   // 高臺上的瞭望廊與風亭。重心偏向建築一角，這樣街坊仍有相鄰屋頂露臺。
@@ -188,5 +274,5 @@ export default function rooflines(b, random) {
     b.cyl(cap, 0, h + 8.78, 0, .48, 3.73, 2.02, 28);
     b.cyl('gold', 0, h + 10.27, 0, .07, .54, 1.53, 12);
   }
-  return { pavilion, roof, rotunda, ...roofTerrace(b, roof) };
+  return { pavilion, roof, houseRoof, rotunda, ...roofTerrace(b, roof) };
 }

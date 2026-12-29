@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import hairSurface from './scalp.js';
 import { beardStyle } from './identity.js';
 import { sequence, sides, tau } from './peopleMesh.js';
+import braid from './braid.js';
 
 const { cos, sin, max, min, abs, sqrt } = Math;
 const brass = new THREE.Color(0xdfad58);
@@ -31,24 +32,29 @@ function filament(g, path, color, bone, ridge = false, phase = 0, cy = 1.635, cz
     radial.set(x, y - cy, z - cz).normalize();
     side.crossVectors(line, radial).normalize();
     const start = g.positions.length / 3;
-    const along = ridge ? -.01 - i / (path.length - 1) : 0;
-    const offset = ridge ? (phase % 17) * .029 : -i / (path.length - 1);
-    g.vertex(x - r * side.x, y - r * side.y, z - r * side.z, color, bone, light, offset, along);
+    const t = i / (path.length - 1);
+    const along = ridge ? -.01 - t : 0;
+    // 鬍鬚的整數部分固定每根毛的色澤，分數部分從根到梢漸變。
+    const fibre = phase ? -phase - 1.04 - .92 * t : -t;
+    const u = ridge ? (phase % 17) * .029 : fibre;
+    g.vertex(x - r * side.x, y - r * side.y, z - r * side.z, color, bone, light, u, along);
     if (ridge) {
       const lift = .42 * r;
       g.vertex(x + lift * radial.x, y + lift * radial.y, z + lift * radial.z,
-        color, bone, light, offset + .25, along);
+        color, bone, light, u + .25, along);
     }
     g.vertex(x + r * side.x, y + r * side.y, z + r * side.z,
-      color, bone, light, ridge ? offset + .5 : offset, along);
+      color, bone, light, ridge ? u + .5 : u, along);
     if (i) g.band(start - width, width, false);
   });
 }
 
 // 從當前臉形取正面深度，讓眉毛及短鬚貼合眉骨、下顎和唇峰。
-function front(g) {
+function front(g, whiskers) {
   const w = 192;
   const d = new Float32Array(w * w);
+  const jaw = whiskers ? new Float32Array(w * w) : null;
+  const weight = (i) => (g.joints[i * 4 + 1] === 14 ? g.weights[i * 4 + 1] : 0);
   const ids = g.indices;
   const p = g.positions;
   const projX = (x) => (x + 0.096) * 1000;
@@ -75,12 +81,22 @@ function front(g) {
         const t = ((v - y) * dx - (u - x) * dy) / det;
         if (s >= 0 && t >= 0 && s + t <= 1) {
           const z = p[a + 2] * (1 - s - t) + p[b + 2] * s + p[c + 2] * t;
-          d[v * w + u] = max(d[v * w + u], z);
+          const index = v * w + u;
+          if (z <= d[index]) continue;
+          d[index] = z;
+          if (jaw && v < 105) {
+            jaw[index] = weight(ids[i]) * (1 - s - t)
+              + weight(ids[i + 1]) * s + weight(ids[i + 2]) * t;
+          }
         }
       }
     }
   }
-  return (x, y) => d[Math.round(projY(y)) * w + Math.round(projX(x))] || 0;
+  const sample = (x, y) => Math.round(projY(y)) * w + Math.round(projX(x));
+  return {
+    zAt: (x, y) => d[sample(x, y)] || 0,
+    jawAt: (x, y) => jaw[sample(x, y)] || 0,
+  };
 }
 
 // 角膜實際可見的上、下緣由眼瞼決定。每毫米取樣，再以鄰近點平滑過渡。
@@ -118,6 +134,14 @@ function eyelids(g, style, zAt, eye, side) {
   g.cord(upper.map(([x,y,z,r]) => [x,y+1.49*r,z-.00021,r*1.76]), fold, 13, 4);
   g.cord(lower, waterline, 2, 4);
   g.cord(upper, lash, 13, 5);
+  // 睫毛從角膜外的眼瞼表面長出。角膜只決定根部高度，沿著實際上瞼
+  // 找外側皮膚，避免眨眼時毛尖跟著瞼緣一起沒入下眼皮。
+  const roots = upper.map(([x, y, z], i) => {
+    const skin = Math.max(zAt(x, y + .001), zAt(x, y + .002));
+    const protrusion = THREE.MathUtils.clamp(skin - z, 0, .0036);
+    const arc = sin(Math.PI * i / (upper.length - 1));
+    return z + protrusion * (.53 + .32 * arc);
+  });
   for (let i = 0; i < upper.length-1; i += 1) {
     const t = i / (upper.length-1);
     const arch = sin(Math.PI*t);
@@ -131,21 +155,91 @@ function eyelids(g, style, zAt, eye, side) {
     const cluster = .51*(rng()-.5);
     for (let j = 0; j < 2; j += 1) {
       const mix = j * .5 + rng() * .34;
-      const [x,y,z] = upper[i].map((v, k) => v + mix*(upper[i+1][k]-v));
-      const length = (.47+.74*rng()) * (.46+arch*.63) * (style.female ? .0049 : .0037);
-      const sweep = side*(.79*t-.18+.38*rng()+cluster);
-      const curl = .34+.38*rng();
-      const thick = .000072+.000072*rng();
-      g.cord([[x,y,z-.00021,thick], [x+.32*length*sweep,y-.00017,z+length*.43,thick],
-        [x+.71*length*sweep,y+length*curl*.41,z+length*.79,thick*.68],
-        [x+length*sweep,y+length*curl,z+length,.000016]],lash,13,3);
+      const [x,y] = upper[i].map((v, k) => v + mix*(upper[i+1][k]-v));
+      const z = THREE.MathUtils.lerp(roots[i], roots[i + 1], mix);
+      const length = (.53+.67*rng()) * (.42+arch*.66) * (style.female ? .0057 : .0045);
+      const sweep = side*(.84*t-.22+.24*rng()+cluster);
+      const curl = .18 + .34 * rng();
+      const thick = .000065+.000067*rng();
+      const attach = [13, 2, .106 + .16 * (1 - arch)];
+      const start = g.uv.length / 2;
+      g.cord([[x,y,z-.00048,thick], [x+.26*length*sweep,y-.00029,z+length*.43,thick],
+        [x+.68*length*sweep,y+length*curl*.26,z+length*.79,thick*.68],
+        [x+length*sweep,y+length*curl,z+length,.000016]],lash,attach,3);
+      // 睫毛不取樣貼圖，沿用 UV 記錄毛根到各節的距離及毛尖的弧度。
+      for (let k = start; k < start + 12; k += 1) {
+        const at = Math.floor((k - start) / 3) / 3;
+        g.uv[2 * k] = length * at;
+        g.uv[2 * k + 1] = curl * at;
+      }
     }
+  }
+}
+
+// 正投影在側臉只能取到一條極窄的邊緣。改從面頰三角形按面積取樣，
+// 讓鬢鬚根部貼在顳骨到下顎的曲面上，並保留原本的下顎權重。
+function cheekWhiskers(g, style, mass) {
+  const { positions, indices, joints, weights } = g;
+  const random = sequence(75513 + style.seed * 3229);
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const area = [];
+  const triangles = [];
+  let sum = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const k = 3 * indices[i];
+    if (positions[k + 1] < 1.53 || positions[k + 1] > 1.645 || abs(positions[k]) < .04) continue;
+    a.fromArray(positions, k);
+    b.fromArray(positions, 3 * indices[i + 1]).sub(a);
+    c.fromArray(positions, 3 * indices[i + 2]).sub(a);
+    const x = abs(a.x + (b.x + c.x) / 3);
+    const y = a.y + (b.y + c.y) / 3;
+    const z = a.z + (b.z + c.z) / 3;
+    if (x < .049 || x > .076 || z < .022 || z > .064 || y < 1.543 || y > 1.639) continue;
+    if (y > 1.541 + 1.32 * (x - .014) + .029 * THREE.MathUtils.smoothstep(x, .057, .069)) continue;
+    sum += b.cross(c).length();
+    area.push(sum);
+    triangles.push(i);
+  }
+  if (!sum) return;
+  const jaw = (i) => (joints[4 * i + 1] === 14 ? weights[4 * i + 1] : 0);
+  const count = Math.round(493 * mass);
+  let j = 0;
+  for (let i = 0; i < count; i += 1) {
+    const target = sum * (i + random()) / count;
+    while (area[j] < target) j += 1;
+    const k = triangles[j];
+    const u = sqrt(random());
+    const v = u * random();
+    a.fromArray(positions, 3 * indices[k]).multiplyScalar(1 - u);
+    a.addScaledVector(b.fromArray(positions, 3 * indices[k + 1]), u - v);
+    a.addScaledVector(c.fromArray(positions, 3 * indices[k + 2]), v);
+    const { x, y, z } = a;
+    if (z < .022 || z > .066 || y > 1.639 || abs(x) < .048) continue;
+    const side = Math.sign(x);
+    const weight = jaw(indices[k]) * (1 - u) + jaw(indices[k + 1]) * (u - v) + jaw(indices[k + 2]) * v;
+    const chin = 1 - THREE.MathUtils.smoothstep(y, 1.555, 1.623);
+    const length = (.0031 + .0062 * mass) * (.4 + .8 * random());
+    const radius = .000067 + random() * .000099;
+    const wave = sin(235 * z + style.seed + y * 98) + .46 * (random() - .5);
+    const tilt = .19 + .52 * chin + .14 * wave;
+    const tone = .63 + .78 * random();
+    const path = [0, .36, .71, 1].map((t) => {
+      const arc = sin(t * 2.51);
+      const bend = length * (.19 * arc + t * (.16 - .37 * chin)) - .00013;
+      return [x + side * bend, y - t * length, z + length * (t * tilt + .12 * arc * wave),
+        radius * (1.07 - t * t), tone * (.81 + .35 * arc)];
+    });
+    filament(g, path, style.hair, [2, 14, weight], false, 1 + i % 191);
   }
 }
 
 function face(g, style, rng, eye) {
   const { hair, female } = style;
-  const zAt = front(g);
+  const mass = beardStyle(style);
+  const { zAt, jawAt } = front(g, mass >= .45);
+  if (mass >= .45) cheekWhiskers(g, style, mass);
   const brows = style.skin.clone();
   brows.surface = 15;
   sides.forEach((s) => {
@@ -171,22 +265,24 @@ function face(g, style, rng, eye) {
       const bend = .49 + .37*sin(a*1657+i);
       const base = (rng() - .53) * (female ? .0039 : .0047) * (.71+.5*arc)
         + .00061*sin(a*2571+i*3.47);
-      const width = .000063 + rng() * .000098;
+      const width = .000058 + rng() * .000073;
+      const flow = sin(i * 172.8 + a * 34.2 + style.seed);
       const row = [0, 0.4, 0.72, 1].map((k) => {
-        const t = a + k * (.66+.41*bend) * (.119 * (1 - (1 - a) ** 4) + .033);
-        const lift = (k-.42) * (female ? .0043 : .0052) * (1-a*.93) * (.72+1.1*(.86-bend));
-        const [u, v, depth] = brow(t, base + lift + .00113 * bend * sin(k*Math.PI));
-        return [u, v, depth+.00032, width*(.65+.49*sin(k*Math.PI)-.59*k), .69+rng()*.53];
+        const t = a + k * (.63 + .41 * bend + .16 * flow) * (.119 * (1 - (1 - a) ** 4) + .033);
+        const lift = (k - .42) * (female ? .0038 : .0047) * (1 - a * .93) * (.72 + .82 * (.86 - bend));
+        const wisp = .00117 * bend * sin(k * Math.PI) + .00086 * flow * k;
+        const [u, v, depth] = brow(t, base + lift + wisp);
+        const height = .00021 + .00017 * sin(k * Math.PI) + .000094 * flow;
+        return [u, v, depth + height, width * (.65 + .49 * sin(k * Math.PI) - .59 * k), .69 + rng() * .53];
       });
       filament(g, row, brows, 2);
     }
     eyelids(g, style, zAt, x, s);
   });
-  const mass = beardStyle(style);
   if (mass < 0.45) return;
   // 由下頜和唇峰分別起鬚。短鬚朝嘴角生長，下顎長鬚則向內捲，
   // 以鄰近皮膚的深度避開鬍鬚穿過下唇及原來頸下懸空的斷鬚。
-  const count = Math.round(1430 * mass);
+  const count = Math.round(1310 * mass);
   for (let i = 0; i < count; i += 1) {
     const side = i % 2 ? -1 : 1;
     const lip = i < count * .164;
@@ -201,23 +297,30 @@ function face(g, style, rng, eye) {
     const z = zAt(x, y);
     if (z < .034 || (a < .018 && z < .072)) continue;
     const short = THREE.MathUtils.smoothstep(a, .038, .066);
-    const length = (lip ? .00515 : .003 + mass ** 3 * .012) * (.46 + .84 * rng()) * (1 - .54 * short);
-    const tone = .55 + rng() * .76;
-    const width = (.000106 + mass * rng() * .00018) * (lip ? .61 : 1 - .29 * short);
-    const sweep = lip ? side * (.0007 + .0035 * rng() + a * .064) : -x * length * 5.4;
-    const skew = (rng() - .5) * .0022;
+    // 毛囊方向隨下頜切面旋轉。近鄰鬚根成簇，細短的茸毛穿插在長鬚間。
+    const whirl = sin(364 * x + 201 * y + style.seed) + .53 * sin(747 * y - 91 * x);
+    const growth = .34 + .89 * rng() + .123 * whirl;
+    const length = (lip ? .005 : .0031 + mass ** 3 * .0115) * growth * (1 - .54 * short);
+    const tone = .65 + rng() * .86;
+    const width = (.000054 + mass * rng() * .000119) * (lip ? .87 : 1 - .24 * short);
+    const sweep = lip ? side * (.001 + .0035 * rng() + a * .068) : -x * length * 8.1;
+    const skew = (rng() - .5) * .0023 + length * .23 * whirl;
     const path = [0, .34, .7, 1].map((t) => {
-      const dx = (sweep + skew) * t + .0011 * sin(Math.PI * t) * side * (1 - .8 * short);
+      const curl = (.17 * whirl + .075 * side) * sin(Math.PI * t);
+      const dx = (sweep + skew) * t + length * curl * (1 - .8 * short);
       const dy = t * length;
       const skin = zAt(x + dx, y - dy);
-      const bend = sin(t * 2.37) * length * .23;
+      const bend = sin(t * (2.46 + .42 * whirl)) * length * .26;
       const depth = max(z - dy * .19, min(z + dy, skin));
-      return [x + dx, y - dy, depth + bend - .00024, width * (1.02 - .94 * t * t),
+      return [x + dx, y - dy, depth + bend - .00015, width * (1.02 - .94 * t ** 1.42),
         tone * (.68 + .59 * sin(t * 2.36))];
     });
     // 排除耳廓前後的深度斷層，靠近鬢角的細鬚和臉頰一起轉動。
     if (short && path.some((point) => abs(point[2] - z) > .006)) continue;
-    filament(g, path, hair, lip || a > .051 ? 2 : 14);
+    // 整根鬍鬚用毛根下方的皮膚權重，開口時不拉長毛尖。
+    const weight = jawAt(x, y);
+    const joint = lip || a > .051 ? [2, 14, weight] : [14, 2, 1 - weight];
+    filament(g, path, hair, joint, false, 1 + i % 191);
   }
 }
 
@@ -229,6 +332,7 @@ function crown(g, style, surface, rng) {
   const hairline = female ? 0.04 : crop ? 0.211 : 0.112 * sin(seed * 2.17);
   const volume = crop ? 0.46 : 0.88 + 0.35 * cos(seed * 4.7);
   const compact = style.type === 4 || style.type === 3;
+  const plaited = female && [1, 3, 4].includes(cut);
   const ribbon = (tied && [1, 3, 5, 6].includes(cut)) || (!crop && seed % 5 === 1);
   const ribbonU = (a) => .108 + .058 * cos(a + seed);
   const band = (a) => .237 + .283 * cos(a) + .013 * sin(2 * a + seed);
@@ -237,7 +341,10 @@ function crown(g, style, surface, rng) {
       + hairline * max(0, cos(angle)) * (1.1 - 0.52 * cos(angle * 5))
       + 0.048 * sin(2 * angle) * sin(seed * 8.37)
       - (female ? 0.091 * cos(3 * angle) : 0.038 * cos(4 * angle));
-    const part = .009 * sin(35 * angle + seed) + .004 * cos(49 * angle + 2.5 * seed);
+    // Root clusters have a different sweep on each temple. Hide the change
+    // under the ribbon so the metal and cloth still fit the original skull.
+    const part = .011 * sin(35 * angle + seed) + .006 * cos(49 * angle + 2.5 * seed)
+      + .016 * sin(13 * angle + seed * .63) + .009 * cos(8 * angle + seed);
     const t = rim + u * (Math.PI * 0.5 - rim)
       + part * (1 - THREE.MathUtils.smoothstep(u, 0, .16));
     const cushion = 0.0016 + (tied ? .008 : .013 * volume) * THREE.MathUtils.smoothstep(u, 0, .33);
@@ -267,10 +374,12 @@ function crown(g, style, surface, rng) {
     if (i > -2) g.band(start - n - 1, n + 1, false);
   }
   // 沿頭顱表面梳出髮綹。髮根較暗，末端收細，左右髮流匯入後髻。
-  const count = crop ? 204 : 253;
-  for (let h = 0; h < count; h += 1) {
+  // 有雙辮時，後髻的髮綹會被遮住，將這些頂點留給兩側辮尾和細絲。
+  const count = plaited ? 179 : 253;
+  const layers = crop ? 204 : count;
+  for (let h = 0; h < layers; h += 1) {
     const a = 0.32 + h * 2.39996;
-    const t = (h + 0.5) / count;
+    const t = (h + 0.5) / layers;
     const hue = .76 + .59 * rng();
     const coil = 5.1 + 3.7 * rng();
     const r = (compact || crop ? .00102 : .00138) * (.48 + rng() * .91);
@@ -285,7 +394,10 @@ function crown(g, style, surface, rng) {
       const f = sin(q * Math.PI) * THREE.MathUtils.smoothstep(u, -.01, .12);
       const off = -.0012 + f * .0034 * volume + .00081 * sin(q * 11 + a);
       const p = scalp(angle, max(-0.009 - 0.016 * sin(a * 6.4), min(0.999, u)), off);
-      path.push([...p, r * (0.07 + 0.89 * f), hue * (0.63 + 0.62 * f)]);
+      // A thick ridge emerging from below the hairline reads as a solid
+      // painted stripe. Leave fine strands visible in front of its root.
+      const taper = .19 + .81 * THREE.MathUtils.smoothstep(u, .014, .083);
+      path.push([...p, r * (0.07 + 0.89 * f) * taper, hue * (0.63 + 0.62 * f)]);
     }
     filament(g, path, hair, 2, true, h);
   }
@@ -294,20 +406,23 @@ function crown(g, style, surface, rng) {
   for (let i = 0; i < 256; i += 1) {
     const a = 2.91 * (root() - .5);
     const dir = a > 0 ? 1 : -1;
-    const start = -.043 * root();
-    const step = .11 + .13 * root();
-    const length = .113 + .15 * root();
-    const r = .000062 + .000087 * root();
+    const fringe = .5 + .5 * cos(21 * a + seed);
+    const start = .023 - (.038 + .066 * fringe) * root();
+    const step = .058 + .21 * root();
+    const length = .103 + .13 * root();
+    const r = .000051 + .000068 * root();
     const hue = .71 + .74 * root();
     const path = Array.from({ length: 6 }, (_, k) => {
       const t = k / 5;
       const q = sin(Math.PI * t);
-      const p = scalp(a + dir * step * t, start + length * t, -.0036 + .0061 * q);
-      return [...p, r * (.16 + .84 * q), hue];
+      const sweep = step * t + .045 * q * sin(15 * a + seed);
+      const p = scalp(a + dir * sweep, start + length * t, -.00082 + (.0036 + .0016 * fringe) * q);
+      return [...p, r * (.08 + .92 * q), hue];
     });
     filament(g, path, hair, 2);
   }
-  for (let i = 0; i < 169; i += 1) {
+  const loft = plaited ? 128 : 169;
+  for (let i = 0; i < loft; i += 1) {
     const a = (rng() - 0.5) * 3.84;
     const dir = a > 0 ? 1 : -1;
     const tip = .008 + .052 * rng();
@@ -326,8 +441,9 @@ function crown(g, style, surface, rng) {
     const y = 1.63 + 0.057 * cos(seed * 7.36);
     const z = -0.11;
     g.oval([0, y, z], [0.069, 0.062, 0.066], hair, 2, 22, 12);
-    for (let j = 0; j < 48; j += 1) {
-      const a = j * tau / 48;
+    const locks = plaited ? 24 : 48;
+    for (let j = 0; j < locks; j += 1) {
+      const a = j * tau / locks;
       const span = 0.056 + 0.018 * rng();
       const path = [];
       for (let i = 0; i < 13; i += 1) {
@@ -339,40 +455,18 @@ function crown(g, style, surface, rng) {
       filament(g, path, hair, 2, true, j, y, z);
     }
   }
-  if (female && [1, 3, 4].includes(cut)) {
-    // 各辮由三股髮束輪流上下交疊，末端收攏後繫金環。
-    const length = cut === 4 ? 0.275 : 0.168;
-    sides.forEach((s) => {
-      for (let h = 0; h < 3; h += 1) {
-        const path = Array.from({ length: 29 }, (_, j) => {
-          const t = j / 28;
-          const angle = t * tau * 3 + tau * h / 3;
-          const taper = 1 - .31 * t - .45 * THREE.MathUtils.smoothstep(t, .89, 1);
-          return [s * (.055 + .021 * t + .014 * taper * sin(angle)),
-            1.666 - t * length, -.073 - .071 * t + .0083 * taper * sin(2 * angle),
-            .0102 * taper, .74 + rng() * .48];
-        });
-        const start = g.uv.length / 2;
-        g.cord(path, hair, 2, 8);
-        for (let i = 0; i < path.length * 8; i += 1) {
-          g.uv[(start + i) * 2] = abs((i % 8) - 4) * .3;
-          g.uv[(start + i) * 2 + 1] = -.01 - Math.floor(i / 8) / 10;
-        }
-      }
-      g.oval([s * 0.076, 1.673 - length, -0.144], [0.018, 0.007, 0.017], brass, 2);
-    });
-  }
+  if (plaited) sides.forEach((side) => braid(g, style, side, cut === 4 ? .275 : .168, brass, filament));
   // 鬢角先沿顳骨轉折，末梢才自然下垂。內外兩層的曲率及亮度不同。
   for (const sign of sides) {
     const loose = female && seed % 3 !== 2;
     const span = (loose ? .069 : .047) * (.86 + .24 * rng());
     for (let j = 0; j < 48; j += 1) {
       const group = j % 4;
-      const a = sign * (1.096 + group * .067 + .081 * rng());
+      const a = sign * (1.121 + group * .074 + .098 * rng());
       const [x, y, z] = scalp(a, .057 + .051 * rng(), -.0004);
       const long = span * (.66 + .49 * rng());
       const phase = .72 * rng() + 2.13 * group + seed + sign;
-      const r = j < 12 ? .00041 : .000096 + .00011 * rng();
+      const r = j < 12 ? .00034 : .000087 + .00011 * rng();
       const drift = (.73 + .5 * rng()) * (loose ? .0049 : .0019);
       const tone = .73 + .52 * rng();
       const path = Array.from({ length: 10 }, (_, k) => {
@@ -380,8 +474,8 @@ function crown(g, style, surface, rng) {
         const turn = 5.8 * t + phase;
         const bend = drift * sin(turn) * t;
         const curl = drift * (.66 + .81 * t);
-        return [x + sign * (bend + .0039 * sin(Math.PI * t) - .0037 * t * t), y - long * t,
-          z + curl * cos(turn) + .003 * t, r * (1.03 - t * t), tone * (.74 + .41 * t)];
+        return [x + sign * (bend + .0046 * sin(Math.PI * t) - .002 * t * t), y - long * t,
+          z + curl * cos(turn) + (.015 - .003 * group) * t, r * (1.03 - t * t), tone * (.74 + .41 * t)];
       });
       filament(g, path, hair, 2);
     }

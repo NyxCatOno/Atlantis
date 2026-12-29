@@ -56,7 +56,7 @@ export async function radiance(uniforms) {
 export const volumeGLSL = `
 uniform highp sampler3D cityLight;
 uniform highp sampler3D hallLight;
-uniform float duskLayer, nightLight;
+uniform float duskLayer, nightLight, lampPhase;
 
 vec4 volumeAt(float row, vec3 pos, vec3 cellCount) {
   vec3 coord = clamp(pos,vec3(0.),cellCount-1.) + vec3(.5,row+.5,.5);
@@ -138,13 +138,13 @@ export const galleryLight = `
     vec3 glints = vec3(1.16,1.29,1.48)*portico*(1.-nightLight);
     // Second pair of hanging lamps. The warm oblique reflections use the
     // same odd-index lamp visibility as the hanging cups themselves.
-    if (nightLight>.001) {
+    if (lampPhase>.001) {
       vec3 left = normalize(vec3(-6.85,62.2134,-34.5)-vStone);
       vec3 right = normalize(vec3(6.85,62.2134,-34.5)-vStone);
       float spread = mix(98.,12.,roughnessFactor);
       float lamps = pow(max(0.,dot(ray,left)),spread)*pendantReach.y
         + pow(max(0.,dot(ray,right)),spread)*pendantReach.w;
-      glints += vec3(2.53,1.58,.81)*lamps*nightLight;
+      glints += vec3(2.53,1.58,.81)*lamps*lampPhase;
     }
     reflectedLight.indirectSpecular += glints*material.specularColor*access;
   }

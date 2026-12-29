@@ -58,11 +58,11 @@ export const airPerspective = `
       #ifdef USE_FOG
         float distanceToEye = length(cameraPosition-vHill);
         float plainsFog = 1.-exp(-fogDensity*fogDensity*vFogDepth*vFogDepth);
-        float horizon = 1.-exp(-pow(distanceToEye*.000082,1.92));
+        float horizon = 1.-exp(-pow(distanceToEye*.000089,1.86));
         float valley = exp(-max(.0,vHill.y-53.)*.0027);
-        float farHaze = clamp(horizon*(.82 + .27*valley)-.095*(1.-valley),0.,.91);
+        float farHaze = clamp(horizon*(.84 + .19*valley)-.093*(1.-valley),0.,.93);
         float blend = smoothstep(6360.,7790.,length(vHill.xz));
-        vec3 air = fogColor * mix(vec3(.694,.795,.926),vec3(1.016,1.014,1.),valley);
+        vec3 air = fogColor * mix(vec3(.62,.756,.93),vec3(.973,.995,1.02),valley);
         gl_FragColor.rgb = mix(gl_FragColor.rgb,mix(fogColor,air,blend),
           mix(plainsFog,farHaze,blend));
       #endif
@@ -261,15 +261,19 @@ export default function countryside(b, rnd, streets, woodland) {
         diffuseColor.rgb = mix(stone,turf,meadow) * mix(shade,1.,quay*.73);
         #if NUM_DIR_LIGHTS > 0
           vec3 sun = inverseTransformDirection(directionalLights[0].direction,viewMatrix);
-          vec2 dir = normalize(sun.xz);
-          float slope = sun.y / max(.1,length(sun.xz));
+          vec2 dir = sun.xz / max(.001,length(sun.xz));
+          float slope = max(0.,sun.y) / max(.1,length(sun.xz));
+          // 五個取樣點始終朝向光源。正午縮短距離，低日照時逐步放寬半影。
+          float stride = 1./max(1.,slope);
           float projected = 0.;
           for(int i=0; i<5; ++i) {
-            float dist = 6. + 6.5 * float(i) + float(i*i) * (1. - slope);
+            float dist = (4. + 6.5*float(i) + float(i*i)*max(0.,1.-slope))*stride;
             float h = texture2D(urbanMap,.5 + (p + dir*dist)/12800.).a * 51.;
-            projected = max(projected,smoothstep(-1.,3.,h - dist*slope));
+            float penumbra = 1.25 + .063*dist;
+            projected = max(projected,smoothstep(.0,2.*penumbra,h - dist*slope));
           }
-          diffuseColor.rgb *= 1. - projected * (.22 + .19*smoothstep(1940.,2850.,r));
+          float contact = projected * (.25 + .29*smoothstep(1940.,2850.,r));
+          diffuseColor.rgb *= 1. - contact*vec3(1.,.91,.73);
         #endif
       } else {
         vec2 irrigation = uv + 11.*sin(uv*.014)+22.*sin(uv.yx*.004)+8.*sin(uv.yx*.024);
@@ -301,6 +305,14 @@ export default function countryside(b, rnd, streets, woodland) {
           + .211*smoothstep(370.,1061.,vHill.y) - .13*ravine);
         vec3 shale = mix(vec3(.152,.132,.116),vec3(.326,.271,.218),smoothstep(.57,1.42,gully));
         shale *= clamp(.19 + rock*vec3(2.81,4.22,6.21),.33,1.62);
+        // 讓岩層斜穿相鄰的崖面。細縫在遠處退到平均色，避免移動鏡頭時閃爍。
+        float bed = dot(vHill,vec3(.0027,.018,-.0018)) + 1.37*cloud + .32*ridge;
+        float seam = abs(fract(bed)-.5);
+        float exposed = smoothstep(.09,.42,steep) * (1.-smoothstep(.09,.46,fwidth(bed)));
+        float joint = (1.-smoothstep(.01,.14,seam))*smoothstep(.54,1.13,veins);
+        float ledge = smoothstep(.48,1.24,veins+.23*sin(2.47*bed));
+        shale *= 1. + exposed * ((ledge-.55)*.33 - .47*joint);
+        shale = mix(shale,shale*vec3(.51,.58,.66),smoothstep(.12,.89,ravine));
         float scrub = 1.-smoothstep(.44,1.09,steep + .00084*vHill.y+.26*(ridge-.55));
         diffuseColor.rgb *= mix(vec3(1.),vec3(.46,.584,.507),scrub*(1.-loam));
         diffuseColor.rgb = mix(diffuseColor.rgb,shale,fracture);
@@ -327,7 +339,12 @@ export default function countryside(b, rnd, streets, woodland) {
       #include <normal_fragment_maps>
       normal = normalize(normal+mat3(viewMatrix)*microNormal);
     `).replace('#include <opaque_fragment>', `
-      outgoingLight += diffuseColor.rgb * vec3(.29,.203,.113) * (1.-smoothstep(1800.,2700.,r));
+      // 碼頭的暖色反射隨日照收斂，避免入夜後外城地面仍有一圈自發光。
+      #if NUM_DIR_LIGHTS > 0
+        float sunlit = smoothstep(.15,2.7,directionalLights[0].color.r);
+        outgoingLight += diffuseColor.rgb * vec3(.29,.203,.113)
+          * (.057+.943*sunlit) * (1.-smoothstep(1800.,2700.,r));
+      #endif
       #include <opaque_fragment>
     `).replace('#include <fog_fragment>', airPerspective);
   };

@@ -58,16 +58,19 @@ export const grade = `
   float high = smoothstep(42.,402.,eyeToWorld[3].y);
   float altitude = smoothstep(140.,1800.,eyeToWorld[3].y);
   vec3 rgb = mix(ApplyFXAA(tDiffuse,resolution.xy,vUv).rgb,center,
-    (.33 + .63*retention)*(1.-.39*high));
+    (.33 + .63*retention)*(1.-.13*high));
   // 微反差取樣在靜止多幀平均之前完成，避開邊緣過衝。
   vec2 r = resolution.xy*1.26;
   vec3 surround = texture2D(tDiffuse,vUv+r).rgb + texture2D(tDiffuse,vUv-r).rgb
     + texture2D(tDiffuse,vUv+vec2(-r.x,r.y)).rgb + texture2D(tDiffuse,vUv+vec2(r.x,-r.y)).rgb;
-  rgb += clamp(center-surround*.25,vec3(-.095),vec3(.095))*(.164 + retention*.119-.213*high);
-  // At altitude a pixel covers several roofs. Preserve their average
-  // radiance instead of sharpening dark gaps into ink lines.
   vec3 neighborhood = surround*.25;
-  rgb = mix(rgb,neighborhood,.085*altitude);
+  vec3 detail = center-neighborhood;
+  // 俯瞰時只恢復屋頂與樹冠內部的低反差細節。保留 FXAA 的強邊緣，
+  // 以免海天交界出現光圈或在小於像素的瓦縫間閃爍。
+  float edge = max(abs(detail.r),max(abs(detail.g),abs(detail.b)));
+  float contrast = 1.-smoothstep(.062,.235-.045*altitude,edge);
+  float gain = mix(.164 + .119*retention,(.162 + .083*retention)*contrast,high);
+  rgb += clamp(detail,vec3(-.095),vec3(.095))*gain;
   float luma = dot(rgb,vec3(.2126,.7152,.0722));
   // 映入陰影的天光保留色溫。極亮處壓低彩度，避免日照下白石偏黃。
   float daylight = 1.-nightLight;

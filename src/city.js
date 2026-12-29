@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { harborGround } from './harborGround.js';
+import { buildYards, harborLot, lotSize, orchardEdge, plantCommons } from './harborLots.js';
+import { buildCourt, courtPlan } from './harborRoofs.js';
 import makeFacade from './facade.js';
 import { streetJoinery } from './joinery.js';
 import raceDistrict from './raceDistrict.js';
@@ -7,8 +9,10 @@ import buildMarket, { marketWorkshop } from './market.js';
 import streetJars from './streetJars.js';
 import thresholds from './thresholds.js';
 import galleries from './houseGallery.js';
+import houseEaves from './houseEaves.js';
 import wayside from './wayside.js';
 import rooflines from './rooflines.js';
+import { quarter as workshopQuarter } from './outerRoofs.js';
 import { terracotta } from './eaves.js';
 import groves from './groves.js';
 import { landUse } from './outerCity.js';
@@ -610,7 +614,11 @@ function house(b, style, w, d, options) {
   const high = random() + quarter * .21;
   let stories = high > .69 ? 3 : 2;
   if (high < .31 || barracks) stories = 1;
-  const h = ((stories - 1) * 3.89) + random(4.07, 6.42);
+  const plot = !detail && !barracks ? options.site : null;
+  const district = plot ? workshopQuarter(plot.x, plot.z) : 0;
+  // Vary storey proportions in runs along the street. Leave the collidable
+  // shops and barracks at their surveyed height and preserve the plot RNG.
+  const h = ((stories - 1) * 3.89 + random(4.07, 6.42)) * (1 + .19 * district * (stories - 1) * .5);
   const pitch = random() + quarter * .18;
   const roof = random() < .31 ? 'roof' : 'ashlar';
   const frame = random() > 0.54 ? 'limestone' : 'plaster';
@@ -632,7 +640,8 @@ function house(b, style, w, d, options) {
   b.box(edge, 0, h - 0.23, 0, w + 0.5, 0.45, d + 0.5);
   const pitched = pitch < (barracks ? .74 : .42);
   const deck = style.roofs.deck(roof);
-  b.box(pitched ? 'wood' : deck, 0, h + .056, 0, w + .83, .25, d + .83);
+  const court = !barracks && courtPlan(options.site, w, d, h, district, pitched);
+  b.box(pitched && !court ? 'wood' : deck, 0, h + .056, 0, w + .83, .25, d + .83);
   const enclosed = !pitched && random() < (mainland ? .11 : .46);
   if (enclosed) {
     const parapet = random(0.53, 0.89);
@@ -642,7 +651,9 @@ function house(b, style, w, d, options) {
     });
   }
   if (pitched) {
-    style.roofs.roof(0, h + .173, 0, w + .86, d + .86, Math.min(w, d) * random(.128, .27));
+    const grade = random(.128, .27);
+    if (court) buildCourt(b, style, court, h + .181, grade, frame, deck);
+    else style.roofs.houseRoof(h + .173, w + .86, d + .86, Math.min(w, d) * grade, plot, district);
   } else if (random() < (mainland ? .084 : .24)) {
     style.roofs.pavilion(w, d, h + .12, random() < .27);
   } else if (random() < (mainland ? .35 : .6) && !barracks) {
@@ -659,6 +670,8 @@ function house(b, style, w, d, options) {
     }
   } else if (random() < 0.23 && !barracks) {
     roofGarden(b, w, d, h + 0.16, random, detail);
+  } else if (court && !enclosed) {
+    buildCourt(b, style, court, h + .181, .207, frame, deck);
   } else if (!barracks) {
     style.roofs.furnish(w, d, h + .181, enclosed);
   }
@@ -702,6 +715,7 @@ function house(b, style, w, d, options) {
     shop(b, w, d, random, pot);
   }
   if (!detail && !barracks && options.site) {
+    houseEaves(b, fronts[facade], options.site, w, d, h, stories, hasPorch, wing);
     style.thresholds(fronts[facade], w, h, d, options.site, hasPorch, wing);
     style.galleries(fronts[facade], w, h, d, options.site, hasPorch, wing);
   }
@@ -785,9 +799,9 @@ function street(b, style, row) {
     }
     const bend = Math.sin(angle * 17) * 1.84 + Math.sin(angle * 9 + .73) * 1.13;
     const displacement = barracks ? 0 : bend + random(-1.3, 1.3);
-    const rho = radius + displacement;
-    const z = Math.cos(angle) * rho;
-    const x = Math.sin(angle) * rho;
+    let rho = radius + displacement;
+    let z = Math.cos(angle) * rho;
+    let x = Math.sin(angle) * rho;
     const clear = z > 0 && Math.abs(x) < clearance;
     const stand = barracks && z > 0 && Math.abs(x) < 205;
     if (clear || stand) return;
@@ -797,6 +811,7 @@ function street(b, style, row) {
     const backstreet = mainland && !detail && radius > 1390;
     let gardens = gardenRate * (1 + grove);
     let skew = 0;
+    let lot;
     if (backstreet) {
       const site = landUse(x, z);
       if (site.street < 10 + span * .26) {
@@ -811,9 +826,16 @@ function street(b, style, row) {
       }
       gardens += .54 * open + .055 * inland;
       skew = (.07 + .08 * inland) * Math.sin(x * .019 + z * .016 + quarter);
+      lot = harborLot(angle, radius, span, site.street);
+      if (lot) {
+        rho += lot.offset;
+        x = Math.sin(angle) * rho;
+        z = Math.cos(angle) * rho;
+      }
     }
     const direction = angle + (face < 0 ? Math.PI : 0);
-    const yaw = barracks ? direction : direction + skew + random(-.078, .078);
+    const driftYaw = barracks ? 0 : skew + random(-.078, .078);
+    const yaw = direction + (lot ? lot.bend + driftYaw * .45 : driftYaw);
     b.group(x, ground, z, yaw, () => {
       if (random() < gardens) {
         if (mainland) style.groundPlan(angle, rho, yaw, span - 3, 17, true);
@@ -831,7 +853,8 @@ function street(b, style, row) {
             else if (detail || (j === 1 && !mainland)) b.tree(cx, 0, cz, random(8, 14), 'olive');
             else style.grove(cx, cz, random(8, 15));
           });
-          if (mainland) streetBed(b, trees, width, x, z, yaw);
+          const unedged = lot && Math.sin(.015 * x + .033 * z) > -.47;
+          if (mainland) streetBed(b, trees, width, x, z, yaw, unedged);
           else b.box('grass', 0, .04, 0, width, .08, 18.7);
         }
         return;
@@ -842,20 +865,26 @@ function street(b, style, row) {
         else landmark(b, fronts, random, detail);
         return;
       }
-      const w = span - (barracks ? 2.6 : random(1.9, 4.4)) - Math.abs(skew) * 15;
-      const d = barracks ? 17.6 : random(13, inner || mainland ? 20.8 : 17.5) - Math.abs(skew) * 11;
-      if (mainland) style.groundPlan(angle, rho, yaw, w, d);
+      const width = span - (barracks ? 2.6 : random(1.9, 4.4)) - Math.abs(skew) * 15;
+      const depth = barracks ? 17.6 : random(13, inner || mainland ? 20.8 : 17.5) - Math.abs(skew) * 11;
+      const [w, d] = lot ? lotSize(lot, width, depth, driftYaw * .45) : [width, depth];
+      const turn = lot?.turn ?? 0;
+      if (mainland) style.groundPlan(angle, rho, yaw + turn, w, d);
       const crafted = detail && inner && Math.abs(x) < 158;
-      house(b, style, w, d, {
+      const build = () => house(b, style, w, d, {
         detail, barracks, close: detail && Math.abs(x) < 173, quarter, mainland, crafted,
         site: { x, z },
       });
+      if (turn) b.group(0, 0, 0, turn, build);
+      else build();
+      const across = turn ? d : w;
+      const along = turn ? w : d;
       if (random() < (mainland ? .17 : .58) + grove * .29) {
-        b.tree((w + span) / 4, 0, random(-8, 8), random(10, 23));
+        b.tree((across + span) / 4, 0, random(-8, 8), random(10, 23));
       }
       if (!barracks && random() < (mainland ? .16 : .46) + grove * .31) {
-        if (detail) b.tree(-span * .41, 0, d * .62, random(6, 10), 'olive');
-        else style.grove(-span * .41, d * .62, random(7, 12));
+        if (detail) b.tree(-span * .41, 0, along * .62, random(6, 10), 'olive');
+        else style.grove(-span * .41, along * .62, random(7, 12));
       }
     });
   });
@@ -985,5 +1014,8 @@ export function buildCity(b) {
   });
   rows.forEach((row) => street(b, style, row));
   buildMarket(b, style.shade, market);
+  buildYards(b, style);
   wayside(b, style.commons, landUse, style);
+  orchardEdge(b, style);
+  plantCommons(b, style);
 }

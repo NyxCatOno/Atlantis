@@ -1,19 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import dayClock, { skyTime, wrapHour } from '../src/day.js';
+import dayClock, { daySeconds, skyTime, wrapHour } from '../src/day.js';
 import road from '../src/freight.js';
 import { active } from '../src/activity.js';
 
-test('不同幀率的 120 秒都走完一日，暫停與跳時不影響後續速度', () => {
+test('日出到日落、日落到日出各 150 秒，暫停與跳時不影響後續速度', () => {
+  assert.equal(daySeconds, 300);
   for (const rate of [12, 24, 60, 120]) {
-    const clock = dayClock();
-    for (let i = 0; i < 120 * rate; i += 1) clock.advance(1 / rate);
-    assert.ok(Math.abs(clock.cycle.hour - 9) < 1e-8);
+    const clock = dayClock(6);
+    for (const target of [12, 18, 0, 6]) {
+      for (let i = 0; i < 75 * rate; i += 1) clock.advance(1 / rate);
+      const error = Math.abs(clock.cycle.hour - target);
+      assert.ok(Math.min(error, 24 - error) < 1e-8);
+      const { sun, moon } = skyTime(target);
+      assert.ok(clock.cycle.sun.distanceTo(sun) < 1e-8);
+      assert.ok(clock.cycle.moon.distanceTo(moon) < 1e-8);
+    }
     clock.paused = true;
     clock.set(23);
     assert.equal(clock.advance(10).hour, 23);
     clock.paused = false;
-    assert.equal(clock.advance(10).hour, 1);
+    assert.equal(clock.advance(25).hour, 1);
   }
   assert.equal(wrapHour(-3), 21);
 });

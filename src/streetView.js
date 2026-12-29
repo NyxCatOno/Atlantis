@@ -1,5 +1,5 @@
 import { Frustum, Matrix4, Sphere, Vector3, MathUtils } from 'three';
-import { inPopulation, presence } from './activity.js';
+import { activityDensity, inPopulation, presence } from './activity.js';
 import pedestrianMap from './pedestrianMap.js';
 import strolling from './strolling.js';
 import cartClearance from './cartClearance.js';
@@ -42,7 +42,7 @@ export default function streetView(actors, limit, walk) {
     distant.length = 0;
     active.length = 0;
     const eye = camera.position;
-    const density = cycle?.population ?? camera.userData.population ?? 1;
+    const density = activityDensity('street', cycle) ?? camera.userData.population ?? 1;
     if (density <= 0 || eye.y < 0 || cycle?.hour < 4 || cycle?.hour >= 23) return;
     camera.updateMatrixWorld();
     view.setFromProjectionMatrix(matrix.multiplyMatrices(
@@ -53,11 +53,13 @@ export default function streetView(actors, limit, walk) {
     const detailed = (Math.min(118, 56 + 1.05 * quality) * zoom) ** 2;
     const maxNear = Math.min(limit, Math.ceil(limit * (.34 + quality * .012)));
     const extent = zoom * MathUtils.lerp(442, 2230, MathUtils.smoothstep(eye.y, 52, 185));
+    const stall = cycle?.featured?.market;
     for (const { bounds, people } of cells.values()) {
       if (bounds.distanceToPoint(eye) > extent
         || (!view.intersectsSphere(bounds) && bounds.distanceToPoint(eye) > 114)) continue;
       for (const person of people) {
-        person.coverage = inPopulation(person.arrival, density)
+        // Keep the pictured pair together while the market is open.
+        person.coverage = ((stall && person.stall === stall) || inPopulation(person.arrival, density))
           ? presence(person.activity, person.arrival, cycle) : 0;
         if (!person.coverage) continue;
         head.center.copy(person.position);

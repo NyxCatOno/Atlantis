@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { precincts } from '../src/precincts.js';
+import { canvasThickness, dryingSlope, precincts } from '../src/precincts.js';
 import outerCity, { landUse } from '../src/outerCity.js';
 import { marketLane } from '../src/coastalMarket.js';
 
@@ -97,10 +97,41 @@ test('The actual outer districts contain sheltered courts outside the canal, mar
   outerCity(scene);
   let sides = 0;
   let port = 0;
+  let canopies = 0;
+  const angles = new Set();
+  const dyes = new Set();
   for (const batch of scene.children) {
     if (batch.name !== '外城柱廊') continue;
     const m = batch.instanceMatrix.array;
     for (let i = 0; i < batch.count * 16; i += 16) {
+      const thickness = Math.hypot(m[i + 4], m[i + 5], m[i + 6]);
+      if (Math.abs(thickness - canvasThickness) < 1e-5) {
+        // Both raked edges land on top of their own masonry supports.
+        const x = m[i + 12];
+        const z = m[i + 14];
+        const span = Math.hypot(m[i], m[i + 2]);
+        const slope = m[i + 1] / span;
+        assert.ok(Math.abs(slope - dryingSlope(x, z)) < .0001);
+        angles.add(Math.round(Math.atan2(m[i], m[i + 2]) * 6));
+        dyes.add(Math.round(batch.instanceColor.array[i * 3 / 16] * 10));
+        for (const k of [i - 32, i - 16]) {
+          const u = ((m[k + 12] - x) * m[i] + (m[k + 14] - z) * m[i + 2]) / span;
+          assert.ok(Math.abs(u) < span / 2);
+          const plate = m[k + 13] + .5 * m[k + 5];
+          assert.ok(Math.abs(plate - m[i + 13] - u * slope) < .001);
+        }
+        for (const a of [-.5, .5]) {
+          for (const b of [-.5, .5]) {
+            const px = x + a * m[i] + b * m[i + 8];
+            const pz = z + a * m[i + 2] + b * m[i + 10];
+            const use = landUse(px, pz);
+            assert.ok(!use.plaza && use.street > 6.99 && !marketLane(px, pz));
+            assert.ok(Math.abs(px) > 49);
+          }
+        }
+        canopies += 1;
+        continue;
+      }
       // Two narrow coping stones run down the sides of each enclosure.
       if (Math.abs(m[i + 5] - .15) > .001 || Math.abs(Math.hypot(m[i], m[i + 2]) - .56) > .001) continue;
       const x = m[i + 12];
@@ -121,4 +152,5 @@ test('The actual outer districts contain sheltered courts outside the canal, mar
   }
   assert.equal(sides % 2, 0);
   assert.ok(sides > 2000 && port > 160, `Only ${sides / 2} city and ${port / 2} canal courts`);
+  assert.ok(canopies > 300 && angles.size > 12 && dyes.size > 4);
 });

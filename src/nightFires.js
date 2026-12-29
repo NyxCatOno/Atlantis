@@ -226,6 +226,7 @@ export default function nightFires(scene, b, renderer, cover) {
   root.visible = false;
   scene.add(root);
   const uniforms = { asleep: { value: 0 }, afterDark: { value: 0 }, flameTime: { value: 0 } };
+  if (cover) cover.lampPhase = uniforms.afterDark;
   const lamps = hearths(b);
   const rooms = windowLight();
   const light = illumination(scene, b, uniforms, lamps, rooms);
@@ -259,10 +260,11 @@ export default function nightFires(scene, b, renderer, cover) {
     const shadows = fireShadows(renderer, scene, b.batches, lamps, matchMedia('(pointer: coarse)').matches);
     Object.assign(uniforms, shadows.uniforms);
     Object.assign(cover, shadows.uniforms);
+    scene.userData.releaseFireShadows = shadows.release;
     scene.userData.fireShadows = (camera, cycle) => shadows.update(camera, cycle, uniforms.flameTime.value);
   }
   return (camera, seconds, cycle) => {
-    const level = cycle?.night ?? 0;
+    const level = cycle?.lamplight ?? cycle?.night ?? 0;
     const hour = cycle?.hour ?? 12;
     uniforms.asleep.value = THREE.MathUtils.smoothstep(Math.abs(hour - 12), 8.3, 11.7);
     uniforms.afterDark.value = level;

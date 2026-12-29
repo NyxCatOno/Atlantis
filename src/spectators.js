@@ -7,7 +7,9 @@ import { CrowdGroup, resident } from './citizens.js';
 import { Figure } from './peopleMesh.js';
 import { costume } from './chiton.js';
 import { streetDye } from './identity.js';
-import { dissolve, inPopulation, presence } from './activity.js';
+import {
+  activityDensity, dissolve, inPopulation, presence, releaseBatch, releasePose,
+} from './activity.js';
 
 const { sin, cos, PI } = Math;
 const wardrobes = Array.from({ length: 48 }, (_, i) => costume(i));
@@ -208,6 +210,7 @@ export default function audience(scene, crowd = { total: 0, distant: [] }) {
   const nearby = [];
   const active = new Set();
   const pool = new Map();
+  let suspended = false;
   const draw = (meshes, m) => {
     const mesh = meshes[Number(m.sit)];
     mesh.geometry.attributes.turnout.setX(mesh.count, m.coverage);
@@ -218,8 +221,17 @@ export default function audience(scene, crowd = { total: 0, distant: [] }) {
   };
   return (camera, time, cycle) => {
     const eye = camera.position;
-    const density = cycle?.population ?? camera.userData.population ?? 1;
-    const empty = density <= 0 || eye.y < 0 || cycle?.hour < 4 || cycle?.hour >= 23;
+    const density = activityDensity('audience', cycle) ?? camera.userData.population ?? 1;
+    if (!suspended && density <= 0) {
+      batchesAll.forEach(releaseBatch);
+      group.traverse(releasePose);
+    }
+    suspended = density <= 0;
+    // 遠處的街道和運河行人共用看台的站姿批次。效能模式保留這條路徑，
+    // 略過整座賽場的座席抽樣、近景骨架和投影範圍檢查。
+    const walkersOnly = camera.userData.quality?.performance;
+    const empty = density <= 0 || eye.y < 0 || cycle?.hour < 4 || cycle?.hour >= 23
+      || (walkersOnly && !crowd.distant.length);
     if (empty && !group.visible) return;
     group.visible = !empty;
     active.forEach((actor) => { actor.visible = false; });
@@ -231,21 +243,23 @@ export default function audience(scene, crowd = { total: 0, distant: [] }) {
     nearby.length = 0;
     if (empty) return;
     clock.value = time;
-    camera.updateMatrixWorld();
-    frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const zoom = THREE.MathUtils.clamp(54 / camera.fov, .75, 2.5);
-    const limit = eye.y > 72 ? 2230 * zoom : 442 * zoom;
-    for (const { bounds, members, kind } of sections) {
-      if (!frustum.intersectsSphere(bounds) || bounds.distanceToPoint(eye) > limit) continue;
-      for (const m of members) {
-        if (!inPopulation(m.seed, density)) continue;
-        m.coverage = presence(kind, m.seed, cycle);
-        if (!m.coverage) continue;
-        const d = m.position.distanceToSquared(eye);
-        if (d < (15 * zoom) ** 2) {
-          m.distance = d;
-          nearby.push(m);
-        } else draw(d < (74 * zoom) ** 2 ? middle : distant, m);
+    if (!walkersOnly) {
+      camera.updateMatrixWorld();
+      frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      const limit = eye.y > 72 ? 2230 * zoom : 442 * zoom;
+      for (const { bounds, members, kind } of sections) {
+        if (!frustum.intersectsSphere(bounds) || bounds.distanceToPoint(eye) > limit) continue;
+        for (const m of members) {
+          if (!inPopulation(m.seed, density)) continue;
+          m.coverage = presence(kind, m.seed, cycle);
+          if (!m.coverage) continue;
+          const d = m.position.distanceToSquared(eye);
+          if (d < (15 * zoom) ** 2) {
+            m.distance = d;
+            nearby.push(m);
+          } else draw(d < (74 * zoom) ** 2 ? middle : distant, m);
+        }
       }
     }
     for (const actor of crowd.distant) {

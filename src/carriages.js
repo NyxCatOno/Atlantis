@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { driver as charioteer } from './passenger.js';
-import { active } from './activity.js';
+import { active, activityDensity, releaseBatch, releasePose } from './activity.js';
 import { CrowdGroup } from './citizens.js';
 import { deliveryRoutes } from './freight.js';
 import { coach, axle, hitch, cargoVariant } from './coachwork.js';
@@ -122,7 +122,7 @@ function projection(direction, y) {
       gl_Position = projectionMatrix * mvPosition;
     `).replace('#include <worldpos_vertex>', 'vec4 worldPosition = ground;');
   };
-  return (source, geometry = source.geometry) => {
+  function project(source, geometry = source.geometry) {
     let mesh;
     if (source.isSkinnedMesh) {
       mesh = new THREE.SkinnedMesh(geometry, material);
@@ -133,20 +133,21 @@ function projection(direction, y) {
     mesh.receiveShadow = true;
     mesh.renderOrder = 3;
     return mesh;
-  };
+  }
+  return { project, material };
 }
 
-// 將手掌、馬肩外側及銜鐵依次串起，只有銜鐵附近一段跟著點頭起伏。
-// 用原來的緩衝區更新末端，避免每幀重新建立 TubeGeometry。
+// 同一條皮韁由手掌繞過馬肩，固定在各自轉動的銜鐵環上。
+// 收放量取自掌心到銜鐵的縱向距離，沿用原有的皮帶頂點。
 function traces(team, trot, hands) {
   const points = [];
   const segments = 26;
   const width = 9;
   const center = new THREE.Vector3();
   const p = new THREE.Vector3();
-  team.forEach(({ group, bit }) => {
+  team.forEach(({ group, rings }) => {
     const offset = group.position.x;
-    sides.forEach((s) => {
+    sides.forEach((s, side) => {
       const hand = (trot ? Math.sign(offset) : s) * 0.19;
       const h = trot ? 1.972 : 1.665;
       const a = (trot ? 0.325 : 0.577);
@@ -154,7 +155,7 @@ function traces(team, trot, hands) {
       const path = new THREE.CatmullRomCurve3([
         [hand, h, a], [lerp(hand, offset + s * 0.329, 0.69), 1.567, 1.41],
         [offset + 0.347 * s, 1.489, end - 0.262], [offset + 0.323 * s, 1.551, end + 0.41],
-        [offset + 0.216 * s, 1.546, end + 0.953], [offset + 0.099 * s, 1.615, end + 1.245],
+        [offset + 0.216 * s, 1.546, end + 0.953], [offset + 0.095 * s, 1.615, end + 1.225],
       ].map((v) => new THREE.Vector3(...v)));
       const cord = new THREE.TubeGeometry(path, segments, .01, width - 1);
       // 壓扁皮韁的截面，沿曲線標架連續翻轉，讓兩側滾邊固定在帶緣。
@@ -169,7 +170,8 @@ function traces(team, trot, hands) {
         }
       }
       points.push({
-        cord, bit, grip: hands?.[hand > 0 ? 1 : 0], origin: path.points[0],
+        cord, bit: rings[side], side: .095 * s,
+        grip: hands?.[hand > 0 ? 1 : 0], origin: path.points[0],
         rest: cord.attributes.position.array.slice(),
       });
     });
@@ -180,26 +182,24 @@ function traces(team, trot, hands) {
     mesh.receiveShadow = true;
     group.add(mesh);
   });
-  function pull(range) {
-    points.forEach(({ cord, bit, grip, origin, rest }) => {
+  function pull(range, detail) {
+    const follow = 1 - smoothstep(range, 17.5, 24);
+    points.forEach(({ cord, bit, side, grip, origin, rest }) => {
       const { position } = cord.attributes;
-      if (grip) {
-        const follow = 1 - smoothstep(range, 17.5, 24);
-        for (let i = 0; i < 8; i += 1) {
-          const t = follow * (1 - smoothstep(i, 0, 8));
-          for (let j = 0; j < width; j += 1) {
-            const k = i * width + j;
-            position.setXYZ(k, rest[k * 3] + t * (grip.x - origin.x),
-              rest[k * 3 + 1] + t * (grip.y - origin.y), rest[k * 3 + 2] + t * (grip.z - origin.z));
-          }
-        }
-      }
-      for (let i = 15; i <= segments; i += 1) {
-        const t = smoothstep(i, 14, segments);
+      const dx = grip ? (grip.x - origin.x) * follow : 0;
+      const dy = grip ? (grip.y - origin.y) * follow : 0;
+      const dz = grip ? (grip.z - origin.z) * follow : 0;
+      const stretch = (bit.z - 1.225 - dz) * detail;
+      for (let i = 0; i <= segments; i += 1) {
+        const start = 1 - smoothstep(i, 0, 8);
+        const end = smoothstep(i, 14, segments);
+        const sag = stretch * .47 * sin(PI * i / segments);
+        const x = start * dx + (bit.x - side) * end;
+        const y = start * dy + (bit.y - 1.615) * end + sag;
+        const z = start * dz + (bit.z - 1.225) * end;
         for (let j = 0; j < width; j += 1) {
           const k = i * width + j;
-          position.setXYZ(k, rest[k * 3] + bit.x * t, rest[k * 3 + 1] + (bit.y - 1.615) * t,
-            rest[k * 3 + 2] + (bit.z - 1.245) * t);
+          position.setXYZ(k, rest[k * 3] + x, rest[k * 3 + 1] + y, rest[k * 3 + 2] + z);
         }
       }
       position.needsUpdate = true;
@@ -208,7 +208,8 @@ function traces(team, trot, hands) {
   return { group, pull };
 }
 
-function vehicle(seed, trot, project) {
+function vehicle(route, project) {
+  const { seed, trot } = route;
   const group = new THREE.Group();
   const { contact, draw } = contactMarks(group);
   group.name = trot ? '雙馬競車' : '運貨馬車';
@@ -246,7 +247,7 @@ function vehicle(seed, trot, project) {
     return wheel;
   });
   const team = (trot ? sides : [0]).map((s, i) => {
-    const horse = steed(seed + i * 7, trot, contact, project);
+    const horse = steed(seed + i * 7, trot, contact, project, route);
     horse.group.position.set(s * 0.489, 0, hitch(trot));
     group.add(horse.group);
     return horse;
@@ -255,9 +256,9 @@ function vehicle(seed, trot, project) {
   group.add(ties.group);
   const blend = transition(group);
 
-  function ride(x, z, yaw, distance, turn, range, { medium, shade }) {
-    const high = range < 26;
-    const cast = range < 55;
+  function ride(x, z, yaw, distance, turn, range, { medium, shade }, fast) {
+    const high = !fast && range < 26;
+    const cast = !fast && range < 55;
     group.position.set(x, trot ? 12.055 : 12.003, z);
     group.rotation.y = yaw;
     blend.value = medium;
@@ -268,12 +269,15 @@ function vehicle(seed, trot, project) {
     wheels.forEach((wheel, i) => {
       wheel.rotation.x = (distance - sides[i] * halfTrack * turn) / radius;
     });
-    if (drive) drive(distance, range);
-    else driver.rotation.set(.021 * sin(distance * 8.39 - .6), 0, .018 * sin(distance * 4.4 + seed));
-    team.forEach((horse) => horse.animate(distance, high, cast));
+    const detail = fast ? 0 : 1 - smoothstep(range, 18, 35);
+    let steer = 0;
+    for (const horse of team) steer = horse.animate(distance, high, cast, detail, x, z, yaw);
+    if (drive) drive(distance, range, team, detail, steer);
+    else driver.rotation.set(.021 * sin(distance * 8.39 - .6), .13 * steer,
+      .018 * sin(distance * 4.4 + seed) - .06 * steer);
     draw(1 - shade);
     ties.group.visible = range < 52;
-    if (ties.group.visible) ties.pull(range);
+    if (ties.group.visible) ties.pull(range, detail);
   }
   return { group, ride };
 }
@@ -294,6 +298,12 @@ function arena() {
       const phase = 1.8 * seed;
       racers.push({
         seed, trot: true,
+        anchor(distance, target) {
+          const angle = distance / r;
+          target.x = r * sin(angle);
+          target.z = r * cos(angle);
+          target.yaw = angle + PI / 2;
+        },
         at(seconds, show) {
           // 並列的車手各有一小段加速與收步，在相鄰跑道輪流領先。
           // 變速造成的位移有界，長時間播放仍維持同一跑道的車距。
@@ -323,9 +333,24 @@ export function carriages(scene) {
   const traffic = distantTeams(root, freight.length, racing.length, direction);
   const facing = new THREE.Vector3();
   return (camera, seconds, cycle) => {
-    root.visible = cycle?.population !== 0;
-    if (!root.visible) return;
-    if (sun) {
+    if (activityDensity('freight', cycle) === 0) {
+      if (root.visible) {
+        root.visible = false;
+        // 近車離開場景，遠景車隊、揚沙與投影一併停用。
+        for (const child of root.children.slice()) {
+          if (child.isInstancedMesh) releaseBatch(child);
+          else root.remove(child);
+        }
+        for (const route of routes) route.model?.group.traverse(releasePose);
+      }
+      return;
+    }
+    root.visible = true;
+    // 近馬的距離判斷也控制揚沙，僅停繪斜影材質，接觸影和沙塵維持原狀。
+    const cast = camera.userData.quality?.shadow !== 0;
+    street.material.visible = cast;
+    sand.material.visible = cast;
+    if (cast && sun) {
       reach.subVectors(sun.position, sun.target.position).normalize();
       if (reach.y > 0.02) direction.set(reach.x, reach.z).divideScalar(Math.max(0.32, reach.y));
     }
@@ -333,8 +358,11 @@ export function carriages(scene) {
     camera.getWorldDirection(facing);
     const half = camera.fov * PI / 360;
     const cosine = Math.cos(Math.atan(Math.tan(half) * Math.hypot(camera.aspect, 1)));
-    const detail = Math.max(55, Math.min(230, 35 / Math.tan(half)));
-    traffic.clear(seconds);
+    const fast = camera.userData.quality?.performance;
+    const detail = fast
+      ? Math.max(14, Math.min(32, 9 / Math.tan(half)))
+      : Math.max(55, Math.min(230, 35 / Math.tan(half)));
+    traffic.clear(seconds, cast, !fast);
     routes.forEach((route) => {
       if (!active(route.trot ? 'racing' : 'freight', route.seed, cycle)) {
         if (route.model?.group.parent) root.remove(route.model.group);
@@ -346,8 +374,11 @@ export function carriages(scene) {
         const dy = 13 - eye.y;
         const range = Math.hypot(dx, dy, dz);
         const depth = dx * facing.x + dy * facing.y + dz * facing.z;
-        const visible = range < 4300 && depth > range * cosine - (route.trot ? 30 : 10);
+        const padding = route.trot && !fast ? 30 : 10;
+        const visible = range < 4300 && depth > range * cosine - padding;
         const levels = visible && coverage(range, detail);
+        // 效能模式提早交給合批模型，馬蹄接觸影也要同期移交。
+        if (fast && levels) levels.shade = levels.medium;
         const near = levels && levels.medium < 1 && depth > range * cosine - 10;
         if (visible) traffic.place(route, x, z, yaw, distance, turn, levels);
         if (!near) {
@@ -355,7 +386,7 @@ export function carriages(scene) {
           return;
         }
         if (!route.model) {
-          route.model = vehicle(route.seed, route.trot, route.trot ? sand : street);
+          route.model = vehicle(route, route.trot ? sand.project : street.project);
           if (!route.trot && scene.userData.lightPedestrian) {
             const lit = new Set();
             route.model.group.traverse(({ material }) => {
@@ -365,7 +396,7 @@ export function carriages(scene) {
           }
         }
         if (!route.model.group.parent) root.add(route.model.group);
-        route.model.ride(x, z, yaw, distance, turn, range, levels);
+        route.model.ride(x, z, yaw, distance, turn, range, levels, fast);
       });
     });
     traffic.flush();

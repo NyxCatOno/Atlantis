@@ -35,7 +35,7 @@ export const templeTransport = `
     float openRoom = ambientSample.a+dot(ambientSample.rgb-.5,f)*.54;
     alcoveAccess = mix(1.,smoothstep(.15,.93,openRoom),inHall);
     cupReach = texture(hallLight,coarse);
-    if (nightLight>.001) {
+    if (lampPhase>.001) {
       vec3 fine = clamp(room*2.+f*.65,vec3(.5),vec3(75.5,39.5,159.5));
       pendantReach = texture(hallLight,fine/vec3(76.,40.,240.));
     }

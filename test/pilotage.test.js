@@ -7,6 +7,23 @@ import { swimRoom } from '../src/navigation.js';
 
 const fleet = routes().filter((track) => track.speed && !track.anchor);
 
+test('重新進城後特寫保留帆、篷、漁網與魚簍所在的船型，其餘船型仍隨機', () => {
+  const others = new Set();
+  for (const seed of [6317, 2, 4389, 165, 21, 88, 193552, 999999999]) {
+    const ships = routes(seed);
+    for (const [name, type] of [
+      ['Foresail', 1], ['Ship’s Awning', 3], ['Fishing Tackle', 2],
+      ['Fish Trap', 2], ['Fishing Net', 2],
+    ]) {
+      const { vessel } = places.find((place) => place.english === name);
+      assert.equal(ships[vessel].type, type, name);
+      assert.equal(ships[vessel].channel.scale, 1);
+    }
+    others.add(ships[3].type);
+  }
+  assert.ok(others.size > 1);
+});
+
 test('沿每條航跡以差分核對船首、實速和尾流曲率', () => {
   // 運河的十五公尺迴轉比原來的環線急，縮短差分距離以量測當下切線。
   const step = .0001;

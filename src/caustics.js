@@ -92,7 +92,22 @@ export default function caustics(mobile, source, night) {
   let prevX = NaN;
   let prevY = NaN;
   let prevZ = NaN;
-  function update(renderer, time, active) {
+  function update(renderer, time, active, water) {
+    if (water === 0) {
+      uniforms.lightPower.value = 0;
+      if (target.width > 1) {
+        target.setSize(1, 1);
+        plane.dispose();
+      }
+      hasPrev = false;
+      return;
+    }
+    const resolution = water === 50 ? 320 : water === 100 ? 512 : size;
+    if (resolution !== target.width) {
+      target.setSize(resolution, resolution);
+      material.uniforms.pixels.value = resolution / 16;
+      hasPrev = false;
+    }
     const { x, y, z } = source.value;
     const gain = (1-night.value) * THREE.MathUtils.smoothstep(y,.08,.47);
     uniforms.lightPower.value = active ? gain : 0;

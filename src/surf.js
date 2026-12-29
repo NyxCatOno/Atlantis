@@ -3,6 +3,7 @@ import { seeded } from './builder.js';
 import { breakwater } from './breakwater.js';
 import { skyCoordinates } from './skyField.js';
 import encounters from './encounters.js';
+import waterDetail from './waterDetail.js';
 import { fragmentSlots, rolls } from './parcelLaunch.js';
 
 // A shoreward train with oblique interference. Position and period are shared
@@ -765,7 +766,7 @@ export function spray({ time, sunColor, sunDirection, nightLight, keyPower, norm
       imageHeight.value = renderer.getCurrentViewport(screen).w;
       sprayWindow.value.z = 0;
       if (!scene?.userData.isBeautyTarget?.(renderer.getRenderTarget())
-        || camera.userData.quality?.percent < 75 || !pairs.uniforms.collisionTable.value) return;
+        || waterDetail(camera) < 75 || !pairs.uniforms.collisionTable.value) return;
       const { x, y, z } = camera.position;
       const head = Math.hypot(Math.abs(x) - breakwater.centerX, z - breakwater.headZ);
       const edge = Math.min(Math.abs(head - breakwater.radius),
@@ -799,16 +800,24 @@ export function spray({ time, sunColor, sunDirection, nightLight, keyPower, norm
   return group;
 }
 
-export function nearSpray({ position: { x, y, z }, userData }, visible) {
+export function nearSpray(camera, visible) {
+  const { x, y, z } = camera.position;
   const { centerX, headZ, fromZ } = breakwater;
-  return visible && userData.quality?.percent >= 50 && y > .31 && y < 105
+  return visible && waterDetail(camera) >= 50 && y > .31 && y < 105
     && Math.abs(Math.abs(x) - centerX) < 117 && z > fromZ - 105 && z < headZ + 117;
 }
 
-export function updateSpray(group, camera, visible) {
-  group.visible = nearSpray(camera, visible);
+export function updateSpray(group, camera, visible, quality = waterDetail(camera)) {
+  const disabled = quality < 50;
+  if (disabled && !group.userData.disabled) {
+    for (const bank of group.children) {
+      for (const mesh of bank.children) mesh.geometry.dispose();
+    }
+  }
+  group.userData.disabled = disabled;
+  group.visible = !disabled && nearSpray(camera, visible);
   group.userData.encounters.update(camera);
-  if (camera.userData.quality?.percent < 75 || !group.userData.encounters.uniforms.collisionTable.value) {
+  if (quality < 75 || !group.userData.encounters.uniforms.collisionTable.value) {
     group.userData.releaseImage();
   }
   if (!group.visible) return;

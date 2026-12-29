@@ -1,5 +1,10 @@
 import { releaseStaticPixels, setTextureBudget } from './textureBudget.js';
-import { initialQuality, qualityBudget } from './quality.js';
+import { initialQuality } from './quality.js';
+import { initialMode } from './renderMode.js';
+import performanceMaterials from './performanceMaterials.js';
+import {
+  cleanSettings, initialSettings, renderSize, resolveBudget, resolvePopulation,
+} from './advancedSettings.js';
 import { shedShade } from './seafront.js';
 import { probeFrame } from './portico.js';
 import { photoSize } from './photograph.js';
@@ -13,8 +18,10 @@ import { radiance } from './radiance.js';
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import airColumn from './airColumn.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { CopyShader } from 'three/addons/shaders/CopyShader.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { N8AOPass } from 'n8ao';
@@ -32,9 +39,25 @@ import ocean from './sea.js';
 // 固定機位時以八個亞像素位置取樣，移動時另行檢驗上一幀深度。
 const offsets = [[1, -3], [-1, 3], [5, 1], [-3, -5], [-5, 5], [-7, -1], [3, 7], [7, -7]];
 
+// 無深度預通時先畫近處遮擋，深度相近的物件仍按材質排列。
+function nearestOpaque(a, b) {
+  return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder
+    || Math.floor(a.z * 512) - Math.floor(b.z * 512)
+    || a.material.id - b.material.id || a.z - b.z || a.id - b.id;
+}
+
 export default function createView(canvas, context) {
   const mobile = matchMedia('(pointer: coarse)').matches;
-  const budget = qualityBudget(initialQuality(window), mobile);
+  const limit = Math.min(context.getParameter(context.MAX_TEXTURE_SIZE),
+    context.getParameter(context.MAX_RENDERBUFFER_SIZE));
+  const initial = initialSettings(window);
+  function settingsBudget(percent, overrides, mode) {
+    const next = resolveBudget(percent, overrides, mobile, mode);
+    next.shadow = Math.min(next.shadow, limit);
+    return next;
+  }
+  let budget = settingsBudget(initialQuality(window), initial, initialMode(window));
+  setTextureBudget(budget);
   const renderer = new THREE.WebGLRenderer({
     canvas,
     context,
@@ -44,17 +67,19 @@ export default function createView(canvas, context) {
     stencil: false,
   });
   renderer.setClearColor(0x172626);
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = budget.shadow > 0;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.04;
   const camera = new THREE.PerspectiveCamera(55, 1, .19, 14500);
   camera.userData.quality = budget;
+  camera.userData.settings = initial;
+  camera.userData.settingsRevision = 0;
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x95b6d5, .000164);
   const sun = new THREE.DirectionalLight(0xffe3bd, 3.65);
-  sun.castShadow = true;
+  sun.castShadow = renderer.shadowMap.enabled;
   sun.shadow.mapSize.setScalar(budget.shadow);
   sun.shadow.camera.near = 5;
   sun.shadow.camera.far = 5200;
@@ -82,6 +107,10 @@ export default function createView(canvas, context) {
 
   const sky = Promise.all([environment, radiance(cover.uniforms)]);
   const composer = new EffectComposer(renderer);
+  const fastOutput = new OutputPass();
+  fastOutput.renderToScreen = true;
+  fastOutput.material.depthTest = false;
+  fastOutput.material.depthWrite = false;
   const hiZ = createHiZ(renderer, scene, camera);
   const ao = new N8AOPass(scene, camera, innerWidth, innerHeight);
   scene.userData.isBeautyTarget = (target) => target === ao.beautyRenderTarget;
@@ -90,7 +119,7 @@ export default function createView(canvas, context) {
   ao.configuration.transparencyAware = false;
   ao.configuration.halfRes = true;
   ao.configuration.gammaCorrection = false;
-  ao.configuration.aoSamples = budget.ao;
+  if (budget.ao) ao.configuration.aoSamples = budget.ao;
   ao.configuration.denoiseSamples = 6;
   ao.configuration.intensity = 3.9;
   ao.configuration.distanceFalloff = 1.25;
@@ -117,7 +146,14 @@ export default function createView(canvas, context) {
   fxaa.uniforms.nightLight = nightLight;
   fxaa.uniforms.eyeToWorld.value = camera.matrixWorld;
   fxaa.uniforms.inverseProjection.value = camera.projectionMatrixInverse;
+  // 保留 Z 預通的主目標。關閉遮蔽時將同一幅色彩寫入 composer，
+  // 不跑 N8AO 的降採樣、取樣及去噪，也不交換或移除後面數個 pass 會讀的深度圖。
+  const direct = new ShaderPass(CopyShader, 'unused');
+  direct.uniforms.tDiffuse.value = ao.beautyRenderTarget.texture;
+  direct.material.depthTest = false;
+  direct.material.depthWrite = false;
   composer.addPass(ao);
+  composer.addPass(direct);
   composer.addPass(new Afterglow(scene, camera, ao));
   const haze = new Haze(ao, sun, sunDirection, camera, mobile, nightLight, skyObjects.field);
   haze.setHistory(temporal.uniforms);
@@ -127,7 +163,7 @@ export default function createView(canvas, context) {
   const motion = [];
   const focus = inspection(camera, ao);
   composer.addPass(focus);
-  bloom.enabled = budget.percent > 0;
+  configureLight();
   composer.addPass(bloom);
   composer.addPass(airColumn(fxaa.uniforms, clouds, skyObjects.field, clock.cycle.sun));
   // 雙歷史緩衝交替承接 FXAA/TAA 輸出並以硬體 blit 呈現，省去 SavePass 與 CopyShader 兩次全螢幕繪製。
@@ -162,19 +198,70 @@ export default function createView(canvas, context) {
   };
   composer.addPass(fxaa);
 
-  function setQuality(percent) {
-    if (percent === budget.percent) return;
-    Object.assign(budget, qualityBudget(percent, mobile));
-    setTextureBudget(budget);
+  function configureLight() {
+    renderer.setOpaqueSort(budget.performance ? nearestOpaque : null);
+    const shadows = budget.shadow > 0;
     if (sun.shadow.mapSize.x !== budget.shadow) {
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
       sun.shadow.mapSize.setScalar(budget.shadow);
-      renderer.shadowMap.needsUpdate = true;
+      renderer.shadowMap.needsUpdate = shadows;
     }
-    ao.configuration.aoSamples = budget.ao;
-    bloom.enabled = budget.percent > 0;
-    resize();
+    renderer.shadowMap.enabled = shadows;
+    sun.castShadow = shadows;
+    if (budget.ao) {
+      ao.configuration.aoSamples = budget.ao;
+    } else if (ao.enabled) {
+      // N8AO 會在下一次使用目標時重新配置 WebGL 資源。
+      ao.depthDownsampleTarget?.dispose();
+      ao.writeTargetInternal.dispose();
+      ao.readTargetInternal.dispose();
+      ao.accumulationRenderTarget.dispose();
+    }
+    ao.enabled = Boolean(budget.ao);
+    direct.enabled = !ao.enabled;
+    const glow = budget.haze ?? (budget.percent > 0);
+    if (bloom.enabled && !glow) {
+      bloom.renderTargetBright.dispose();
+      for (const target of bloom.renderTargetsHorizontal) target.dispose();
+      for (const target of bloom.renderTargetsVertical) target.dispose();
+    }
+    bloom.enabled = glow;
+    if (budget.haze === false || (budget.haze == null && (budget.percent < 50 || mobile))) {
+      haze.release();
+    }
+  }
+
+  function setQuality(percent, overrides = {}, mode = 'cinematic') {
+    const settings = cleanSettings(overrides);
+    const previous = camera.userData.settings;
+    camera.userData.settings = settings;
+    const keys = new Set([...Object.keys(settings), ...Object.keys(previous)]);
+    const sameMode = Boolean(budget.performance) === (mode === 'performance');
+    if (sameMode && (budget.performance || percent === budget.percent) && [...keys].every((name) => (
+      name === 'fps' || previous[name] === settings[name]
+    ))) return;
+
+    // 整份替換，移除上次覆寫留下的可選欄位。畫質與人口分開，
+    // 切換船隊等項目不應重新建立整套紋理或縮放畫布。
+    const prior = budget;
+    budget = settingsBudget(percent, settings, mode);
+    // 桌機已上傳的中小貼圖可直接給輕量材質使用，來回切換不再縮圖和重傳。
+    // 冷啟動、行動裝置和原先載入大圖的情況仍採 128px，以釋放顯示記憶體。
+    if (budget.performance && !mobile && prior.edge <= 512) {
+      budget.edge = prior.edge;
+      budget.aniso = prior.aniso;
+    }
+    camera.userData.quality = budget;
+    camera.userData.settingsRevision += 1;
+    setTextureBudget(budget);
+    configureLight();
+    hiZ.invalidate();
+    if (!sameMode || prior.scale !== budget.scale || prior.pixels !== budget.pixels) resize();
+    else {
+      previousView = '';
+      temporal.reset();
+    }
   }
 
   let previousView = '';
@@ -184,9 +271,7 @@ export default function createView(canvas, context) {
     scale = multiplier;
     const w = innerWidth;
     const h = innerHeight;
-    const ratio = Math.min(devicePixelRatio * budget.scale, Math.sqrt(budget.pixels / (w * h))) * scale;
-    const px = Math.max(2, Math.round(w * ratio / 2) * 2);
-    const py = Math.max(2, Math.round(h * ratio / 2) * 2);
+    const [px, py] = renderSize(w, h, devicePixelRatio, budget, scale, limit);
     setResolution(px, py);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -194,11 +279,19 @@ export default function createView(canvas, context) {
   function setResolution(px, py) {
     temporal.reset();
     renderer.setSize(px, py, false);
+    previousView = '';
+    if (budget.performance) {
+      // 完整模式的雙緩衝、歷史畫面及半解析度遮蔽都不跟著 2K 畫布放大。
+      // 實際繪製只需要一張 HDR 主畫面，進入水下才借用另一張做浸沒合成。
+      composer.setSize(2, 2);
+      for (const target of history) target.setSize(1, 1);
+      ao.beautyRenderTarget.setSize(px, py);
+      return;
+    }
     composer.setSize(px, py);
     history[0].setSize(px, py);
     history[1].setSize(px, py);
     bloom.setSize(Math.ceil(px / 2), Math.ceil(py / 2));
-    previousView = '';
     fxaa.uniforms.resolution.value.set(1 / px, 1 / py);
   }
   resize();
@@ -244,6 +337,7 @@ export default function createView(canvas, context) {
   }
 
   let update;
+  let fastMaterials;
   let solar;
   let exteriorObjects;
   const exteriorSaved = [];
@@ -316,6 +410,22 @@ export default function createView(canvas, context) {
       renderer.autoClear = autoClear;
     }
   }
+  function renderPerformance() {
+    // 自訂材質都輸出線性光。直接畫到螢幕會漏掉天空、海面與火焰的色調映射。
+    const frame = ao.beautyRenderTarget;
+    const underwater = composer.writeBuffer;
+    renderer.setRenderTarget(frame);
+    renderer.render(scene, camera);
+    if (dive.pass.enabled) {
+      underwater.setSize(frame.width, frame.height);
+      dive.pass.render(renderer, underwater, frame);
+      fastOutput.render(renderer, null, underwater);
+    } else {
+      // 遠離水面才回收借用的全幅緩衝，避免貼著波峰移動時反覆配置。
+      if (camera.position.y > 4 && underwater.width > 2) underwater.setSize(2, 2);
+      fastOutput.render(renderer, null, frame);
+    }
+  }
   function render(delta, elapsed = delta, exposure = -1) {
     if (!update) {
       floorMirror.prepare();
@@ -333,15 +443,31 @@ export default function createView(canvas, context) {
       });
     }
     const cycle = clock.advance(elapsed);
-    cycle.population = camera.userData.population ?? 1;
+    const density = resolvePopulation(camera.userData.population ?? 1, camera.userData.settings,
+      budget.performance);
+    cycle.performance = Boolean(budget.performance);
+    cycle.featured = camera.userData.featured;
+    cycle.population = density.total;
+    cycle.people = density.people;
+    cycle.carriages = density.carriages;
+    cycle.ships = density.ships;
     sea.time.value += delta;
     illuminate(cycle);
+    if (!fastMaterials && budget.performance) {
+      fastMaterials = performanceMaterials(scene, sun, skyLight, sunDirection, nightLight);
+    }
+    fastMaterials?.(Boolean(budget.performance));
     // The near canopy tests the current view frustum before the first draw.
     // A jump down from the aerial view can change the near plane by 12 m.
     const { x, y, z } = camera.position;
     camera.near = Math.max(y < .68 ? .045 : .16, Math.min(12, (y - 85) * .04));
     camera.updateProjectionMatrix();
-    solar.advance(camera, sunDirection);
+    if (budget.shadow) solar.advance(camera, sunDirection);
+    else {
+      solar.suspend();
+      sun.target.position.copy(camera.position);
+      sun.position.copy(camera.position).addScaledVector(sunDirection, 2500);
+    }
     if (scene.userData.lampTime) scene.userData.lampTime.value = sea.time.value;
     update(camera.position, camera.fov, budget.percent, camera, sunDirection, !renderer.shadowMap.needsUpdate);
     const sealed = Boolean(scene.userData.templeSealed);
@@ -358,7 +484,8 @@ export default function createView(canvas, context) {
       + outdoor * (.18 * cycle.night - .086 * cycle.dusk)
       + shedShade(camera.position) * (.22 + 1.18 * cycle.night);
     scene.userData.updateCity(camera.position, budget.percent, camera, sealed);
-    cover.refresh(camera.position);
+    if (budget.performance) cover.uniforms.roofGrid.value.z = 0;
+    else cover.refresh(camera.position);
     scene.fog.density = (.000151 - .000109 * THREE.MathUtils.smoothstep(y, 34, 425))
       * (1 - .127 * cycle.dusk + .35 * cycle.night);
     // 視錐完全在殿內且背離門廊時，暫時略過殿外平原、船隊、車馬與街燈，轉向門廊立即恢復。
@@ -379,12 +506,19 @@ export default function createView(canvas, context) {
       }
     }
     try {
-      scene.userData.withSilhouettes(() => {
-        if (!sealedNight) solar.draw(camera, sunDirection);
-        scene.userData.fireShadows?.(camera, cycle);
-      });
+      if (budget.shadow) {
+        scene.userData.withSilhouettes(() => {
+          if (!sealedNight) solar.draw(camera, sunDirection);
+          scene.userData.fireShadows?.(camera, cycle);
+        });
+      } else scene.userData.releaseFireShadows?.();
       sea.transmit(renderer, camera, sea.time.value);
-      const keyView = `${x},${y},${z},${camera.rotation.x},${camera.rotation.y},${camera.fov},${cycle.population},${budget.percent}`;
+      if (budget.performance) {
+        floorMirror.refresh(camera, '');
+        renderPerformance();
+        return;
+      }
+      const keyView = `${x},${y},${z},${camera.rotation.x},${camera.rotation.y},${camera.fov},${cycle.population},${cycle.people},${cycle.carriages},${cycle.ships},${budget.percent}`;
       floorMirror.refresh(camera, `${keyView},${sunDirection.x},${camera.aspect}`);
       const moving = previousView !== keyView;
       temporal.begin(camera, ao, sunDirection, moving, exposure < 0 && !mobile && y > 1.1
@@ -409,13 +543,16 @@ export default function createView(canvas, context) {
       const openAir = THREE.MathUtils.smoothstep(y, 70, 1270);
       ao.configuration.intensity = THREE.MathUtils.lerp(3.12 - .84 * openAir, 1.46, close);
       // The same pass handles short-range contact and reflected light after sunset.
-      haze.enabled = budget.percent >= 50 && y >= .16 && y < 119 && !mobile;
+      const indirect = budget.haze ?? (budget.percent >= 50 && !mobile);
+      haze.enabled = indirect && y >= .16 && y < 119;
       if (haze.enabled || y > 34) skyObjects.field.draw(renderer, budget.percent);
       const aperture = Math.max(camera.userData.zoom || 0, close);
       const framing = still || camera.userData.clean;
       focus.enabled = (still || budget.percent > 0) && (aperture > .02 || (framing && y < 100));
       focus.uniforms.photographic.value = Number(framing);
       focus.uniforms.aperture.value = aperture;
+      if (camera.userData.eyeFocus) focus.uniforms.eyeFocus.value.copy(camera.userData.eyeFocus);
+      else focus.uniforms.eyeFocus.value.w = 0;
       const phase = Math.max(0, exposure);
       focus.uniforms.iris.value.set(phase * Math.PI * .75, phase * .625, still ? 25 : 15);
       focus.uniforms.aspect.value = camera.aspect;
@@ -434,10 +571,51 @@ export default function createView(canvas, context) {
     // 首次取得殿內反射時，下一幀不再疊入尚無反光的畫面。
     if (captureHall(camera.position)) previousView = '';
   }
+  // 只在載入遮罩下，借用已載入的貼圖，預先編譯另一條彩現路徑。
+  // 限制暫用緩衝尺寸，不寫入偏好，也不推進時間。正式首幀會還原材質與可見範圍。
+  function warmAlternate() {
+    const saved = budget;
+    const eye = camera.position.clone();
+    const rotation = camera.quaternion.clone();
+    const { fov } = camera;
+    try {
+      if (saved.performance) {
+        const preset = settingsBudget(initialQuality(window), initial, 'cinematic');
+        budget = {
+          ...preset, shadow: Math.min(preset.shadow, 256),
+          water: 0, refraction: 0, mirror: Math.min(.125, preset.mirror),
+        };
+      } else budget = settingsBudget(0, {}, 'performance');
+      camera.userData.quality = budget;
+      configureLight();
+      setResolution(128, 72);
+      // 起始城門背對海面。從外港向內多畫一幀，涵蓋船隊、倒影和岸邊街廓。
+      try {
+        camera.position.set(12, 28, 1450);
+        camera.lookAt(0, 9, 1290);
+        camera.fov = 72;
+        render(0, 0);
+      } finally {
+        camera.position.copy(eye);
+        camera.quaternion.copy(rotation);
+        camera.fov = fov;
+      }
+      render(0, 0);
+    } finally {
+      budget = saved;
+      camera.userData.quality = saved;
+      configureLight();
+      resize();
+    }
+  }
   // 以相同姿態、日照、波相和骨架，覆蓋一個像素內八個位置。輸出只取 WebGL 畫布。
   async function photograph() {
     const gl = renderer.getContext();
-    const limit = Math.min(renderer.capabilities.maxTextureSize, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+    if (budget.performance) {
+      render(0, 0);
+      if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw new Error('Frame capture failed');
+      return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    }
     const small = budget.percent < 50 || mobile || navigator.deviceMemory <= 4;
     const [width, height] = photoSize(innerWidth, innerHeight, small, limit);
     let interrupted = false;
@@ -458,5 +636,8 @@ export default function createView(canvas, context) {
       if (!gl.isContextLost()) render(0);
     }
   }
-  return { renderer, scene, camera, setQuality, sky, motion, sea, clock, underwater: dive.root, render, resize, cover, photograph };
+  return {
+    renderer, scene, camera, setQuality, sky, motion, sea, clock, underwater: dive.root,
+    render, resize, cover, photograph, warmAlternate,
+  };
 }

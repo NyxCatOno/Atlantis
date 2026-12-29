@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { characterProfile, silhouette } from './identity.js';
+import { characterProfile, lashBend, silhouette } from './identity.js';
 import { billow } from './shipyard.js';
 import { rigVertex } from './sailTrim.js';
 import { dissolve } from './activity.js';
@@ -13,6 +13,9 @@ export default function movingDepth() {
     dress: { value: new THREE.Vector4() },
     drape: { value: new THREE.Vector2() },
     expression: { value: new THREE.Vector3() },
+    articulation: { value: new THREE.Vector4() },
+    diction: { value: new THREE.Vector4() },
+    living: { value: new THREE.Vector4() },
     attendance: { value: 1 },
     applause: { value: 0 },
     hasCrowd: { value: false },
@@ -28,7 +31,7 @@ export default function movingDepth() {
       #include <skinning_pars_vertex>
       uniform bool hasBody, hasSail;
       uniform vec3 expression;
-      uniform vec4 features, habitus, dress;
+      uniform vec4 features, habitus, dress, living, articulation, diction;
       uniform vec2 drape;
       uniform float clock;
       attribute float surface;
@@ -54,6 +57,7 @@ export default function movingDepth() {
         if (hasBody) {
           float tag = surface;
           ${silhouette}
+          ${lashBend}
         }
         vec3 spareNormal = vec3(0.,0.,1.);
         float canvasDepth = setRig(transformed,spareNormal,owner);
@@ -97,6 +101,9 @@ export default function movingDepth() {
       uniforms.dress.value = body.shape;
       uniforms.drape.value = body.fold;
       uniforms.expression.value = body.expression;
+      uniforms.articulation.value = body.articulation;
+      uniforms.diction.value = body.diction;
+      uniforms.living.value = body.traits;
     }
     material.uniformsNeedUpdate = true;
   };

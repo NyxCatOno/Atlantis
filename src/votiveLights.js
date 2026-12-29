@@ -107,7 +107,7 @@ export const votiveFunctions = `
       // 火焰與牆面同時逐盞亮起，火焰著色器的相位採用世界座標。
       float phase = dot(lamp.xz-vec2(0.,21.),vec2(73.14,19.77));
       float seed = fract(phase*.19317);
-      float lit = smoothstep(seed*.29,.66+seed*.28,nightLight);
+      float lit = smoothstep(seed*.29,.66+seed*.28,lampPhase);
       if (lit <= .001) continue;
       vec3 L = delta*inversesqrt(.001+d2);
       float incidence = max(0.,dot(n,L));
@@ -136,7 +136,7 @@ function sample(key, sign, access = 'vec2(1.)') {
 }
 
 export const votiveLighting = `
-  if (nightLight>.001 && vStone.y>43. && vStone.y<87. &&
+  if (lampPhase>.001 && vStone.y>43. && vStone.y<87. &&
       abs(vStone.x)<39. && abs(vStone.z+21.)<67.) {
     vec3 localPos = vStone + vec3(0.,0.,21.);
     vec3 facet = inverseTransformDirection(normal,viewMatrix);

@@ -10,9 +10,12 @@ const [, , origin = 'http://127.0.0.1:5173/', folder = 'frames'] = process.argv;
 const fps = 24;
 const preview = process.env.SAMPLE === '1';
 // 視點、當地時刻、幀數、鏡頭位移、注視點位移、變焦角度、人口比例、日照時差。
-const canal = process.env.CANAL === '1';
+const closeUp = process.env.PORTRAITS === 'close';
+const portraits = closeUp || process.env.PORTRAITS === '1';
+const details = !portraits && process.env.DETAILS === '1';
+const canal = !portraits && !details && process.env.CANAL === '1';
 const still = [0, 0, 0];
-const shots = canal ? [
+const tours = canal ? [
   // 航道短片，末兩項為運河專用的起始秒數及播放倍率。其他物件依原來鐘速活動。
   [168, 8.1, 60, [-3, .21, 2.2], [-1, .41, .1], -2],
   [159, 9.3, 72, still, still, 0, 100, 0, 14, 5],
@@ -63,6 +66,42 @@ const shots = canal ? [
   [69, 20.5, 111, [0, 0.22, -3.97], [0, 1.14, -0.8], -6, 0],
 ];
 
+// 16 秒的連續動作檢查。保留步行時的速度與每個機位的起始動作。
+const harbor = [
+  [186, 15.3, 57, [-.054, -.009, -.025], [-.028, -.009, .003], -1],
+  // 反打商人，保持同一攤位的交談進度。
+  [71, 15.3, 72, [.044, .011, -.092], [.041, .008, -.008], -5,
+    100, 0, 0, 1, places[185].startTime + 57 / fps],
+  [187, 10, 150, [.67, .093, -.48], [.89, .021, .1], -1],
+  [188, 15.8, 105, [-41, -17, 4], [-18, -9, -26], 1.8],
+];
+// 19 秒。兩個攤位各自使用連續時間，讓前一鏡中的聆聽接到反打的答話。
+// 第十一項覆寫對話起始秒數，第十二項只調整取景，不更改可遊玩的預設鏡位。
+const market = [
+  [21, 9.1, 60, [9, -5, -18], [5, 0, -9], -2],
+  [96, 10, 54, [-3.12, .013, .063], [-1.4, -.17, .15], -1],
+  [186, 15.3, 66, [-.052, -.007, -.015], [-.028, -.014, .002], -2, 100, 0, 0, 1, 4.76, 20],
+  [71, 15.3, 60, [.029, .012, -.044], [.021, .012, .006], -2, 100, 0, 0, 1, 7.51, 22],
+  [73, 10, 48, [.017, .015, .012], [.012, -.013, 0], -1, 100, 0, 0, 1, 3.96, 21],
+  [72, 10, 60, [-.029, .009, -.015], [-.018, .008, -.004], -2, 100, 0, 0, 1, 5.96, 20],
+  [178, 10.15, 48, [4, 4, -8], [-3, 1, -6], 2],
+  [188, 16.33, 60, [-29, 12, 6], [-24, 3, -14], 1.5],
+];
+// 兩次正反打之間不重設表情的時間。先留出足夠畫幅給額頭和下顎，
+// 再徐徐推近。20 秒，首尾分別在住宅街口及外港。
+const closeShots = [
+  [96, 10, 48, [-2.12, .015, .18], [-1.5, .44, .56], -2],
+  [72, 10, 84, [-.016, .004, -.012], [-.012, .006, -.004], -1.15, 100, 0, 0, 1, 1, 16.8],
+  [73, 10, 60, [.018, .008, .014], [.013, -.005, -.002], -1, 100, 0, 0, 1, 4.5, 18.5],
+  [21, 15.3, 48, [12, -4, -11], [11, -2, 4], -2],
+  [186, 15.3, 72, [-.033, -.01, .005], [-.027, -.017, .004], -2.2, 100, 0, 0, 1, 4.6, 19.4],
+  [71, 15.3, 60, [.019, .008, -.032], [.012, .009, .002], -.8, 100, 0, 0, 1, 7.6, 19],
+  [178, 11.3, 48, [-7, 1.5, 5.5], [-3, .5, -1], 1],
+  [188, 15.7, 60, [13, 15, -22], [-5, 8, -7], 2.5],
+];
+const portraitTour = closeUp ? closeShots : market;
+const townTour = details ? harbor : tours;
+const shots = portraits ? portraitTour : townTour;
 const first = Number(process.env.FIRST ?? 0);
 const end = Number(process.env.END ?? shots.length);
 const errors = [];
@@ -126,13 +165,14 @@ try {
         }
         if (v.speed) point[2] += v.speed * t;
       }
-      camera.userData.portrait = Number(id === 72);
+      camera.userData.featured = v.featured;
+      camera.userData.portrait = Number(Boolean(v.featured?.market));
       camera.userData.population = population / 100;
       clock.set(hour + span * f);
-      sea.time.value = t;
+      sea.time.value = t + (shot[10] ?? v.startTime ?? 0);
       camera.position.fromArray(eye);
       camera.lookAt(...target);
-      camera.fov = v.fov + f * zoom;
+      camera.fov = (shot[11] ?? v.fov) + f * zoom;
       camera.updateProjectionMatrix();
       if (!samples) {
         for (let i = 0; i < 3; i += 1) render(0, 0);

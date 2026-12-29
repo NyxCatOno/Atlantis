@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import blockLibrary from './chamfer.js';
 import { workshop } from './streetWorkshop.js';
 import { coastalMarket, landing, marketLane } from './coastalMarket.js';
-import { dryingFrame } from './outerRoofs.js';
+import { dryingFrame, streetTradition } from './outerRoofs.js';
 
 const { abs, cos, sin, floor, fround, PI, hypot, min, max } = Math;
 const fract = (x) => x - floor(x);
@@ -14,39 +14,63 @@ const trim = blockLibrary()(.65, .64, .62, .024);
 
 // 和街屋 shader 共用浮點精度及格間尺寸。地面層的門從沉入地形的部分上方開始，
 // 露臺增建的房間則不設外門。
-export function openings(w, h, sx, sz, front, upper, aperture) {
+export function openings(w, h, sx, sz, front, upper, aperture, side = 0, tradition = 0) {
   const hue = fract(sx * 2.49 + sz * 1.72);
   const family = fract(sx * 18.07 + sz * 7.51);
-  const cols = max(1, floor(w / (3.34 + sz * 2.68) + .58));
+  const service = side === 2 || (side === 3 && sx < .67);
+  const pitchWidth = 3.34 + sz * 2.68 + (service ? 2.31 : 0) - .51 * tradition;
+  const ground = max(1, floor(w / pitchWidth + .58));
   const rows = max(1, floor(h / (4.96 + hue * 1.51) + .58));
-  const entry = floor(cols * (.23 + family * .54));
+  const entry = floor(ground * (.23 + family * .54));
   const sunk = upper ? 0 : min(1.21, .22 * h);
-  const pitch = w / cols;
   const tier = (h * .84 - sunk) / rows;
+  // A rebuilt upper range can span several old ground-floor bays, or
+  // support a lighter, closer set of posts. Match streetside in outskirts.
+  const craft = fract(.271 * side + 4.97 * sx + 9.73 * sz);
+  const rebuilt = tradition !== 0 && !upper && w >= 10.5 && rows > 1;
+  const closer = !service && craft >= .63;
+  const course = tradition !== 0 ? .175 + .354 * craft : .317;
   for (let j = 0; j < rows; j += 1) {
+    const gallery = tradition !== 0 && !service && !upper && j > 0 && j === rows - 1 && w >= 10.5
+      && family < .31 + .2 * tradition && (front || side === 1);
+    let cols = ground;
+    if (rebuilt && j === rows - 1) {
+      if (closer || gallery) cols = min(ground + 1, floor(w / 2.95));
+      else if (ground > 2 && craft < .43) cols -= 1;
+    }
+    const pitch = w / cols;
     for (let i = 0; i < cols; i += 1) {
       const door = !upper && front && i === entry && !j;
-      const bay = fract(i * .317 + j * .743 + sx);
+      const bay = fract(i * course + j * .743 + sx + side * .237);
       const store = !upper && !j && !door;
-      if (!door && bay < (store ? .25 : .08)) continue;
-      const slit = store && family >= .4;
-      const paired = !store && !door && family < .43 && bay > .19;
+      if (!door && !gallery && bay < (store ? .25 : .08) + (service ? .29 : 0)) continue;
+      // The return stair has staggered lights along a single outside pier.
+      const stair = rebuilt && !gallery && !door && craft < .53 && cols >= 3
+        && i === (sz > .5 ? cols - 1 : 0);
+      const slit = (store && family >= .4) || (service && bay < .71) || stair;
+      const paired = !store && !door && !slit && family < .43 && bay > .19 && !gallery;
       const narrow = !store && !door && family > .66 && bay < .78;
       let r = .108 + .076 * sx;
       let dy = .133 + .096 * sz;
-      if (door) r = min(.231, max(.147, .98 / pitch));
+      if (gallery) {
+        const corner = i === 0 || i === cols - 1;
+        const clearance = .5 - (.023 * w + .12) / pitch;
+        r = min(.354 + .032 * sx, corner ? clearance : .5);
+        dy = .307;
+      } else if (door) r = min(.231, max(.147, .98 / pitch));
       else if (slit) { r = .073; dy = .087; }
       else if (paired) { r = .241 + .041 * sx; dy *= .91; }
       else if (narrow) { r *= .72; dy = min(.226, dy * 1.12); }
       // Match the shifted window coordinates on the distant facade.
-      const dx = door ? 0 : (bay - .5) * .137 + (family - .5) * .046;
-      const dySill = door ? 0 : (bay - .5) * .053;
+      const dx = door || gallery ? 0 : (bay - .5) * .137 + (family - .5) * .046;
+      let dySill = door || gallery ? 0 : (bay - .5) * .053;
+      if (stair) dySill -= .236;
       const x = ((i + .5 + dx) / cols - .5) * w;
       const y = sunk + (j + .5 + (slit ? .082 : 0) + dySill) * tier;
       const top = min(.805 * h, y + tier * (dy + (door ? .024 : 0)));
       const low = door ? sunk : y - tier * dy;
       if (abs(x) + pitch * r + .1 < .477 * w && top > low + .15) {
-        aperture(x, low, top, pitch * r, door, slit, bay, j, family, paired);
+        aperture(x, low, top, pitch * r, door, slit, bay, j, family, paired, gallery);
       }
     }
   }
@@ -70,6 +94,8 @@ function fitOut(home, eye, wood, stone, goods, nearby) {
   const rows = max(1, floor(h / (4.96 + hue * 1.51) + .58));
   const tier = (h * .84 - min(1.21, .22 * h)) / rows;
   const upper = batch.instanceColor.array[index * 3] < 0;
+  const historic = marketLane(x, z, 30);
+  const tradition = historic ? 0 : streetTradition(x, z);
   // Match the change of render in streetside. The earlier wall plates
   // remain visible under some (but not all) later storeys.
   const refit = fract(sx * 4.97 + sz * 9.73);
@@ -143,7 +169,7 @@ function fitOut(home, eye, wood, stone, goods, nearby) {
     }
     let entrance;
     const sills = [];
-    openings(span, h, sx, sz, side === 0, upper, (u, low, top, r, door, slit, bay, j, family, paired) => {
+    openings(span, h, sx, sz, side === 0, upper, (u, low, top, r, door, slit, bay, j, family, paired, gallery) => {
       if (goods && !j && !door && !upper && distance < 108) {
         const shutters = !slit && bay >= .25 && bay < .64;
         sills.push({ u, top, radius: r * (shutters ? 2 : 1) + .34 });
@@ -184,6 +210,14 @@ function fitOut(home, eye, wood, stone, goods, nearby) {
           part(wood, u + sign * (r + .107), top - .113, .432, .146, .141, .81, dark, -.738);
         }
         for (const q of [.19, .83]) part(wood, u, low + (top - low) * q, .042, wide, .116, .092, dark);
+      } else if (gallery) {
+        part(wood, u, low + .86, .076, wide + .11, .098, .157, beam);
+        for (const step of [-.6, 0, .6]) {
+          part(wood, u + step * r, low + .428, .071, .094, .86, .115, dark);
+        }
+        if (goods && distance < 79 && bay > .66) {
+          prop(goods.drape[floor(3 * sx)], u, low + .86, .093, min(wide * .65, 1.47), .98, .86);
+        }
       } else if (paired) {
         part(stone, u, mid, .085, .193, top - low, .216, pale);
         part(stone, u, top - .071, .085, .336, .141, .302, base);
@@ -211,7 +245,7 @@ function fitOut(home, eye, wood, stone, goods, nearby) {
       } else if (fine && bay >= .64) {
         part(wood, u, mid, .026, .055, top - low, .082, dark);
       }
-      if (j === 1 && !upper && bay > .25 && bay < .61 && span > 14 && sx > .3) {
+      if (j === 1 && !upper && !gallery && !slit && bay > .25 && bay < .61 && span > 14 && sx > .3) {
         const len = min(wide + .84, span * .93 - 2 * abs(u));
         part(wood, u, low - .181, .577, len, .18, 1.19, beam);
         part(wood, u, low + .676, 1.124, len, .097, .093, beam);
@@ -234,7 +268,7 @@ function fitOut(home, eye, wood, stone, goods, nearby) {
           part(wood, u + sign * len * .37, low - .633, .493, .138, .149, 1.18, dark, -.746);
         }
       }
-    });
+    }, historic ? 0 : side, tradition);
     if (goods && !upper && distance < 108 && tier > 2.9 && side !== home.court) {
       workshop(home, nearby, {
         span, side, sx, sz, entrance, sills, tier, edge, c, s, x, y, z,
@@ -390,14 +424,16 @@ export default function outerJoinery(scene, mats, withMarket = false) {
       fitOut(home, eye, box, box, goods && pottery, local);
     }
   }
-  function update(eye) {
-    if (previous.distanceToSquared(eye) < 4) return;
+  let simplified = false;
+  function update(eye, fast = false) {
+    if (simplified === fast && previous.distanceToSquared(eye) < 4) return;
+    simplified = fast;
     previous.copy(eye);
     nearby.length = 0;
     goods?.clear();
     wood.clear();
     stone.clear();
-    const reach = 173;
+    const reach = fast ? 36 : 173;
     if (eye.y < reach + 50 && hypot(eye.x, eye.z) > 1750 - reach) {
       const i = floor(eye.x / width);
       const j = floor(eye.z / width);

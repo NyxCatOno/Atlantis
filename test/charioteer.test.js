@@ -50,12 +50,19 @@ test('單馬貨車、雙馬競車在行進時，每條皮韁末端跟隨左右�
     camera.lookAt(...(race ? [20.5, 14, 858] : [-1.48, 13.2, 243.4]));
     const count = race ? 4 : 2;
     let previous;
-    for (const t of [0, .1, .37, .6]) {
+    const frames = [0, .1, .37, .6];
+    if (!race) frames.push(385, 386, 387, 388, 389, 390, 391, 392, 393, 394);
+    for (const t of frames) {
+      if (t === 385) {
+        camera.position.set(0, 12.9, 828);
+        camera.lookAt(1, 12.9, 821);
+      }
       animate(camera, t);
       scene.updateMatrixWorld(true);
       const car = scene.getObjectByName(race ? '雙馬競車' : '運貨馬車');
       const rider = car.children.find((child) => child.isLOD).levels[0].object;
       const ties = car.children.find((child) => child.children[0]?.geometry?.type === 'TubeGeometry');
+      const horses = car.children.filter((child) => child.children[0]?.isSkinnedMesh && !child.isLOD);
       assert.equal(ties.children.length, count);
       const { bones, boneInverses } = rider.skeleton;
       const grips = [-1, 1].map((s, i) => {
@@ -72,6 +79,16 @@ test('單馬貨車、雙馬競車在行進時，每條皮韁末端跟隨左右�
           end.add(point.fromBufferAttribute(geometry.attributes.position, j));
         }
         assert.ok(end.divideScalar(n).distanceTo(grips[i < count / 2 ? 0 : 1]) < .00001);
+        const horse = horses[Math.floor(i / 2)];
+        const jaw = horse.children[0].skeleton.bones[1];
+        const ring = car.worldToLocal(new THREE.Vector3(i % 2 ? .095 : -.095, 1.615, 1.225)
+          .applyMatrix4(jaw.matrixWorld));
+        end.setScalar(0);
+        const last = geometry.attributes.position.count - n - 1;
+        for (let j = 0; j < n; j += 1) {
+          end.add(point.fromBufferAttribute(geometry.attributes.position, last + j));
+        }
+        assert.ok(end.divideScalar(n).distanceTo(ring) < .00001);
       });
     }
   }

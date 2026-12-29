@@ -2,7 +2,8 @@ import { MathUtils, Vector3 } from 'three';
 
 const { smoothstep } = MathUtils;
 const { sin, cos, PI } = Math;
-export const daySeconds = 120;
+// Equinox. Sunrise to sunset and sunset to sunrise each take 150 real seconds.
+export const daySeconds = 300;
 export const wrapHour = (hour) => ((hour % 24) + 24) % 24;
 
 export function skyTime(hour, state = { sun: new Vector3(), moon: new Vector3() }) {
@@ -17,6 +18,8 @@ export function skyTime(hour, state = { sun: new Vector3(), moon: new Vector3() 
   state.moon.set(cos(moonAngle), 0.781 * sin(moonAngle), 0.625 * sin(moonAngle)).normalize();
   state.daylight = smoothstep(elevation, -0.126, 0.313);
   state.night = smoothstep(-elevation, -0.026, 0.158);
+  // 日落前陸續點燈，晨曦時延續到日出。室外天色與人潮的時鐘保持獨立。
+  state.lamplight = smoothstep(-elevation, -.198, .038);
   state.dusk = (1 - smoothstep(elevation, 0.007, 0.356)) * (1 - state.night);
   return state;
 }

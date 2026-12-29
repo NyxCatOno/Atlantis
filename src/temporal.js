@@ -26,11 +26,15 @@ bool oldSurface(vec3 point, vec2 uv, out vec2 at) {
 function attachAO(ao, shared, rotation) {
   const mat = ao.effectShaderQuad?.material;
   const end = 'gl_FragColor = vec4(occ, 0.5 + 0.5 * normal);';
-  if (!mat || mat.uniforms.priorAO || !mat.fragmentShader.includes(end)) return;
-  Object.assign(mat.uniforms, shared, {
+  // N8AO 切換取樣數會重建材質，卻沿用原始 uniforms。讓歷史資料只屬於本次材質。
+  if (!mat || mat.fragmentShader.includes('uniform sampler2D priorAO;')
+    || !mat.fragmentShader.includes(end)) return;
+  mat.uniforms = {
+    ...mat.uniforms,
+    ...shared,
     priorAO: { value: ao.accumulationRenderTarget.texture },
     priorRotation: { value: rotation },
-  });
+  };
   const filter = `
     vec2 prior;
     if (reuseFrame && oldSurface(worldPos,vUv,prior)) {
@@ -53,6 +57,18 @@ function attachAO(ao, shared, rotation) {
   mat.needsUpdate = true;
 }
 
+// N8AO 的半解析度合成把遠平面初始化為全遮蔽。天空沒有接觸陰影，
+// 透射率應為 1，只有實體表面的加權累積從 0 開始。
+function preserveSky(material) {
+  const source = material.fragmentShader;
+  const sky = /vec4 texel;\s*if \(depth == 1\.0\) \{\s*texel = vec4\(0\.0, 0\.0, 0\.0, 1\.0\);/;
+  if (!sky.test(source)) return;
+  material.fragmentShader = source.replace(sky, `vec4 texel = vec4(0.0);
+        if (depth == 1.0) {
+            texel = vec4(1.0);`);
+  material.needsUpdate = true;
+}
+
 export function frameHistory() {
   const viewProjection = new THREE.Matrix4();
   const lastView = new THREE.Matrix4();
@@ -73,6 +89,7 @@ export function frameHistory() {
   let aspect;
   let zoom;
   let population;
+  let composite;
   let spare;
 
   function reset() {
@@ -102,6 +119,11 @@ export function frameHistory() {
       uniforms.priorSurface.value = prior;
       uniforms.previousClip.value.multiplyMatrices(viewProjection, camera.matrixWorld);
       rotation.setFromMatrix4(local.multiplyMatrices(lastView, camera.matrixWorld));
+    }
+    const material = ao.effectCompositerQuad?.material;
+    if (material && composite !== material) {
+      preserveSky(material);
+      composite = material;
     }
     attachAO(ao, uniforms, rotation);
     valid = allowed;

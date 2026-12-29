@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
-// 近看時以畫面中央對焦，按照屈光度差計算散焦圓，避免遠景跨越前景輪廓。
+// 近看時優先對焦近眼或畫面中央，按照屈光度差計算散焦圓，避免遠景跨越前景輪廓。
 export default function inspection(camera, source) {
   const pass = new ShaderPass({
     uniforms: {
       tDiffuse: { value: null },
       surfaceDepth: { value: source.beautyRenderTarget.depthTexture },
       projectionInv: { value: camera.projectionMatrixInverse },
+      eyeFocus: { value: new THREE.Vector4(0, 0, 0, 0) },
       aperture: { value: 0 },
       photographic: { value: 0 },
       aspect: { value: 1 },
@@ -25,6 +26,7 @@ export default function inspection(camera, source) {
       uniform sampler2D tDiffuse;
       uniform sampler2D surfaceDepth;
       uniform mat4 projectionInv;
+      uniform vec4 eyeFocus;
       uniform float aperture;
       uniform float photographic;
       uniform float aspect;
@@ -45,7 +47,14 @@ export default function inspection(camera, source) {
           focus = clamp(focus,min(left,right),max(left,right));
           lens = max(lens,.78*smoothstep(.19,1.,focus));
         }
-        float radius = min(.0065,abs(pixel-focus)*.012)*lens;
+        // 檢查實際可見的眼瞼或角膜深度，遮住眼睛時回到中央測距。
+        float tracking = 0.;
+        if (eyeFocus.w > .001) {
+          float surface = 1./max(.0001,opticalPower(eyeFocus.xy));
+          tracking = eyeFocus.w*(1.-smoothstep(.027,.070,abs(surface-eyeFocus.z)));
+          focus = mix(focus,1./eyeFocus.z,tracking);
+        }
+        float radius = min(.0065+.002*tracking,abs(pixel-focus)*(.012+.004*tracking))*lens;
         vec3 color = texture2D(tDiffuse,vUv).rgb;
         float count = 1.;
         if(radius>.00035) {

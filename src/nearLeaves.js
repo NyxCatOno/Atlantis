@@ -265,6 +265,7 @@ export function nearLeaves(scene, wind) {
   let cachedTriangles = 0;
   return (eye, quality, camera) => {
     if (!sources.length) return;
+    if (quality < 50 && lastQuality < 50) return;
     if (lastQuality === quality && previous.distanceToSquared(eye) < .0081
       && lastAspect === camera?.aspect && lastFov === camera?.fov
       && (!camera || orientation.angleTo(camera.quaternion) < .083)) return;
@@ -337,6 +338,13 @@ export function nearLeaves(scene, wind) {
     });
     // Do not let invisible slots keep evicted CPU buffers alive. Lowering
     // texture detail releases the extra GPU buffers as well as the draw.
+    if (quality < 50) {
+      for (const layer of pool) {
+        scene.remove(layer);
+        layer.dispose();
+      }
+      pool.length = 0;
+    }
     for (let i = active.length; i < pool.length; i += 1) {
       pool[i].geometry = sources[0].mesh.geometry;
     }

@@ -3,6 +3,30 @@ import test from 'node:test';
 import * as THREE from 'three';
 import foothills from '../src/foothills.js';
 import { elevation } from '../src/ridgeLight.js';
+import { highlands } from '../src/hinterland.js';
+import { places } from '../src/places.js';
+
+test('北面主峰與東側鞍部高低有別，四個遠景都保留山頂上方的天空', () => {
+  const summit = new THREE.Vector3();
+  let saddle = 0;
+  for (let x = -4200; x <= 3400; x += 65) {
+    for (let z = -13200; z <= -8800; z += 65) {
+      const y = highlands(x, z, Math.hypot(x, z));
+      if (y > summit.y) summit.set(x, y, z);
+      if (x > 1600 && x < 2450) saddle = Math.max(saddle, y);
+    }
+  }
+  assert.ok(summit.y > saddle + 500);
+  for (const id of [8, 35, 50, 177]) {
+    const { eye, aim, fov } = places[id - 1];
+    const camera = new THREE.PerspectiveCamera(fov, 16 / 9, .1, 25000);
+    camera.position.fromArray(eye);
+    camera.lookAt(...aim);
+    camera.updateMatrixWorld();
+    const point = summit.clone().project(camera);
+    assert.ok(Math.abs(point.x) < .95 && point.y > 0 && point.y < .96, places[id - 1].english);
+  }
+});
 
 test('山脊遮光貼圖沿原始地形的半徑與角度取樣，不重複首尾接縫', () => {
   const geo = new THREE.RingGeometry(1755, 14300, 65, 9).rotateX(-Math.PI / 2);

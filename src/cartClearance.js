@@ -1,4 +1,4 @@
-import { active } from './activity.js';
+import { active, activityDensity } from './activity.js';
 import { hitch } from './coachwork.js';
 import { deliveryRoutes } from './freight.js';
 
@@ -18,7 +18,8 @@ export default function cartClearance() {
   }));
 
   return (eye, seconds, cycle, add) => {
-    if (!Number.isFinite(seconds) || Math.abs(eye.x) > 125 || eye.y > 130
+    if (activityDensity('freight', cycle) === 0 || !Number.isFinite(seconds)
+      || Math.abs(eye.x) > 125 || eye.y > 130
       || eye.z < 75 || eye.z > 1454) return;
     for (const cart of carts) {
       if (!active('freight', cart.seed, cycle)) continue;

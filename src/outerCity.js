@@ -9,8 +9,11 @@ import canopy from './outerCrown.js';
 import { groundPlan, masonry, streetside } from './outskirts.js';
 import { outerDefences } from './seaDefences.js';
 import { shadeTrees, landing, marketLane } from './coastalMarket.js';
-import { neighbourhoodHeight, pitchedFaces, quarter, roofForms, roofType } from './outerRoofs.js';
-import { precincts } from './precincts.js';
+import {
+  neighbourhoodHeight, pitchedFaces, quarter, roofForms, roofType, streetTradition,
+} from './outerRoofs.js';
+import splitHouse, { bendStreets, portico, streetBend } from './outerHouses.js';
+import { canvasThickness, dryingSlope, precincts } from './precincts.js';
 
 export { landUse };
 export const cityRadius = 6350;
@@ -75,8 +78,20 @@ export function terraceRoom(x, z, width, depth, turn) {
   const fraction = (value) => value - Math.floor(value);
   const u = fraction(x * .613 + z * .709);
   const v = fraction(x * .224 - z * .347);
-  const w = (.395 + .225 * v) * width;
-  const d = (.47 + .285 * u) * depth;
+  // A long stair room can run across the back wall or sit over one end
+  // of the front range, leaving an unbroken patch for drying cloth.
+  const range = fraction(x * .457 - z * .541);
+  let w = (.395 + .225 * v) * width;
+  let d = (.47 + .285 * u) * depth;
+  if (width > 14 && depth > 12) {
+    if (range < .34) {
+      w = (.63 + .21 * v) * width;
+      d = (.31 + .1 * u) * depth;
+    } else if (range > .73) {
+      w = (.29 + .09 * v) * width;
+      d = (.68 + .145 * u) * depth;
+    }
+  }
   const along = (u < .5 ? -1 : 1) * (.462 * width - w / 2) * (.54 + .46 * v);
   const across = (v < .5 ? -1 : 1) * (.462 * depth - d / 2) * (.23 + .77 * u);
   const c = Math.cos(turn);
@@ -116,12 +131,16 @@ export default function outerCity(scene, mats, terrain, cache) {
   const trunks = saved?.trunks ?? [];
   const districtTrees = [];
   const matrix = new THREE.Matrix4();
+  const rake = new THREE.Matrix4();
   const v = new THREE.Vector3();
   const tint = new THREE.Color();
   const fired = new THREE.Color(0x713627);
   const salt = new THREE.Color(0xc59473);
   const soil = new THREE.Color(0x785846);
-  function place(data, x, z, h, turn, w, d, color, height = 12, upper = false, tone = .76 + random() * .39) {
+  const chalk = new THREE.Color(0xe0ccad);
+  const umber = new THREE.Color(0x9e7358);
+  const shade = () => .76 + random() * .39;
+  function place(data, x, z, h, turn, w, d, color, height = 12, upper = false, tone = shade()) {
     // 以色調的正負標示露臺增建層，頂點著色器讀回絕對值，保留同一批次與屋色。
     data.push(x, height, z, h, turn, w, d, color, upper ? -tone : tone);
   }
@@ -132,16 +151,26 @@ export default function outerCity(scene, mats, terrain, cache) {
     for (let k = 0; k < data.length; k += 9) {
       matrix.makeRotationY(geometry === foliage && k < windEnd ? wind() * tau : data[k + 4]);
       if (geometry === foliage && !forest && joinery.insideWall(data[k], data[k + 2])) continue;
-      matrix.scale(v.set(data[k + 5], data[k + 3], data[k + 6]));
+      v.set(data[k + 5], data[k + 3], data[k + 6]);
+      if (material === rock && v.y === canvasThickness) {
+        const slope = dryingSlope(data[k], data[k + 2]);
+        matrix.multiply(rake.makeRotationZ(Math.atan(slope)));
+        v.x *= Math.hypot(1, slope);
+      }
+      matrix.scale(v);
       matrix.setPosition(data[k], data[k + 1], data[k + 2]);
       batch.setMatrixAt(drawn, matrix);
       tint.setHex(data[k + 7]);
-      if (material === wall && geometry !== terrace) {
+      if (material === wall) {
         const district = quarter(data[k], data[k + 2]);
-        const weathered = Math.sin(data[k] * .124 + data[k + 2] * .37);
-        const source = district > 0 ? fired : salt;
-        tint.lerp(source, Math.min(.69, .14 + Math.abs(district) * .74));
-        if (weathered < -.52) tint.lerp(soil, .61);
+        if (geometry === terrace) {
+          tint.lerp(district > 0 ? umber : chalk, Math.abs(district) * .76);
+        } else {
+          const weathered = Math.sin(data[k] * .124 + data[k + 2] * .37);
+          const source = district > 0 ? fired : salt;
+          tint.lerp(source, Math.min(.74, .14 + Math.abs(district) * .78));
+          if (weathered < -.52) tint.lerp(soil, .61);
+        }
       }
       batch.setColorAt(drawn, tint.multiplyScalar(data[k + 8]));
       drawn += 1;
@@ -156,6 +185,7 @@ export default function outerCity(scene, mats, terrain, cache) {
       });
     }
     attach(batch, label, far, forest, data === square);
+    return batch;
   }
 
   // 重播仍逐批註冊門窗、碰撞和枝葉，視點專用的明細和陰影判斷一律重建。
@@ -200,6 +230,7 @@ export default function outerCity(scene, mats, terrain, cache) {
     const far = start > 2800;
     const houses = [];
     const roofs = [];
+    const parcels = [];
     const trees = [];
     const stone = [];
     const grove = (x, z, r, park = false, lane = false) => {
@@ -280,16 +311,26 @@ export default function outerCity(scene, mats, terrain, cache) {
           const x = s * r;
           const z = c * r;
           const y = streetHeight(x, z);
-          mark(x, z, 33);
-          height(x, z, 66, 35, a, 22);
-          place(stone, x, z, 7, a, 76, 48, 0xc8b393, y - .12);
-          place(stone, x, z, 18, a, 54, 24, 0x573229, y + 12);
-          place(stone, x, z, 1.8, a, 68, 36, 0xcdb795, y + 21);
-          place(houses, x, z, 11, a, 66, 35, red, y + 12.62, true);
+          const { w, d, cornice, caps } = portico(x, z);
+          const shaft = cornice - 4.2;
+          mark(x, z, w / 2);
+          place(stone, x, z, 7, a, w + 10, d + 13, 0xc8b393, y - .12);
+          place(stone, x, z, shaft, a, w - 12, d - 11, 0x573229, y + 3 + shaft / 2);
+          place(stone, x, z, 1.8, a, w + 2, d + 1, 0xcdb795, y + cornice - .9);
+          const tone = shade();
+          for (const cap of caps) {
+            const px = x + c * cap.u + s * cap.v;
+            const pz = z - s * cap.u + c * cap.v;
+            const yaw = cap.across ? a + Math.PI / 2 : a;
+            place(houses, px, pz, cap.h, yaw, cap.w, cap.d, red, y + cornice - .12, true, tone);
+            height(px, pz, cap.w, cap.d, yaw, cornice + .89 * cap.h);
+          }
           for (let l = -5; l <= 5; l += 1) {
             [-1, 1].forEach((side) => {
-              place(stone, x + c * l * 5.8 + s * side * 15, z - s * l * 5.8 + c * side * 15,
-                18, a, 2.6, 2.6, 0xe9d7af, y + 12);
+              const u = l * (w - 8) / 10;
+              const v = side * (d - 5) / 2;
+              place(stone, x + c * u + s * v, z - s * u + c * v,
+                shaft, a, 2.6, 2.6, 0xe9d7af, y + 3 + shaft / 2);
             });
           }
         }
@@ -330,6 +371,8 @@ export default function outerCity(scene, mats, terrain, cache) {
               }
               continue;
             }
+            const beginHouse = houses.length;
+            const beginRoof = roofs.length;
             const scale = .916 - .19 * (1 - use.density) - .048 * meander;
             const turn = a + offset + (random() - .5) * .41;
             const w = dx * (.64 + .25 * random() + .042 * shore) * scale;
@@ -337,40 +380,70 @@ export default function outerCity(scene, mats, terrain, cache) {
             const original = high * (.52 + 1.05 * random()) + .89;
             const district = quarter(x, z);
             const historic = marketLane(x, z, 30);
-            const h = historic ? original : neighbourhoodHeight(x, z, original, district);
+            const tradition = streetTradition(x, z);
+            const level = neighbourhoodHeight(x, z, original, district, tradition);
+            // Keep tall ranges on the wider, busier streets. Narrow cottages
+            // and houses on the edge of a grove have a lower roofline.
+            const ceiling = Math.max(6.32, Math.min(w, depth) * (1.08 + .45 * use.density + .2 * tradition));
+            const h = historic ? original : Math.min(ceiling, Math.max(5.9, level * (.73 + .27 * use.density)));
             // Keep the old plot decision to consume exactly the same
             // sequence for its annexe, tree and all following parcels.
             const originalFlat = random() < flats;
             const breeze = Math.sin(x * .9174 + z * .369);
-            const flat = originalFlat || (!historic && flats < .41 && breeze > .79 + district * .19);
             const hue = random() < .52 ? red : choose(tiles);
             const lime = random() < .43 ? stoneType : choose(plaster);
             const y = streetHeight(x, z);
-            const main = h / (flat ? .84 : 1);
-            place(flat ? roofs : houses, x, z, main, turn, w, depth, flat ? lime : hue, y - 1.21);
-            mark(x, z, (w + depth) * .37);
-            height(x, z, w, depth, turn, .89 * h);
-            if (originalFlat && random() < .58) {
+            const tone = shade();
+            const upper = originalFlat && random() < .58;
+            const tiled = !historic && !upper && breeze < -.97 - .5 * tradition;
+            const deck = !historic && breeze > 1.01 + district * .19 - .66 * tradition;
+            const flat = (originalFlat && !tiled) || deck;
+            const wing = !upper && random() < .21 + .22 * (1 - gradient)
+              ? { flat: random() < .5, side: random() < .5 ? -1 : 1, tone: shade() } : null;
+            const ranges = !historic && !upper && splitHouse(x, z, w, depth, h, turn, flat, wing);
+            if (ranges) {
+              for (const [index, part] of ranges.entries()) {
+                const value = index === 0 ? tone : wing?.tone ?? .89 + .15 * district;
+                const base = streetHeight(part.x, part.z) - 1.21;
+                place(part.flat ? roofs : houses, part.x, part.z, part.h, part.angle,
+                  part.w, part.d, part.flat ? lime : hue, base, false, value);
+              }
+            } else {
+              const main = h / (flat ? .84 : 1);
+              place(flat ? roofs : houses, x, z, main, turn, w, depth, flat ? lime : hue, y - 1.21, false, tone);
+            }
+            if (upper) {
               const loft = random() > .74;
               const cap = random() < .045 ? h * .85 + 12 : 3.7 + 2.57 * random();
               const room = terraceRoom(x, z, w, depth, turn);
               const roomHeight = Math.min(cap, Math.max(6.27, Math.min(room.w, room.d) * 1.23));
               place(loft ? roofs : houses, room.x, room.z, roomHeight,
                 room.angle, room.w, room.d, loft ? lime : hue, y + h - 1.36, true);
-            } else if (random() < .21 + .22 * (1 - gradient)) {
-              const wing = random() < .5 ? roofs : houses;
-              const side = random() < .5 ? -1 : 1;
-              place(wing, x + s * dz * .25 + side * w * .33 * c,
+            } else if (!ranges && wing) {
+              const { side } = wing;
+              place(wing.flat ? roofs : houses, x + s * dz * .25 + side * w * .33 * c,
                 z + c * dz * .25 - side * w * .33 * s,
                 h * .77, turn + Math.PI / 2, depth * .67, w * .53,
-                wing === roofs ? lime : hue, y - 1.47);
-            } else if (flat && !originalFlat && breeze > .89) {
+                wing.flat ? lime : hue, y - 1.47, false, wing.tone);
+            } else if (!ranges && flat && !originalFlat && breeze > .89) {
               // A small off-centre utility room on the added sun terrace.
               const room = terraceRoom(x, z, w, depth, turn);
               const cap = 3.93 + 1.47 * Math.abs(Math.sin(x * 1.03 - z * .371));
               place(houses, room.x, room.z, cap, room.angle, room.w, room.d,
                 hue, y + h - 1.36, true, .94 + district * .13);
             }
+            const parts = [];
+            for (let p = beginHouse; p < houses.length; p += 9) parts.push({ data: houses, i: p, flat: false });
+            for (let p = beginRoof; p < roofs.length; p += 9) parts.push({ data: roofs, i: p, flat: true });
+            const flank = Math.min((i + .5) * blockWidth + lane, (blocks - i - .5) * blockWidth - lane);
+            let bend;
+            if (!hall && Math.min(flank, radius - start, end - radius) > 48) {
+              const candidate = streetBend(x, z, use.street - clearance);
+              if (candidate.yaw && (use.street > 83 || !landUse(candidate.x, candidate.z).plaza)) {
+                bend = candidate;
+              }
+            }
+            parcels.push({ x, z, bend, parts });
             if (random() < .23 + .11 * drift + .28 * shore) {
               grove(x + c * w * .56, z - s * w * .56, 3.62 + random() * 3.83, false, true);
             }
@@ -379,6 +452,7 @@ export default function outerCity(scene, mats, terrain, cache) {
       }
     }
     const windEnd = trees.length;
+    bendStreets(parcels, mark, height);
     precincts(houses, roofs, stone, trees, {
       mark, height, start, end, sector, count, landUse,
       onCourt(x, z, flank) {
@@ -402,7 +476,17 @@ export default function outerCity(scene, mats, terrain, cache) {
       ornament.set(shape, dwelling(profile, true));
       flush(types[i], shape, wall, '外城里坊', far, false, types[i].length, [sector, start, i]);
     });
-    flush(roofs, terrace, wall, '外城露臺', far);
+    const decks = flush(roofs, terrace, wall, '外城露臺', far);
+    // Keep loose textiles off terraces with a stair room. The negative
+    // green channel retires with the batch and survives a cached replay.
+    if (decks) {
+      for (const { x, z, parts } of parcels) {
+        if (marketLane(x, z, 30) || parts.some(({ data, i }) => data[i + 8] < 0)) continue;
+        for (const { i, flat } of parts) {
+          if (flat) decks.instanceColor.array[i / 3 + 1] *= -1;
+        }
+      }
+    }
     districtTrees.push({ trees, far, windEnd });
     flush(stone, body, rock, '外城柱廊', far);
   }
@@ -501,15 +585,18 @@ export default function outerCity(scene, mats, terrain, cache) {
   const frustum = new THREE.Frustum();
   const projView = new THREE.Matrix4();
   const update = (position, quality = 100, camera, sealed = false) => {
+    const fast = camera?.userData?.quality?.performance === true;
+    const trees = fast ? 0 : camera?.userData?.quality?.canopy;
+    if (!sealed || trees === 0) near.update(position, trees ?? quality, trees === 0);
     if (sealed) {
       for (let i = 0; i < meshes.length; i += 1) meshes[i].visible = false;
       return;
     }
-    const detailRange = Math.min(426, 148 + 4.4 * quality);
-    near.update(position, quality);
-    joinery.update(position);
+    const detailRange = fast ? 0 : Math.min(426, 148 + 4.4 * quality);
+    joinery.update(position, fast);
     eye.set(position.x, 16, position.z);
-    const reach = 420 + Math.max(0, position.y - 23) * 54;
+    const height = Math.max(0, position.y - 23);
+    const reach = fast ? Math.min(3800, 255 + height * 12) : 420 + height * 54;
     let planes = null;
     if (camera) {
       projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -524,7 +611,7 @@ export default function outerCity(scene, mats, terrain, cache) {
       if (forest) {
         const detail = THREE.MathUtils.smoothstep(position.y, 24, 198);
         const far = THREE.MathUtils.smoothstep(distance, 2200, 4900);
-        mesh.count = Math.ceil(forest * (1 - .79 * (1 - detail) * far));
+        mesh.count = Math.ceil(forest * (fast ? .1 : 1 - .79 * (1 - detail) * far));
       }
       let visible = Boolean(forest) || distance < reach + (mesh.material === green ? 430 : 0);
       // 僅以左右及前後四個裁切面剔除，保留上方山嶺在水面鏡射中的完整輪廓。
@@ -532,6 +619,8 @@ export default function outerCity(scene, mats, terrain, cache) {
         const guard = -(sphere.radius + 45);
         if (planes[0].distanceToPoint(sphere.center) < guard
           || planes[1].distanceToPoint(sphere.center) < guard
+          || (fast && (planes[2].distanceToPoint(sphere.center) < guard
+            || planes[3].distanceToPoint(sphere.center) < guard))
           || planes[4].distanceToPoint(sphere.center) < guard
           || planes[5].distanceToPoint(sphere.center) < guard) {
           visible = false;

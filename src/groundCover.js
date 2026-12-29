@@ -135,7 +135,19 @@ function tuft(seed) {
   return shape;
 }
 
-function scatter(m, k, geometry, eye, add, planes, pt) {
+// Keep the planting data on the CPU. Invalidate both the instance buffers
+// and the geometry's vertex bindings so Three uploads them together on return.
+export function releasePlants(root) {
+  root.visible = false;
+  for (const mesh of root.children) {
+    mesh.visible = false;
+    mesh.count = 0;
+    mesh.dispose();
+    mesh.geometry.dispose();
+  }
+}
+
+function scatter(m, k, geometry, eye, add, planes, pt, reach) {
   const { type, userData } = geometry;
   const cx = m[k + 12];
   const cz = m[k + 14];
@@ -147,7 +159,7 @@ function scatter(m, k, geometry, eye, add, planes, pt) {
   const w = pot ? dx * (circle ? .89 : 1) : dx / 2;
   const d = pot ? w : dz / 2;
   const radius = w + d;
-  if ((cx - eye.x) ** 2 + (cz - eye.z) ** 2 + (y - eye.y) ** 2 > (33 + radius) ** 2) return;
+  if ((cx - eye.x) ** 2 + (cz - eye.z) ** 2 + (y - eye.y) ** 2 > (33 * reach + radius) ** 2) return;
   if (planes) {
     pt.set(cx, y, cz);
     const guard = -(radius + 5);
@@ -172,7 +184,7 @@ function scatter(m, k, geometry, eye, add, planes, pt) {
     const width = Math.min(rim * 3, .63 + .73 * rng());
     const high = (.44 + .82 * rng()) * (1 + .22 * moisture);
     const shade = .96 + .53 * rng();
-    const range = 15 + 17 * rng();
+    const range = (15 + 17 * rng()) * reach;
     const dist = (eye.x - x) ** 2 + (eye.y - y) ** 2 + (eye.z - z) ** 2;
     if (dist >= range * range) continue;
     if (planes && dist > 25) {
@@ -224,15 +236,23 @@ export default function groundCover(b) {
   const projView = new THREE.Matrix4();
   const pt = new THREE.Vector3();
   let lastSealed = false;
+  let lastFlora;
   let beds;
   return (camera) => {
+    const flora = camera.userData?.quality?.flora;
+    if (flora === 0) {
+      if (lastFlora !== 0) releasePlants(root);
+      lastFlora = flora;
+      return;
+    }
     const { position } = camera;
     const hasCamera = Boolean(camera.projectionMatrix && camera.matrixWorldInverse);
     const sealed = Boolean(camera.userData?.templeSealed);
     if (hasCamera) camera.getWorldDirection(facing);
-    if (last.distanceToSquared(position) < .27 && sealed === lastSealed
+    if (lastFlora === flora && last.distanceToSquared(position) < .27 && sealed === lastSealed
       && (!hasCamera || prevFacing.dot(facing) > .99)) return;
     last.copy(position);
+    lastFlora = flora;
     lastSealed = sealed;
     if (hasCamera) prevFacing.copy(facing);
     root.visible = !sealed && position.y > 0 && position.y < 84;
@@ -249,7 +269,8 @@ export default function groundCover(b) {
     for (const bed of beds) {
       if (!bed.visible) continue;
       for (let i = 0; i < bed.count; i += 1) {
-        scatter(bed.instanceMatrix.array, i * 16, bed.geometry, position, add, planes, pt);
+        scatter(bed.instanceMatrix.array, i * 16, bed.geometry, position, add, planes, pt,
+          flora === 50 ? .72 : 1);
       }
     }
     for (const mesh of draws) {

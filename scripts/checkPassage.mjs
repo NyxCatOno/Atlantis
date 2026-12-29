@@ -39,6 +39,31 @@ async function stats() {
   return info[0] * info[1];
 }
 const progress = () => page.locator('#passage').evaluate((slider) => slider.valueAsNumber);
+async function heading() {
+  await stats();
+  return page.locator('#needle').evaluate((needle) => parseFloat(needle.style.transform.slice(7)));
+}
+
+async function checkDragLook() {
+  await page.mouse.move(420, 250);
+  const start = await heading();
+  await page.mouse.move(520, 250);
+  assert.equal(await heading(), start);
+  await page.mouse.down();
+  await page.mouse.move(620, 250);
+  await page.mouse.up();
+  const right = await heading();
+  assert.ok(right < start - .1);
+  await page.mouse.move(430, 250);
+  assert.equal(await heading(), right);
+  await page.mouse.down();
+  await page.mouse.move(330, 250);
+  await page.mouse.up();
+  assert.ok(Math.abs(await heading() - start) < .001);
+  assert.equal(await page.locator('#voyage').isVisible(), true);
+  assert.equal(await progress(), 0);
+}
+
 try {
   const url = new URL('?view=159&hour=10&hold=1', base);
   await page.goto(url.href);
@@ -54,7 +79,12 @@ try {
   assert.equal(await settings.locator('use').getAttribute('href'), '#settings');
   await capture('passage');
   const medium = await stats();
+  await checkDragLook();
   await settings.click();
+  const fixed = await heading();
+  await page.mouse.move(400, 250);
+  await page.mouse.move(530, 250);
+  assert.equal(await heading(), fixed);
   await capture('settings');
   const results = [];
   for (const n of [0, 100, 50, 25, 75, 0]) {
@@ -133,7 +163,7 @@ try {
   await page.waitForTimeout(320);
   await capture('landscape');
   await stats();
-  console.log('OK — voyage, density, quality, persistence');
+  console.log('OK — drag to look, voyage, density, quality, persistence');
 } finally {
   await browser.close();
 }

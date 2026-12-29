@@ -7,6 +7,7 @@ import { breakwater } from './breakwater.js';
 import { seeded } from './builder.js';
 import { runnels, swash } from './washLine.js';
 import moleFacing from './moleFacing.js';
+import waterDetail from './waterDetail.js';
 
 const { PI, sin, cos } = Math;
 const sides = [-1, 1];
@@ -45,7 +46,7 @@ function finish(mats, tidal = false) {
   if (tidal) {
     rock.defines.SHORE_STONE = 1;
     rock.onBeforeRender = (renderer, scene, camera) => {
-      shoreDetail.value = camera.userData.quality?.percent >= 50;
+      shoreDetail.value = waterDetail(camera) >= 50;
     };
   }
   rock.onBeforeCompile = (shader) => {

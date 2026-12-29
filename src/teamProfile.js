@@ -181,6 +181,7 @@ export function herd(pair) {
     shader.vertexShader = `
       attribute vec2 body;
       attribute vec4 gait, dyes;
+      ${pair ? 'const vec2 corner = vec2(0.);' : 'attribute vec2 corner;'}
       uniform vec3 coats[6];
       varying float cover;
       vec3 decodeDye(float v) {
@@ -193,7 +194,7 @@ export function herd(pair) {
       if (body.x == 1. || body.x == 2.) {
         float horse = gait.x + 7. * (body.x - 1.);
         float cycle = ${pair ? '2.19' : '1.447'} + mod(horse, 5.) * .023;
-        float t = fract(gait.y / cycle + .147 * horse);
+        float t = fract(gait.y / cycle + .147 * horse + corner.x);
         float z = position.z - ${hitch(pair)};
         float x = position.x - ${pair ? '(body.x - 1.5) * .978' : '0.'};
         float rise = ${pair ? '.045' : '.015'} * cos(t * 12.56637 + .19);
@@ -202,9 +203,11 @@ export function herd(pair) {
           float stance = ${pair ? '.414' : '.601'};
           float swing = max(0., (u - stance) / (1. - stance));
           float reach = cycle * (.5 * stance - u + smoothstep(0., 1., swing));
+          reach *= 1. - .25 * abs(corner.y);
           float weight = 1. - smoothstep(.045, 1.26, position.y);
           float lift = sin(3.141593 * swing);
           transformed.z += reach * weight;
+          transformed.x += corner.y * weight * reach * (.71 + .26 * z);
           transformed.y += lift * lift * weight * ${pair ? '.253' : '.15'};
         } else if (position.y > 1.414 && z > .414) {
           float nod = .025 + ${pair ? '.043' : '.069'} * sin(t * 12.56637 - .4);
@@ -216,6 +219,8 @@ export function herd(pair) {
           transformed.x += swish * (.131 * sin(t * 6.28318 + 1.) + .065 * sin(gait.y * 2.1));
           transformed.z -= swish * (.09 + .063 * sin(t * 6.28318 + .48));
         }
+        transformed.x += corner.y * (.021 + .076 * z
+          + .245 * max(0., z - .45) * smoothstep(1.3, 1.6, position.y));
         transformed.y += rise * smoothstep(.34, 1.27, position.y);
         vColor.rgb *= mix(vec3(1.), coats[int(mod(horse, 6.))], body.y);
       } else if (body.x == 3.) {

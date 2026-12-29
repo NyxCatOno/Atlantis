@@ -131,6 +131,37 @@ function ewer(x, z, size) {
 }
 const jars = join([ewer(-.5, .04, 1.01), ewer(.38, -.15, .782), ewer(.05, .56, .61)], 93);
 
+function hatch(b, u, y, v, turn) {
+  b.add('limestone', sill, u, y, v, turn);
+  b.add('wood', lid, u, y, v, turn);
+  b.add('bronze', straps, u, y, v, turn);
+}
+
+// 開口院保留通往中央的動線。單翼把梯口留在空側，雙翼則放在有頂的側廊。
+// 露臺甕組成的平面半徑小於一公尺，依柱距收小，避開兩排木柱與矮牆。
+export function courtFittings(b, { w, d, room, returns }) {
+  const random = seeded(Math.round(room.d * 12401 + w * 57787 + room.h * 3541));
+  const [main, secondary] = returns;
+  const single = !secondary;
+  const sign = Math.sign(main.x);
+  const open = main.solid ? secondary : main;
+  if (single) {
+    const x = -sign * (w / 2 - 1.61 - random() * .66);
+    hatch(b, x, 0, d / 2 - 2.12 - random() * .73, 0);
+  } else if (secondary.w > 3.06 && secondary.d > 3.54) {
+    hatch(b, secondary.x, 0, secondary.z, 0);
+  }
+  if (open && open !== secondary) {
+    const scale = Math.min(.77 + random() * .53, open.w * .33, open.d * .36);
+    const z = open.z + (random() - .5) * (open.d - 2.37 * scale);
+    b.add('ochreJar', jars, open.x, 0, z, random() * 6.28, 0, 0, scale, scale, scale);
+  } else if (single || w > 14) {
+    const scale = .75 + .22 * random();
+    const x = sign * (w / 2 - main.w - 1.47);
+    b.add('ochreJar', jars, x, 0, d / 2 - 1.54, random() * 6.28, 0, 0, scale, scale, scale);
+  }
+}
+
 // The back of a broad terrace can shelter a weaving or drying room. Keep
 // a loggia open on the deck side and a clerestory in the two short walls.
 // The heavy parts stay in the skyline when the small rails are culled.
@@ -203,9 +234,7 @@ export default function roofTerrace(b, roof) {
     const u = -side * (w * .5 - 2.11 - random() * 1.2);
     const v = d * (.19 + .12 * random());
     const turn = random() < .5 ? Math.PI * .5 : 0;
-    b.add('limestone', sill, u, y, v, turn);
-    b.add('wood', lid, u, y, v, turn);
-    b.add('bronze', straps, u, y, v, turn);
+    hatch(b, u, y, v, turn);
     if (random() < .68) b.add('ochreJar', jars, x, y, z + .34, random() * 6.28);
     const room = loggiaPlan(w, d, side, random);
     if (room) {

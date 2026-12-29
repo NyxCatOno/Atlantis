@@ -8,6 +8,7 @@ export const windowDepth = .15;
 const varyings = `
   varying vec4 vWall;
   varying vec3 vWallEye;
+  varying vec3 vLimeMix;
 `;
 
 const wallVertex = `
@@ -20,6 +21,14 @@ const wallVertex = `
   vWallEye = vec3(dot(toStreet, normalize(across)), dot(toStreet, normalize(upWall)),
     dot(toStreet, normalize(mat3(house) * normal)));
   vec2 phase = fract(house[3].xz * vec2(.8753,.3943) + normal.xz * .351);
+  // Mason batches carry across a lane. An owner's choice of pigment and
+  // the sun-facing elevation vary independently within the same quarter.
+  vec2 source = house[3].xz;
+  float kiln = dot(sin(mat2(.031,.017,-.023,.012)*source),vec2(.14,.13));
+  float batch = fract(dot(source,vec2(.2173,.6531)));
+  float ochre = smoothstep(.49,1.06,batch+kiln);
+  vLimeMix = mix(vec3(1.05,1.033,1.018),vec3(.924,.747,.563),ochre);
+  vLimeMix *= 1.-.19*smoothstep(.69,1.,phase.y)*(.52+.48*vSpray);
   vWall = vec4(length(across), length(upWall), phase);
   vNormalMapUv = uv * vWall.xy * .31 + phase;
 `;
@@ -44,6 +53,8 @@ const wallFragment = `
   vec3 wallN = texture2D(normalMap, vNormalMapUv).xyz * 2. - 1.;
   wallN.xy *= normalScale;
   float wallRough = .89;
+  float renderFace = smoothstep(.064,.39,dot(diffuseColor.rgb,vec3(.31,.56,.13)));
+  diffuseColor.rgb *= mix(vec3(1.),vLimeMix,renderFace);
   diffuseColor.rgb *= clamp(.69 + limeGrain * 1.14, .64, 1.3);
   diffuseColor.rgb *= 1. - .33 * damp - .14 * (1. - smoothstep(.0, .14, corner))
     - .18 * smoothstep(.82, 1., vMapUv.y);
@@ -81,6 +92,11 @@ const wallFragment = `
       wallP.y - wallSize.y * .13 + (wash - .27) * .07);
     float stone = max(footing, spall) * (1. - frame);
     vec3 finish = diffuseColor.rgb * clamp(.76 + .9 * wash, .68, 1.2);
+    // Uneven repairs at the base of the plaster. Preserve wood and the
+    // painted dado; the previous coat shows through at the feathered edges.
+    float limeEdge = .38+vWall.z*1.8 + (wash-.24)*2.1 + (limeGrain-.23)*.89;
+    float rinsed = (1.-smoothstep(limeEdge,limeEdge+.34,wallP.y))*renderFace;
+    finish *= 1.-vec3(.14,.175,.21)*rinsed*(1.-frame);
     float flake = 1.-smoothstep(.002,.076,abs(.68-damage));
     float age = .47+.42*vWall.z;
     finish *= 1. - .25 * runoff - .22 * spall * (1. - spall);

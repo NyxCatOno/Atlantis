@@ -154,14 +154,19 @@ function pleats(g, rows, style) {
     const vNeck = cut === 2 ? max(0, 1 - abs(s)) : front ** 2;
     const neck = collar * front * (.031 + (cut === 2 ? .067 : cut * .009) * vNeck);
     const tuck = .005 * sin(3 * u + seed) * pinched;
-    const collarEdge = .028 * front * collar ** 3 * vNeck;
+    // Let the turned edge sit on the clavicle. The outer embroidery still
+    // follows the chest, while the return tucks below the neck on both sides.
+    const facingWidth = neckline[rows.length - 1 - i] ?? 1.63 - y;
+    const turn = g.detail ? 1 - smooth(facingWidth, -.019, .046) : 0;
+    const collarEdge = (.028 - .019 * turn) * front * collar ** 3 * vNeck;
     // 背側領口沿斜方肌向上收，較寬的肩頸在側面多留織物。
     const rear = 1 - smooth(c, -.23, .39);
     const neckRise = rear * smooth(y, 1.367, 1.463) * (style.type === 2 ? .032 : .015);
-    const facingWidth = neckline[rows.length - 1 - i] ?? 1.63 - y;
     const drop = g.detail ? min(q, facingWidth) : q;
-    g.vertex((x + s * r) * shift, y + hem - neck + tuck + neckRise - .014 * shoulderSeam,
-      (z + c * r) * shift + bust + collarEdge - neckRise * .23, tint, weight,
+    const shoulderDrop = shoulderSeam * (.008 + .012 * smooth(abs(x), .115, .192));
+    const lateral = turn * (.011 + .004 * abs(s));
+    g.vertex((x + s * (r - lateral)) * shift, y + hem - neck + tuck + neckRise - shoulderDrop,
+      (z + c * (r - .008 * turn)) * shift + bust + collarEdge - neckRise * .23, tint, weight,
       shade * (y < .23 ? .81 : 1), 2 + (a / tau + .5) % 1, drop, 1);
   });
 }
@@ -179,18 +184,22 @@ function sleeves(g, style) {
       [hem + .015, cuff, cuff + .014, x], [hem + .019, cuff - .002, cuff + .012, x],
       [(hem + 1.348) * .5, .064, .077, x], [1.349, .063, .076, x],
       [1.373, .064, .078, x * .983], [1.391, .064, .078, x * .958],
-      [1.409, .063, .074, x * .958], [1.422, .056, .065, x * .895],
-      [1.432, .045, .052, x * .841], [1.44, .037, .05, x * .813],
-      [1.443, .021, .031, x * .743], [1.443, .008, .012, x * .64],
+      [1.409, .061, .075, x * .951], [1.422, .056, .068, x * .932],
+      [1.438, .051, .061, x * .884], [1.449, .041, .054, x * .837],
+      [1.454, .028, .039, x * .766], [1.456, .009, .014, x * .685],
     ];
     const rows = g.detail ? profile : profile.filter((_, i) => [1, 3, 5, 7, 10, 13].includes(i));
+    if (g.detail) {
+      rows.splice(10, 0, [1.431, .054, .065, x * .914]);
+      rows.splice(12, 0, [1.444, .047, .058, x * .861]);
+    }
     g.rings(rows, g.detail ? 32 : 9, base, arm, (px, y, z, a) => {
       const outer = s * sin(a);
       const creases = sin(a * 6 + seed + 5 * y) + .42 * sin(4 * a - 12 * y);
       const strength = .0046 * (loose ? 1.27 : 1) * (1 - .47 * THREE.MathUtils.smoothstep(y, 1.365, 1.415));
       const t = THREE.MathUtils.smoothstep(y - .014 * outer, 1.32, 1.431);
       const cap = THREE.MathUtils.smoothstep(y, 1.314, 1.436);
-      const dy = -.008 * outer + .0037 * creases * (1 - cap) - .005 * cap;
+      const dy = -.008 * outer + .0037 * creases * (1 - .73 * cap) - .003 * cap;
       g.vertex(px + strength * sin(a) * creases, y + dy, z + strength * cos(a) * creases,
         y < hem + .018 && seed % 3 ? border : base, [arm, 1, t],
         .84 + creases * .11 - .13 * t, 3 + (a / tau + .5) % 1, y - hem, 1);
@@ -273,9 +282,14 @@ function insideClothes(g, length, seated) {
       const h = y - .111 * base * t;
       const clavicle = Math.exp(-(((h - 1.425 - .268 * x) * 92) ** 2));
       const notch = Math.exp(-((x * 87) ** 2));
-      g.positions[index] *= 1 + .231 * base;
+      // Widen the base of the neck into the trapezius before it disappears
+      // under the tunic. The upper neck retains its original head weights.
+      const flare = THREE.MathUtils.smoothstep(1.494 - y, 0, .047)
+        * (1 - THREE.MathUtils.smoothstep(x, .062, .102));
+      g.positions[index] *= 1 + .231 * base + .123 * flare;
       g.positions[index + 1] = h - .009 * t * (1 - shoulder);
-      g.positions[index + 2] = z + base * (.062 + .003 * t + .006 * clavicle - .004 * notch);
+      g.positions[index + 2] = z + base * (.062 + .003 * t + .006 * clavicle - .004 * notch)
+        + .009 * flare * front;
       sculpted = true;
     }
     if ((joint === 6 || joint === 11) && y > 1.354) {

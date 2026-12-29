@@ -38,6 +38,7 @@
     <canvas id="world" inert aria-busy="true" aria-label="Explore Atlantis. Press the question mark key for controls." tabindex="0"></canvas>
     <canvas id="still" aria-hidden="true"></canvas>
     <main id="hud" hidden>
+      <div id="fps" aria-hidden="true" hidden></div>
       <header>
         <div class="brand">
           <img src="./trident.svg" alt="">
@@ -49,29 +50,77 @@
           <button id="mode" title="Switch between walking and flight (F)"><svg><use href="#wing"/></svg><span>Fly</span></button>
           <button id="clock" title="Pause time of day (P)" aria-label="Pause time of day"><span id="hour">09:00</span><svg><use href="#pause"/></svg></button>
           <button id="light" title="Next time of day (L)" aria-label="Next time of day"><svg><use href="#sun"/></svg></button>
-          <button id="population" title="Settings" aria-label="Settings, population and texture quality" aria-controls="population-panel" aria-expanded="false"><svg aria-hidden="true"><use href="#settings"/></svg></button>
-          <div id="population-panel" role="group" aria-label="Population and texture quality" hidden>
-            <div>
-              <label for="density"><span lang="grc">Πλῆθος</span><small>Population density</small></label>
-              <output for="density" id="density-value">50%</output>
+          <button id="population" title="Settings" aria-label="Settings, rendering mode, population and quality" aria-controls="population-panel" aria-expanded="false"><svg aria-hidden="true"><use href="#settings"/></svg></button>
+          <div id="population-panel" role="group" aria-label="Rendering mode, population and quality settings" hidden>
+            <div class="render-modes" role="group" aria-label="Rendering mode" aria-keyshortcuts="M">
+              <button type="button" data-mode="cinematic" aria-pressed="true" aria-label="Cinematic" aria-describedby="cinematic-note">
+                <span>Cinematic</span><small id="cinematic-note">Your settings</small>
+              </button>
+              <button type="button" data-mode="performance" aria-pressed="false" aria-label="Performance" aria-describedby="performance-note">
+                <span>Performance</span><small id="performance-note">60 FPS target</small>
+              </button>
             </div>
-            <input type="range" min="0" max="100" step="1" value="50" id="density" aria-label="Population density">
-            <div>
-              <button data-density="0" aria-pressed="false">No people</button>
-              <button data-density="50" aria-pressed="true">Half</button>
-              <button data-density="100" aria-pressed="false">Full</button>
+            <div id="performance-panel" hidden>
+              <p>Up to 1440p on desktop with ships, fewer pedestrians and light carriage traffic. Population and traffic settings carry over from Cinematic.</p>
+              <div class="setting-row">
+                <label for="performance-fps">FPS Counter</label>
+                <button type="button" id="performance-fps" role="switch" aria-label="FPS Counter" aria-checked="false">Off</button>
+              </div>
             </div>
-            <div class="texture-heading">
-              <label for="quality"><span lang="grc">Ὑφή</span><small>Texture quality</small></label>
-              <output for="quality" id="quality-value">50%</output>
+            <div class="settings-presets">
+              <div role="group" aria-label="Population density">
+                <div class="settings-heading">
+                  <label for="density">Population density</label>
+                  <output for="density" id="density-value">50%</output>
+                </div>
+                <input type="range" min="0" max="100" step="1" value="50" id="density" aria-label="Population density">
+                <div class="preset-buttons">
+                  <button data-density="0" aria-pressed="false">No people</button>
+                  <button data-density="50" aria-pressed="true">Half</button>
+                  <button data-density="100" aria-pressed="false">Full</button>
+                </div>
+              </div>
+              <div role="group" aria-label="Quality preset">
+                <div class="settings-heading">
+                  <label for="quality">Quality preset</label>
+                  <output for="quality" id="quality-value">50%</output>
+                </div>
+                <input type="range" min="0" max="100" step="25" value="50" id="quality" aria-label="Quality preset" aria-describedby="quality-note">
+                <div class="preset-buttons">
+                  <button data-quality="0" aria-pressed="false">Minimum</button>
+                  <button data-quality="50" aria-pressed="true">Medium</button>
+                  <button data-quality="100" aria-pressed="false">Full</button>
+                </div>
+              </div>
             </div>
-            <input type="range" min="0" max="100" step="25" value="50" id="quality" aria-label="Texture quality" aria-describedby="quality-note">
-            <div>
-              <button data-quality="0" aria-pressed="false">Minimum</button>
-              <button data-quality="50" aria-pressed="true">Medium</button>
-              <button data-quality="100" aria-pressed="false">Full</button>
+            <div class="settings-actions">
+              <button type="button" id="advanced-toggle" aria-expanded="false" aria-controls="advanced-panel">
+                Advanced <svg aria-hidden="true"><use href="#down"/></svg>
+              </button>
+              <small id="quality-note">Auto follows the quality preset.</small>
+              <span id="settings-custom" hidden>Custom</span>
+              <button type="button" id="settings-reset" title="Reset all advanced settings" hidden>Reset</button>
             </div>
-            <small id="quality-note">Lower settings reduce GPU load.</small>
+            <div id="advanced-panel" role="group" aria-label="Advanced settings" hidden>
+              <section id="render-settings" aria-labelledby="render-heading">
+                <h2 id="render-heading">
+                  <svg aria-hidden="true"><use href="#sun"/></svg>
+                  Rendering &amp; Lighting
+                </h2>
+              </section>
+              <section id="nature-settings" aria-labelledby="nature-heading">
+                <h2 id="nature-heading">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.5 3C17 6 8 2 4.7 9.2a7.5 7.5 0 0 0 10.7 9.5C21 15 19 8 20.5 3ZM3 21l11-11"/></svg>
+                  Flora &amp; Ocean
+                </h2>
+              </section>
+              <section id="city-settings" aria-labelledby="city-heading">
+                <h2 id="city-heading">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5v1H2Zm3 4v6m5-6v6m4-6v6m5-6v6M2 21h20"/></svg>
+                  Living City
+                </h2>
+              </section>
+            </div>
           </div>
           <button id="clean" title="Hide controls (H)" aria-label="Hide controls"><svg><use href="#eye"/></svg></button>
           <button id="guide" title="Controls (?)" aria-label="Controls" aria-haspopup="dialog"><svg><use href="#help"/></svg></button>
@@ -137,6 +186,7 @@
         <p>Zoom in<span>Hold Z</span></p>
         <p>Move faster<span>Hold Shift</span></p>
         <p>Walk / Fly<span>F</span></p>
+        <p>Cinematic / Performance<span>M</span></p>
         <p>Next time of day<span>L</span></p>
         <p>Pause / Resume time<span>P</span></p>
         <p>First ten views<span>1 – 9, 0</span></p>
@@ -149,7 +199,7 @@
         <p>Next time of day<span>Sun / Moon</span></p><p>Pause / Resume time<span>Clock</span></p>
         <p>Show controls<span>Tap anywhere</span></p>
       </section>
-      <small>One day lasts two minutes. Tap the clock to hold the light while the city keeps moving. Fly over a canal and descend to dive. Choose Walk to return to shore. Choose Canal Voyage to sail to sea. Look around on board, or move to leave the ship. Open Settings to adjust texture quality and population.</small>
+      <small>Each five-minute cycle has 2½ minutes of daylight and 2½ minutes of night. Tap the clock to hold the light while the city keeps moving. Fly over a canal and descend to dive. Choose Walk to return to shore. Choose Canal Voyage to sail to sea. Look around on board, or move to leave the ship. Open Settings to switch rendering modes. In Cinematic, adjust quality and population or open Advanced to fine-tune lighting, nature and traffic.</small>
       <div class="guide-links">
         <a href="./hundred/">Browse all 100 statues ↗</a>
         <a class="project-link" href="https://github.com/NyxCatOno/Atlantis" target="_blank" rel="noopener noreferrer" aria-label="Atlantis on GitHub (opens in a new tab)">GitHub <span aria-hidden="true">↗</span></a>

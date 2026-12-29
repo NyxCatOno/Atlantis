@@ -73,6 +73,9 @@ export function capRoof(b, plan, w, d, h) {
   const { ridge, offset, vent, x, y, z } = plan;
   const ends = [-1, 1].map((sign) => {
     const crown = [sign * w * ridge, h, offset * d];
+    // A full gable has two timber verges. Only the level joint needs
+    // overlapping ceramic caps, since the two slopes never turn a corner.
+    if (ridge === .5) return crown;
     for (const side of [-1, 1]) {
       cover(b, [sign * w * .5, 0, side * d * .5], crown, .132);
     }

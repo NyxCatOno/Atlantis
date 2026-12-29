@@ -22,9 +22,16 @@ export function detailLayer(scene, source) {
   const color = new THREE.Color();
   const candidates = [];
   let mesh;
-  return (eye, quality) => {
+  return (eye, quality, simple) => {
     const retained = mesh?.visible ? mesh.count : 0;
     if (mesh) mesh.visible = false;
+    if (simple && mesh) {
+      scene.remove(mesh);
+      mesh.dispose();
+      data.layer?.dispose();
+      data.layer = undefined;
+      mesh = undefined;
+    }
     if (quality < 50 || (!source.visible && !source.userData.suburb)
       || source.boundingSphere.distanceToPoint(eye) > 17) return;
     const sphere = source.geometry.boundingSphere;

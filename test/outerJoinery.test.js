@@ -3,6 +3,65 @@ import test from 'node:test';
 import * as THREE from 'three';
 import joinery, { openings } from '../src/outerJoinery.js';
 
+test('A rebuilt top floor can gain or lose a bay above a lower stair light', () => {
+  function storeys(index, tradition = .64) {
+    const floors = [[], [], []];
+    openings(26, 18, .037 * index, .038 * index, true, false,
+      (u, low, top, r, door, slit, bay, floor, family, paired, gallery) => {
+        const previous = floors[floor].at(-1);
+        if (previous) assert.ok(previous.u + previous.r < u - r);
+        floors[floor].push({ u, low, top, r, door, slit, gallery });
+      }, 0, tradition);
+    assert.equal(floors.flat().filter((hole) => hole.door).length, 1);
+    return floors;
+  }
+  const [ground, middle, gallery] = storeys(15);
+  assert.equal(ground.length, 6);
+  assert.equal(middle.length, 6);
+  assert.equal(gallery.length, 7);
+  assert.ok(gallery.every((hole) => hole.gallery));
+  assert.ok(middle.at(-1).slit && middle.at(-1).top < middle.at(-2).top);
+  const [, range, converted] = storeys(6);
+  assert.equal(range.length, 7);
+  assert.equal(converted.length, 6);
+  assert.ok(range[0].slit && converted[0].slit);
+  assert.ok(range[0].top < range[1].top);
+  // The navigable coastal market has a fixed timber frame.
+  const original = storeys(15, 0).flat();
+  assert.ok(original.every((hole) => !hole.gallery));
+});
+
+test('A street gallery and service openings occupy different faces, floors and corners', () => {
+  const counts = [0, 0, 0, 0];
+  let galleries = 0;
+  let vents = 0;
+  for (let i = 0; i < 500; i += 1) {
+    const sx = (i * .3567) % 1;
+    const sz = (i * .9131) % 1;
+    const span = 10.5 + 22 * sx;
+    const h = 9 + 16 * sz;
+    const tiers = Math.floor(h / (4.96 + ((sx * 2.49 + sz * 1.72) % 1) * 1.51) + .58);
+    for (const face of [0, 1, 2, 3]) {
+      let doors = 0;
+      openings(span, h, sx, sz, face === 0, false,
+        (u, low, top, r, door, slit, bay, row, family, paired, gallery) => {
+          if (door) doors += 1;
+          counts[face] += 1;
+          assert.ok(Math.abs(u) + r < .477 * span && low < top);
+          if (slit && face === 2) vents += 1;
+          if (gallery) {
+            assert.ok(face <= 1 && row === tiers - 1 && row > 0 && !door && !slit && !paired);
+            assert.ok(top - low > .86);
+            galleries += 1;
+          }
+        }, face, .79 * Math.cos(i));
+      assert.equal(doors, Number(face === 0));
+    }
+  }
+  assert.ok(counts[2] < counts[0] * .6 && counts[2] > counts[0] * .22);
+  assert.ok(galleries > 500 && vents > 350);
+});
+
 test('外城民宅的門不會開到頂層、側牆或牆角外，窗臺均在過樑下方', () => {
   for (let i = 1; i < 788; i += 1) {
     const width = 8 + 19 * Math.abs(Math.sin(i));

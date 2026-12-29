@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { sides, tau } from './peopleMesh.js';
+import { eyelidAngle } from './eyeMotion.js';
 
 const { abs, cos, sin, max, min, acos, atan2, hypot, PI } = Math;
 const { lerp } = THREE.MathUtils;
@@ -37,7 +38,7 @@ function stride(person, i, s, weight, t, strideLength, stance, shift, plant) {
   plant?.(person, id, pitch, lift);
 }
 
-export default function gait(person, actor, now, plant) {
+export default function gait(person, actor, now, plant, speech) {
   const { bones } = person.skeleton;
   const { seed, phase, speed, scale, talk, look, looks, seated, spectator, outfit } = actor;
   const temperament = looks?.shape.z ?? 0.5;
@@ -55,12 +56,14 @@ export default function gait(person, actor, now, plant) {
   const cycle = phase + (journey?.distance ?? speed * now) / (period * scale);
   const swing = cos(cycle * tau - .107);
   if (looks) looks.fold.set(cycle * tau + phase, lerp(.109, .93, weight));
-  const breath = sin(clock * (1.79 + temperament * 0.52));
+  const cue = speech === undefined ? undefined : actor.dialogue;
+  const cycleBreath = sin(clock * (1.79 + temperament * .52));
+  const breath = cue ? (1 - .48 * cue.engaged) * cycleBreath + .87 * cue.breath : cycleBreath;
   const shift = sin(.987 * clock + .48 * sin(.719 * clock));
   const rest = .582 * shift + .418 * emphasis;
   const nod = sin(1.36 * clock + .53 * sin(3 * clock + phase));
-  const speak = talk ? smooth(sin(phase * 2.1 + clock * 1.61 + .33 * nod), -.28, .597) : 0;
-  const lifting = speak * (0.78 + 0.17 * sin(clock * 5.65) + 0.05 * cos(clock * 8.5));
+  const speak = speech ?? (talk ? smooth(sin(phase * 2.1 + clock * 1.61 + .33 * nod), -.28, .597) : 0);
+  const lifting = cue?.gesture ?? (speak * (.78 + .17 * sin(clock * 5.65) + .05 * cos(clock * 8.5)));
   const sway = lerp(rest, sin(cycle * tau), weight);
   const pelvis = bones[0];
   pelvis.position.x = lerp(.021 * rest, -.023 * sway, weight);
@@ -68,18 +71,25 @@ export default function gait(person, actor, now, plant) {
   pelvis.position.y = lerp(.921 + breath * .002 - abs(rest) * .003, hip, weight);
   if (seated) pelvis.position.y = 0.535;
   pelvis.rotation.set(0, lerp(rest * .054, swing * .059, weight), -sway * .026);
+  const stress = cue ? cue.gesture - .39 * cue.breath : speak;
   const lean = seated ? .113 : lerp(.004 + .026 * emphasis, .037 + .028 * temperament, weight);
-  bones[1].rotation.set(lean + breath * .011 + speak * .031 - (outfit?.vase ? .051 : 0),
-    lerp(-.081 * rest + .053 * speak * emphasis, -.161 * swing * load, weight),
+  bones[1].rotation.set(lean + breath * .011 + stress * .031 - (outfit?.vase ? .051 : 0),
+    lerp(-.081 * rest + .053 * stress * emphasis, -.161 * swing * load, weight),
     sway * .034 + (outfit?.basket ? .023 : 0));
-  const glance = sin(clock * 1.4 + 0.7 * sin(clock * 1.91)) * cos(clock * 0.61);
+  const scan = sin(clock * 1.4 + .7 * sin(clock * 1.91)) * cos(clock * .61);
+  const glance = cue ? lerp(scan, cue.settle * .91 + .11 * scan, cue.engaged) : scan;
+  const accent = cue ? .006 * cue.jaw + .012 * cue.gesture : .061 * speak * sin(clock * 5.76);
   const pitch = (look ? .258 : .011) - lean * .47 + .026 * breath
-    + .061 * speak * sin(clock * 5.76) + .047 * emphasis + .027 * nod;
-  bones[2].rotation.set(pitch, 0.049 * shift + glance * (talk ? 0.109 : 0.284)
-    + weight * swing * .066 + .7 * (journey?.attention ?? 0), -0.038 * shift);
-  const blinkTime = (phase + now) % (3.13 + 0.48 * cos(phase));
-  bones[13].rotation.x = .348 * smooth(blinkTime, 0, .064) * (1 - smooth(blinkTime, .078, .194));
-  bones[14].rotation.x = speak * (0.029 + 0.025 * sin(clock * 21.79));
+    + accent + .047 * emphasis + .027 * nod;
+  const awareness = cue?.engaged ?? (talk ? 1 : 0);
+  bones[2].rotation.set(pitch, .049 * shift + glance * (.284 - .175 * awareness)
+    + weight * swing * .066 + .7 * (journey?.attention ?? 0),
+    -.038 * (cue ? lerp(shift, .35 * shift + .62 * cue.settle, cue.engaged) : shift));
+  bones[13].rotation.x = eyelidAngle(now, phase, outfit?.type, looks?.articulation?.z);
+  const open = speech === undefined ? speak * (.31 + .28 * sin(clock * 21.79))
+    : looks.articulation.w;
+  const lateral = cue ? .67 * cue.asymmetry - .28 * cue.round : sin(clock * 5.41);
+  bones[14].rotation.set(.081 * open, .0049 * open * lateral, 0);
   sides.forEach((s, i) => {
     if (!seated) stride(person, i, s, weight, cycle, period, stance, sway, plant);
     const id = i * 5 + 6;
@@ -120,7 +130,7 @@ export default function gait(person, actor, now, plant) {
       bones[id].rotation.set(.38 + .036 * shift, -s * .092, s * (.46 + .044 * rest), 'XYZ');
       bones[id + 1].rotation.set(-1.21 + .05 * nod, -s * .723, -s * .382, 'YXZ');
     } else {
-      const pause = talk && strong ? .28 : .07;
+      const pause = .07 + (strong ? .21 * awareness : 0);
       const pitchArm = ready - gesture * (.236 + .093 * temperament);
       bones[id].rotation.set(pitchArm, -s * (.068 + .235 * gesture),
         s * (.137 + .113 * gesture + .021 * shift), 'XYZ');

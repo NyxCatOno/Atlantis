@@ -56,6 +56,16 @@ export default function reflection(renderer, scene, mobile) {
     return false;
   }
   function refresh(camera, key) {
+    const { quality, settingsRevision } = camera.userData;
+    const level = quality?.planar;
+    // Presets historically only scaled the ocean, not the polished stone.
+    if (level === 0) {
+      uniforms.polishedY.value = -200;
+      uniforms.polishedMap.value = null;
+      if (target.width > 1) target.setSize(1, 1);
+      pose = '';
+      return;
+    }
     const { x, y, z } = camera.position;
     const upper = Math.abs(x) < 39 && Math.abs(z + 21) < 65 && y > 51.05;
     let floor = upper ? 51 : 12;
@@ -77,11 +87,12 @@ export default function reflection(renderer, scene, mobile) {
     // 固定日夜時鐘只鎖定日照，殿裡移動的行人與火光仍需更新倒影。
     const hall = upper && Math.abs(x) < 16 && Math.abs(z + 21) < 38;
     const tick = Math.floor((scene.userData.lampTime?.value ?? 0) * 12);
-    const mirrorKey = hall ? key + '/' + tick : key;
+    const scale = level === 50 ? .5 : 1;
+    const mirrorKey = `${key}/${settingsRevision}/${scale}/${hall ? tick : ''}`;
     if (pose === mirrorKey) return;
     pose = mirrorKey;
-    const w = hall ? hallW : streetW;
-    const h = hall ? hallH : streetH;
+    const w = (hall ? hallW : streetW) * scale;
+    const h = (hall ? hallH : streetH) * scale;
     if (target.width !== w || target.height !== h) target.setSize(w, h);
     plane.position.y = floor;
     plane.updateMatrixWorld();
