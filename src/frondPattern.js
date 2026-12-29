@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import midFrond from './midFrond.js';
 
 // The same canvas transforms drive both the distant silhouette and the
 // unfolded foreground. Keep the original planting RNG and texture intact.
 const patterns = new WeakMap();
+const middle = new WeakMap();
 
 // A section contains whole blades or twigs. Group their attachment points
 // spatially, but retain the complete extent of each curved piece. In each
@@ -47,13 +49,13 @@ export function frondPattern(ctx, size, species = 'olive') {
   const vertices = [];
   const indices = [];
   const parts = [];
-  const stem = new THREE.Color(cypress ? 0x485934 : 0x786540);
+  const stem = new THREE.Color(cypress ? 0x66563a : 0x786540);
   const leaf = new THREE.Color();
   const sections = grove ? [.15, .45, .76] : [.076, .21, .39, .62, .8, .93];
   const smallBlades = [.28, .71];
-  const shortScales = [.34];
-  const longScales = [.21, .59];
-  function vertex(m, x, y, depth, color, gain, offset, s = 0, t = 0) {
+  const shortScales = [.43];
+  const longScales = [.28, .64];
+  function writeVertex(target, m, x, y, depth, color, gain, offset, s = 0, t = 0) {
     const u = (m.a * x + m.c * y + m.e) / size;
     const v = 1 - (m.b * x + m.d * y + m.f) / size;
     // The original PlaneGeometry has three rows, starting at the tip.
@@ -66,15 +68,21 @@ export function frondPattern(ctx, size, species = 'olive') {
     const triangle = fx + fy <= 1
       ? [k, k + 1, k + 3, 1 - fx - fy, fx, fy]
       : [k + 4, k + 3, k + 1, fx + fy - 1, 1 - fx, 1 - fy];
-    vertices.push({
+    target.push({
       u, v, triangle, depth: depth / units, color: color.clone().multiplyScalar(gain),
       wood: color === stem, offset: offset / units, s, t,
     });
   }
+  const vertex = writeVertex.bind(null, vertices);
+  const midVertices = [];
+  const midParts = [];
+  const midIndices = [];
+  const midSpray = midFrond(species, writeVertex.bind(null, midVertices), midParts, midVertices, midIndices);
   function twig(length, bend, thickness, base = 0, rise = 0) {
     const m = ctx.getTransform?.();
     if (!Number.isFinite(m?.a)) return;
     parts.push({ first: vertices.length, index: indices.length });
+    midSpray.stem(m, length, bend, thickness, stem, base, rise);
     // Use actual nodes along the supporting axes. Small terminal twigs
     // taper through just a few sections, but the trunk and its long forks
     // must pass through the same loci as the branches that grow from them.
@@ -121,6 +129,7 @@ export function frondPattern(ctx, size, species = 'olive') {
     const sin = Math.sin(turn);
     const cos = Math.cos(turn);
     leaf.set(ctx.fillStyle);
+    midSpray.leaf(m, width, height, turn, leaf, offset);
     const base = vertices.length;
     vertex(m, 0, 0, 0, leaf, .68, offset);
     // A long cypress scale needs a second shoulder. On the smaller
@@ -140,9 +149,12 @@ export function frondPattern(ctx, size, species = 'olive') {
       // Give the broad garden leaves enough room for a smooth, curved
       // outline between the two shoulder rows. The signed distance in
       // bladeUV lets the fragment stage recover the continuous contour.
-      const silhouette = grove ? (a + b * 1.255) * 1.16 : 1;
+      let silhouette = grove ? (a + b * 1.255) * 1.16 : 1;
+      // Overscan the shoulder so the rounded tip and curved scale edges
+      // fit inside the same four triangles even on the shortest shoots.
+      if (cypress && rows === longScales) silhouette = 3.8 * t * (1 - t);
       const breadth = grove ? silhouette : (a + b * 1.255) * neck;
-      const span = cypress ? 3 * t * (1 - t) * width : breadth * width;
+      const span = cypress ? 1.07 * silhouette * width : breadth * width;
       const twist = roll + t * .47 * bow + .23 * skew * Math.sin(Math.PI * t);
       const y = height * (.24 * a + .685 * b + c);
       const z = height * t * (.18 * bow + .42 * curl * (1 - t));
@@ -169,27 +181,33 @@ export function frondPattern(ctx, size, species = 'olive') {
   }
   function attach(texture) {
     if (!vertices.length) return;
-    // Pack an immutable interpolation stencil once. All nearby trees use
-    // the same stencil even though the nine control points are different.
-    const weights = new Float32Array(vertices.length * 10);
-    const offsets = new Float32Array(vertices.length);
-    const uv = new THREE.BufferAttribute(new Float32Array(vertices.length * 2), 2);
-    const bladeUV = new THREE.Int8BufferAttribute(new Int8Array(vertices.length * 2), 2, true);
-    vertices.forEach((v, i) => {
-      weights.set(v.triangle, i * 10);
-      offsets[i] = v.offset;
-      weights[i * 10 + 6] = v.depth;
-      v.color.toArray(weights, i * 10 + 7);
-      uv.setXY(i, .501, v.wood ? .56 : .44);
-      bladeUV.setXY(i, v.s, v.t);
-    });
-    const cells = sectionsFor(parts, vertices, indices);
-    patterns.set(texture, {
-      weights, offsets, indices: new Uint16Array(indices), uv, bladeUV, cells, parts,
-      bounds: new WeakMap(),
-    });
+    midSpray.finish();
+    patterns.set(texture, pack(vertices, indices, parts, .06));
+    middle.set(texture, pack(midVertices, midIndices, midParts, .08));
   }
   return { twig, blade, attach };
+}
+
+function pack(vertices, indices, parts, tag) {
+  // Pack an immutable interpolation stencil once. All nearby trees use
+  // the same stencil even though the nine control points are different.
+  const weights = new Float32Array(vertices.length * 10);
+  const offsets = new Float32Array(vertices.length);
+  const uv = new THREE.BufferAttribute(new Float32Array(vertices.length * 2), 2);
+  const bladeUV = new THREE.Int8BufferAttribute(new Int8Array(vertices.length * 2), 2, true);
+  vertices.forEach((v, i) => {
+    weights.set(v.triangle, i * 10);
+    offsets[i] = v.offset;
+    weights[i * 10 + 6] = v.depth;
+    v.color.toArray(weights, i * 10 + 7);
+    uv.setXY(i, .501, v.wood ? .5 + tag : .5 - tag);
+    bladeUV.setXY(i, v.s, v.t);
+  });
+  const cells = sectionsFor(parts, vertices, indices);
+  return {
+    weights, offsets, indices: new Uint16Array(indices), uv, bladeUV, cells, parts,
+    bounds: new WeakMap(),
+  };
 }
 
 function layout(pattern, card) {
@@ -255,8 +273,19 @@ export function patchCost(texture, card, focus, reach) {
   return select(patterns.get(texture), card, focus, reach) / 3;
 }
 
+export function midCost(texture, card, focus, reach) {
+  return select(middle.get(texture), card, focus, reach) / 3;
+}
+
 export function unfold(texture, card, focus, reach) {
-  const pattern = patterns.get(texture);
+  return expand(patterns.get(texture), card, focus, reach);
+}
+
+export function unfoldMid(texture, card, focus, reach) {
+  return expand(middle.get(texture), card, focus, reach);
+}
+
+function expand(pattern, card, focus, reach) {
   const { weights, offsets, parts } = pattern;
   const { position, shelter, color } = card.attributes;
   const { depth, scale, splay } = layout(pattern, card);

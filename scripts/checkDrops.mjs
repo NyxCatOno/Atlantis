@@ -8,7 +8,7 @@ const base = new URL(process.argv[2] || 'http://127.0.0.1:5173/');
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu'] });
 
 async function sample() {
-  const { spray, swellPhase, waveSurface, sprayFlight, dropPhysics } = await import('/src/surf.js');
+  const { spray, updateSpray, swellPhase, waveSurface, sprayFlight, dropPhysics } = await import('/src/surf.js');
   const gl = document.createElement('canvas').getContext('webgl2');
   if (!gl) throw new Error('WebGL2 not available');
 
@@ -22,6 +22,8 @@ async function sample() {
 
   const program = gl.createProgram();
   gl.attachShader(program, stage(gl.VERTEX_SHADER, `#version 300 es
+    #define IMPACT_POINTS
+    #define AIRBORNE_CONTACTS
     precision highp float;
     uniform float time;
     uniform vec3 cameraPosition;
@@ -78,10 +80,20 @@ async function sample() {
   const times = gl.getUniformLocation(program, 'time');
   const eye = gl.getUniformLocation(program, 'cameraPosition');
   const attributes = [gl.createBuffer(), gl.createBuffer()];
-  const banks = spray({}).children;
+  const clock = { value: 0 };
+  const group = spray({ time: clock });
+  const banks = group.children;
+  const { collisionTable, hasCollisions } = group.userData.encounters.uniforms;
+  const enabled = gl.getUniformLocation(program, 'hasCollisions');
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const contacts = { deflected: 0, merged: 0, duplicated: 0 };
   const sites = [[154.97, .79, 6386.76], [-154.97, .79, 6386.76], [148, 1, 6467], [-148, 1, 6467]];
   const counts = [];
   for (const site of sites) {
+    const [x, y, z] = site;
+    const camera = { position: { x, y, z }, userData: { quality: { percent: 50 } } };
     const before = count;
     const bank = banks.find((item) => item.userData.side === Math.sign(site[0]));
     const { geometry } = bank.children[1];
@@ -107,7 +119,12 @@ async function sample() {
       gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, buffer);
     }
     for (let j = 0; j < 80; j += 1) {
-      gl.uniform1f(times, j * .05);
+      clock.value = j * .05;
+      updateSpray(group, camera, true);
+      const { data, width, height } = collisionTable.value.image;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, data);
+      gl.uniform1i(enabled, Number(hasCollisions.value));
+      gl.uniform1f(times, clock.value);
       capture(result);
       // Reflecting the eye in the mean water plane must not re-launch
       // nearby drops from a different crest or alter their return time.
@@ -120,6 +137,13 @@ async function sample() {
       for (let i = 0; i < result.length; i += 8) {
         if (result[i + 2] < 0) continue;
         count += 1;
+        const index = (i / 8) * 16;
+        if (clock.value - data[index + 10] < 2.22) {
+          const kind = data[index + 11];
+          if (kind === 1) contacts.deflected += 1;
+          if (kind === 2) contacts.merged += 1;
+          if (kind < 0) contacts.duplicated += 1;
+        }
         if (!result.subarray(i, i + 8).every(Number.isFinite)
           || result[i + 2] > .5001 || result[i + 3] < 0 || result[i + 3] > 1.001) invalid += 1;
         if (result[i + 5] > 0) upward += 1;
@@ -145,7 +169,7 @@ async function sample() {
     };
   }
   return {
-    samples: count, counts, invalid, upward, mismatch, reflectedMismatch, gl: gl.getError(),
+    samples: count, counts, contacts, invalid, upward, mismatch, reflectedMismatch, gl: gl.getError(),
     heightMeters: stats(errors), driftMeters: stats(drift), timeSeconds: stats(timeErrors),
   };
 }
@@ -163,6 +187,8 @@ try {
   assert.equal(data.invalid, 0);
   assert.equal(data.mismatch, 0);
   assert.equal(data.reflectedMismatch, 0);
+  assert.ok(data.contacts.merged > 0 && data.contacts.deflected > 0);
+  assert.equal(data.contacts.duplicated, 0);
   assert.equal(data.upward, 0);
   assert.ok(data.heightMeters.p99 < .002 && data.heightMeters.max < .01);
   assert.ok(data.driftMeters.p99 < .001 && data.driftMeters.max < .01);

@@ -90,7 +90,9 @@ export default function impactField(spray, uniforms) {
     dropField: { value: target.texture }, field: { value: field }, fieldActive: active,
   });
   const material = new THREE.ShaderMaterial({
-    vertexShader, fragmentShader, uniforms: { time: uniforms.time, field: uniforms.field },
+    vertexShader, fragmentShader,
+    defines: { AIRBORNE_CONTACTS: 1, IMPACT_POINTS: 1 },
+    uniforms: { time: uniforms.time, field: uniforms.field, ...spray?.userData.encounters.uniforms },
     depthTest: false, depthWrite: false, transparent: true,
     // Accumulate signed gradients. Opposing wave fronts can cancel even
     // though air entrainment from both impacts continues to accumulate.

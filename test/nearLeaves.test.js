@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { frondPattern, hasPattern, unfold } from '../src/frondPattern.js';
-import { leafBackup, leafRange, nearLeaves, registerCards } from '../src/nearLeaves.js';
+import { leafBackup, leafCoverage, leafRange, midRange, nearLeaves, registerCards } from '../src/nearLeaves.js';
 import createTrees from '../src/trees.js';
 
 function card() {
@@ -100,8 +100,9 @@ function orchard(matrices, map = sampleMap()) {
   const scene = new THREE.Scene();
   scene.add(source);
   const update = nearLeaves(scene);
-  const visible = () => scene.children.filter((m) => m !== source && m.visible);
-  return { source, scene, visible, update, range: leafRange(material), backup: leafBackup(material) };
+  const visible = () => scene.children.filter((m) => m.name === 'Unfolded leaves' && m.visible);
+  const middle = () => scene.children.filter((m) => m.name === 'Mid canopy' && m.visible);
+  return { source, scene, visible, middle, update, range: leafRange(material), backup: leafBackup(material) };
 }
 
 test('Stems and blades follow the species-specific direction from the central attachment', () => {
@@ -140,7 +141,7 @@ test('A rotated, stretched card is reached at its edge and restores the exact in
   update(eye, 50);
   assert.equal(visible()[0], layer);
   assert.equal(layer.geometry, geometry);
-  assert.equal(scene.children.length, 2);
+  assert.equal(scene.children.length, 3);
   assert.equal(source.count, 2);
 });
 
@@ -183,7 +184,7 @@ test('Unusually dense overlap still draws nearby leaves without punching holes i
     assert.ok(range.value > .5);
     assert.equal(visible().length, capacity);
     assert.equal(backup.value, true);
-    assert.ok(scene.children.length <= 37);
+    assert.ok(scene.children.length <= 37 + 80);
   }
   update(eye.set(0, 700, 0), 100);
   assert.equal(visible().length, 0);
@@ -236,5 +237,77 @@ test('Triangle budget applies even when every overlapping leaf lies in front of 
     const triangles = visible().reduce((sum, layer) => sum + layer.geometry.index.count / 3, 0);
     assert.ok(triangles > 0 && triangles <= budget);
     assert.equal(backup.value, true);
+  }
+});
+
+test('Branches remain volumetric between close foliage and the painted silhouette', () => {
+  const { source, middle, visible, update, range } = orchard([
+    new THREE.Matrix4().makeTranslation(4, 0, -2.45),
+    new THREE.Matrix4().makeTranslation(4, 0, -4.45),
+  ]);
+  const camera = new THREE.PerspectiveCamera(59, 1.4, .1, 150);
+  const eye = camera.position.set(4, 0, 0);
+  const mid = midRange(source.material);
+  const { masks, trees } = leafCoverage(source.material);
+  update(eye, 50, camera);
+  assert.equal(range.value, 0);
+  assert.equal(visible().length, 0);
+  assert.equal(middle().length, 1);
+  assert.ok(mid.value > 3);
+  assert.equal(masks.value[0], 0);
+  assert.equal(masks.value[4], 1);
+  assert.equal(trees.value[2], source.instanceMatrix.array[14]);
+  const { geometry } = middle()[0];
+  assert.ok(geometry.attributes.leafFan.array.every((fan) => fan === 1));
+  for (let i = 0; i < geometry.attributes.uv.count; i += 1) {
+    assert.ok(Math.abs(Math.abs(geometry.attributes.uv.getY(i) - .5) - .08) < 1e-5);
+  }
+  update(eye, 100, camera);
+  assert.equal(middle().length, 2);
+  assert.ok(mid.value > 5);
+  assert.equal(masks.value[12], 1);
+  assert.equal(middle()[1].geometry, geometry);
+  camera.rotateY(Math.PI);
+  update(eye, 100, camera);
+  assert.equal(middle().length, 0);
+  assert.ok(masks.value.every((v) => v === 0));
+  camera.rotateY(Math.PI);
+  update(eye, 50, camera);
+  assert.equal(middle()[0].geometry, geometry);
+  let disposals = 0;
+  geometry.addEventListener('dispose', () => { disposals += 1; });
+  update(eye, 25, camera);
+  assert.equal(disposals, 1);
+  assert.equal(mid.value, 0);
+  assert.equal(middle().length, 0);
+  assert.ok(masks.value.every((v) => v === 0));
+});
+
+test('Two coverage masks distinguish detailed, simplified and omitted fans on one dense tree', () => {
+  const scene = new THREE.Scene();
+  const sprays = Array.from({ length: 96 }, () => card());
+  const crown = new THREE.BufferGeometry();
+  crown.setAttribute('position', new THREE.Float32BufferAttribute(
+    sprays.flatMap((spray) => [...spray.attributes.position.array]), 3,
+  ));
+  registerCards(crown, sprays);
+  const material = new THREE.MeshLambertMaterial({ map: sampleMap() });
+  const source = new THREE.InstancedMesh(crown, material, 1);
+  source.computeBoundingSphere();
+  scene.add(source);
+  const update = nearLeaves(scene);
+  const eye = new THREE.Vector3();
+  const { masks } = leafCoverage(material);
+  const count = (name) => scene.children.filter((m) => m.visible && m.name === name).length;
+  for (const [quality, close, mid] of [[50, 24, 80], [100, 36, 96], [25, 0, 0]]) {
+    update(eye, quality);
+    assert.equal(count('Unfolded leaves'), close);
+    assert.equal(count('Mid canopy'), mid);
+    for (let i = 0; i < sprays.length; i += 1) {
+      const has = (offset) => !!(masks.value[offset + (i >> 5)] & (1 << (i & 31)));
+      assert.equal(has(0), i < close);
+      assert.equal(has(4), i < mid);
+      assert.equal(crown.attributes.leafFan.getX(i * 9 + 8), i + 1);
+    }
   }
 });

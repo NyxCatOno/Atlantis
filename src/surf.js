@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { seeded } from './builder.js';
 import { breakwater } from './breakwater.js';
 import { skyCoordinates } from './skyField.js';
+import encounters from './encounters.js';
+import { rolls } from './parcelLaunch.js';
 
 // A shoreward train with oblique interference. Position and period are shared
 // by the water vertices, broken crest and droplets released at the harbour.
@@ -35,12 +37,7 @@ void waveAt(vec2 p, float seconds, out vec3 offset, out vec2 gradient) {
   float reach = length(p-cameraPosition.xz);
   float nearWave = 1. - smoothstep(12.,37.,reach);
   float broad = 1. - smoothstep(29.,92.,reach);
-  roll(seconds,p,vec2(.89,-.456),.58,.115*broad,.1,offset,gradient);
-  roll(seconds,p,vec2(.69,.724),.917,.063*broad,.75,offset,gradient);
-  roll(seconds,p,vec2(-.452,.892),1.609,.031*broad,1.82,offset,gradient);
-  roll(seconds,p,vec2(.962,-.273),2.894,.022*nearWave,2.42,offset,gradient);
-  roll(seconds,p,vec2(.308,-.951),4.5,.012*nearWave,.59,offset,gradient);
-  roll(seconds,p,vec2(-.866,-.5),7.91,.006*nearWave,1.41,offset,gradient);
+  ${rolls}
   if (p.y > 6060. && broad > .0) {
     float lee = smoothstep(6060.,6300.,p.y)
       * max(smoothstep(6420.,6505.,p.y),smoothstep(140.,166.,abs(p.x)));
@@ -167,12 +164,19 @@ const brim = `
 // trajectories. No particle history to invalidate on a time warp or view jump.
 export const dropPhysics = `
   ${brim}
+  #ifdef AIRBORNE_CONTACTS
+    uniform highp sampler2D collisionTable;
+    uniform bool hasCollisions;
+  #endif
   struct Parcel {
     vec3 start;
     vec3 speed;
     vec3 drift;
     float drag;
     float age;
+    float flightAge;
+    float encounter;
+    vec4 axis;
     float force;
     float diameter;
     float grain;
@@ -228,6 +232,35 @@ export const dropPhysics = `
     parcel.diameter = diameter;
     parcel.grain = grain;
     parcel.scatter = scatter.z;
+    parcel.flightAge = parcel.age;
+    parcel.encounter = 0.;
+    parcel.axis = vec4(0.);
+    #ifdef AIRBORNE_CONTACTS
+      if (hasCollisions) {
+        #ifdef IMPACT_POINTS
+          int slot = gl_VertexID;
+        #else
+          int slot = gl_InstanceID;
+        #endif
+        ivec2 ref = ivec2((slot % 256)*4,slot/256);
+        vec4 info = texelFetch(collisionTable,ref+ivec2(2,0),0);
+        // The slot is reused by successive waves. Match the original
+        // birth before applying a deflection or removing a merged drop.
+        if (info.w!=.0 && abs(info.z-release)<.04) {
+          if (info.w<.0) return false;
+          vec4 eventPoint = texelFetch(collisionTable,ref,0);
+          vec4 state = texelFetch(collisionTable,ref+ivec2(1,0),0);
+          parcel.axis = texelFetch(collisionTable,ref+ivec2(3,0),0);
+          parcel.encounter = info.w;
+          parcel.age = max(.0,time-eventPoint.w);
+          parcel.start = eventPoint.xyz;
+          parcel.speed = state.xyz;
+          parcel.diameter = state.w;
+          parcel.drag = .155+.0032/state.w;
+          parcel.drift = vec3(info.x,-9.81/parcel.drag,info.y);
+        }
+      }
+    #endif
     return true;
   }
 
@@ -240,7 +273,7 @@ export const dropPhysics = `
   }
 
   float apexTime(Parcel parcel) {
-    return log(1.+parcel.drag*parcel.speed.y/9.81)/parcel.drag;
+    return log(1.+parcel.drag*max(.0,parcel.speed.y)/9.81)/parcel.drag;
   }
 
   // The water moves appreciably during a jump. Use the flat-water return
@@ -250,6 +283,13 @@ export const dropPhysics = `
     float lo = 0.;
     float hi = 1.72;
     float guess = apex*(2.+.31*apex*parcel.drag)+.019;
+    if (parcel.encounter>.5) {
+      // A merged drop may already be descending far above the surface.
+      // Seed the solve from its remaining height, not a fresh launch.
+      float v = parcel.speed.y;
+      float h = max(.0,parcel.start.y-sprayWater(parcel.start.xz,time-parcel.age));
+      guess = clamp((v+sqrt(v*v+19.62*h))/9.81,apex+.001,hi);
+    }
     float prior = 0.;
     float gap = 0.;
     for (int i=0;i<5;++i) {
@@ -325,6 +365,8 @@ const dropVertex = `
   ${waveSurface}
   ${dropPhysics}
   uniform float imageHeight;
+  varying vec4 junction;
+  varying float inFocus;
   varying vec2 uvDrop;
   varying vec3 incident;
   varying vec2 screenAxis;
@@ -377,21 +419,41 @@ const dropVertex = `
     incident = normalize(mv.xyz);
     screenAxis = along;
     float radius = max(.66/ppm,size*.5);
-    float span = radius+min(speed*.0047,3.2*radius);
+    inFocus = smoothstep(1.65,8.,radius*ppm);
+    float span = radius+min(speed*mix(.0047,.0013,inFocus),3.2*radius);
+    junction = vec4(.0);
+    float extent = 1.;
+    if (parcel.encounter>.5 && life==1. && age<.16) {
+      // Capillary relaxation scales with radius^(3/2). The two lobes
+      // pull together along the actual 3D contact axis, then oscillate.
+      vec3 axis = mat3(viewMatrix)*parcel.axis.xyz;
+      vec2 projected = vec2(dot(right,axis.xy),dot(along,axis.xy));
+      float phase = age*sqrt(.000576/(radius*radius*radius));
+      float ring = .17*exp(-.84*phase)*sin(phase*2.24);
+      float neck = smoothstep(.0,1.25,phase);
+      if (parcel.encounter>1.5) {
+        junction = vec4(projected,parcel.axis.w,1.-neck);
+        extent += .91*(1.-neck);
+      }
+      float stretch = 1.+ring*(2.*projected.y*projected.y-dot(projected,projected));
+      radius /= stretch;
+      span *= stretch;
+    }
     // During the initial pull, a ligament feeds the drop. Extend the
     // trailing side only so its leading end follows the ballistic path.
-    float cord = (1.-smoothstep(.05,.32,age))*smoothstep(.16,.65,force);
+    float cord = (1.-smoothstep(.05,.32,parcel.flightAge))*smoothstep(.16,.65,force);
+    if (parcel.encounter>.5) cord = .0;
     float trailing = cord*(.012+.041*parcel.scatter)*smoothstep(.15,2.6,speed);
     float behind = trailing+.56*span*grain;
-    float longitudinal = position.y*span-(1.-position.y)*.5*behind;
-    mv.xy += position.x*radius*right + longitudinal*along;
+    float longitudinal = position.y*span*extent-(1.-position.y)*.5*behind;
+    mv.xy += position.x*radius*extent*right + longitudinal*along;
     gl_Position = projectionMatrix*mv;
-    uvDrop = vec2(position.x,longitudinal/span);
+    uvDrop = vec2(position.x*extent,longitudinal/span);
     // Larger drops relax more slowly after detaching from the lip.
-    float vibration = age*mix(53.,16.,smoothstep(.002,.019,size));
+    float vibration = parcel.flightAge*mix(53.,16.,smoothstep(.002,.019,size));
     tumble = vec4(sin(grain*27.+vibration),cos(39.*kick+vibration*1.42),behind/span,cord);
     exposed = illumination();
-    float fade = aboveSurface()*smoothstep(.0,.038,age)*(1.-smoothstep(48.,105.,sqrt(range2)))
+    float fade = aboveSurface()*smoothstep(.0,.038,parcel.flightAge)*(1.-smoothstep(48.,105.,sqrt(range2)))
       *life*smoothstep(.16,.56,-mv.z);
     float coverage = min(1.,size*size/(4.*radius*span));
     float opacity = fade*(.23+.54*force)*min(1.,coverage*2.26);
@@ -403,31 +465,52 @@ const dropVertex = `
 const dropFragment = `
   ${colour}
   ${skyCoordinates}
-  uniform sampler2D distantSky;
+  uniform sampler2D distantSky, behindSpray;
+  uniform vec3 sprayWindow;
   varying vec2 uvDrop;
+  varying vec4 junction;
+  varying float inFocus;
   varying vec3 incident;
   varying vec2 screenAxis;
   varying vec4 tumble;
   varying vec4 optics;
   void main() {
     vec2 q = uvDrop;
+    if (junction.w>.001) {
+      // Blend signed distances rather than cross-fading two glints.
+      // Each incoming radius is recovered from its share of the volume.
+      float b = junction.z;
+      vec2 radii = pow(vec2(1.-b,b),vec2(1./3.));
+      vec2 delta = junction.xy*(radii.x+radii.y)*junction.w;
+      vec2 aPos = q+b*delta;
+      vec2 bPos = q-(1.-b)*delta;
+      float da = length(aPos)-radii.x;
+      float db = length(bPos)-radii.y;
+      float k = .09+.44*(1.-junction.w);
+      float h = clamp(.5+.5*(db-da)/k,.0,1.);
+      float border = mix(db,da,h)-k*h*(1.-h);
+      vec2 normal = mix(bPos/radii.y,aPos/radii.x,h);
+      float d = 1.+border/mix(radii.y,radii.x,h);
+      q = mix(q,normal*(max(.0,d)/max(.001,length(normal))),junction.w);
+    }
     float stretch = max(.0,-q.y)/(.95+tumble.z);
-    float wobble = .23*tumble.x*stretch+.19*tumble.y*sin(stretch*7.);
-    q.x = q.x*(1.08-.19*tumble.y*clamp(q.y,-1.,1.))+wobble;
+    float distort = 1.-.74*inFocus;
+    float wobble = (.23*tumble.x*stretch+.19*tumble.y*sin(stretch*7.))*distort;
+    q.x = q.x*(1.04-.19*distort*tumble.y*clamp(q.y,-1.,1.))+wobble;
     // Surface tension oscillates the free edge rather than the whole
     // particle. Preserve the thin tail and suppress subpixel flicker.
     float resolved = optics.y*(1.-smoothstep(.75,1.2,abs(q.y)));
     vec2 lobe = vec2(q.x*q.x-q.y*q.y,2.*q.x*q.y);
-    q *= 1.+resolved*(.1+.19*dot(lobe,tumble.xy)+.13*tumble.y*q.x);
+    q *= 1.+distort*resolved*(.1+.19*dot(lobe,tumble.xy)+.13*tumble.y*q.x);
     float r2 = dot(q,q);
-    float head = 1.-smoothstep(.13+.17*optics.y,.95,r2);
+    float head = 1.-smoothstep(.13+.17*optics.y+.46*inFocus,.982,r2);
     // Pinching waves along a thread leave pearls and gaps as it snaps.
     float neck = .17+.14*sin(stretch*14.+2.3*tumble.y)+.18*tumble.w;
     float tail = (1.-smoothstep(.0,neck+.19,abs(q.x)))*smoothstep(.03,.51,stretch)
       *(1.-smoothstep(.73,.99,stretch))*smoothstep(.29,.66,tumble.z);
     float alpha = optics.x*max(head,tail*(.43+.55*tumble.w));
     vec2 focus = q-.42*optics.zw-.21*tumble.xy;
-    float glint = exp(-33.*dot(focus,focus));
+    float glint = exp(-mix(33.,116.,inFocus)*dot(focus,focus));
     // Resolved droplets transmit a darker, water-coloured core and a
     // narrow upside-down caustic. Subpixel spray integrates to diffuse light.
     float lens = smoothstep(.31,.74,dot(-optics.zw,q))*head;
@@ -448,20 +531,35 @@ const dropFragment = `
       vec3 inside = refract(incident,face,1./1.333);
       vec3 exitFace = face-2.*inside*dot(face,inside);
       mat3 toWorld = transpose(mat3(viewMatrix));
-      vec3 through = toWorld*refract(inside,-exitFace,1.333);
+      vec3 exitRay = refract(inside,-exitFace,1.333);
+      vec3 through = toWorld*exitRay;
       vec3 reflected = toWorld*reflect(incident,face);
-      float mip = 4.3-2.4*resolved;
+      float mip = 4.3-2.4*resolved-1.2*inFocus;
       vec3 sea = lightSpray(.65)*vec3(.086,.229,.265);
       vec3 transmitted = mix(sea,textureLod(distantSky,skyUV(through),mip).rgb,
         smoothstep(-.17,.19,through.y));
+      if (inFocus>.01 && sprayWindow.z>.0) {
+        // Resolve the inverted local quay and foam through the free bead.
+        // Outside the live image, fall back to the sky and the open water.
+        vec2 size = vec2(textureSize(behindSpray,0));
+        vec2 bend = exitRay.xy/max(.16,-exitRay.z)-incident.xy/max(.16,-incident.z);
+        vec2 film = (gl_FragCoord.xy-sprayWindow.xy+.32*size.y*bend)/size;
+        vec2 edge = abs(film-.5);
+        float insideFrame = (1.-smoothstep(.37,.498,max(edge.x,edge.y)))
+          * smoothstep(.12,.47,-exitRay.z);
+        vec3 scene = textureLod(behindSpray,clamp(film,.001,.999),.0).rgb;
+        transmitted = mix(transmitted,scene*vec3(.95,.99,1.),insideFrame*inFocus*sprayWindow.z);
+      }
       vec3 mirror = mix(sea,textureLod(distantSky,skyUV(reflected),mip).rgb,
         smoothstep(-.08,.11,reflected.y));
       float fresnel = .0204+.9796*pow(1.-z,5.);
       vec3 glass = mix(transmitted,mirror,2.*fresnel/(1.+fresnel));
       float weight = smoothstep(.25,.94,resolved);
-      rgb = mix(rgb,glass,weight*.74);
-      rgb += weight*sunColor*spec*(2.7*glint+.72*lens);
-      alpha = mix(alpha,optics.x*head*(.61+.32*fresnel+.46*glint),weight);
+      rgb = mix(rgb,glass,weight*(.74+.23*inFocus));
+      rgb += weight*sunColor*spec*(2.7*glint+.72*lens)*(1.-.46*inFocus);
+      float rim = smoothstep(.64,.9,r2);
+      rgb += weight*inFocus*rim*(mirror+.16*lens)*.64;
+      alpha = mix(alpha,optics.x*head*(.61+.32*fresnel+.46*glint+inFocus*(.42+.26*rim)),weight);
     }
     gl_FragColor = vec4(rgb,min(.96,alpha));
   }
@@ -579,6 +677,8 @@ const sheetFragment = `
 
 export function spray({ time, sunColor, sunDirection, nightLight, keyPower, normalSampler, distantSky }) {
   const group = new THREE.Group();
+  const pairs = encounters(group, time);
+  group.userData.encounters = pairs;
   const contacts = impacts();
   const uniforms = { time, sunColor, sunDirection, nightLight, keyPower };
   const grid = new THREE.PlaneGeometry(2, 1, 24, 9).translate(0, .5, 0);
@@ -593,13 +693,23 @@ export function spray({ time, sunColor, sunDirection, nightLight, keyPower, norm
     depthWrite: false,
   });
   const imageHeight = { value: 640 };
+  const behindSpray = { value: null };
+  const sprayWindow = { value: new THREE.Vector3() };
+  const crop = new THREE.Vector2();
   const beads = new THREE.ShaderMaterial({
-    uniforms: { ...uniforms, imageHeight, distantSky },
+    defines: { AIRBORNE_CONTACTS: 1 },
+    uniforms: { ...uniforms, imageHeight, distantSky, behindSpray, sprayWindow, ...pairs.uniforms },
     vertexShader: dropVertex,
     fragmentShader: dropFragment,
     transparent: true,
     depthWrite: false,
   });
+  function releaseImage() {
+    behindSpray.value?.dispose();
+    behindSpray.value = null;
+  }
+  beads.addEventListener('dispose', releaseImage);
+  group.userData.releaseImage = releaseImage;
   const screen = new THREE.Vector4();
   // The two impact zones are farther apart than twice the visibility
   // distance. Never submit the opposite shore, even if it is in the frustum.
@@ -612,8 +722,33 @@ export function spray({ time, sunColor, sunDirection, nightLight, keyPower, norm
     const flows = new Float32Array(sites.flatMap(({ nx, arc, start, end }) => [nx, Number(arc), start, end]));
     const sheet = new THREE.Mesh(instances(grid, anchors, flows, boundingSphere), film);
     const drops = new THREE.Mesh(instances(quad, position.array, launch.array, boundingSphere), beads);
-    drops.onBeforeRender = (renderer) => {
+    drops.onBeforeRender = (renderer, scene, camera) => {
       imageHeight.value = renderer.getCurrentViewport(screen).w;
+      sprayWindow.value.z = 0;
+      if (!scene?.userData.isBeautyTarget?.(renderer.getRenderTarget())
+        || camera.userData.quality?.percent < 75 || !pairs.uniforms.collisionTable.value) return;
+      const { x, y, z } = camera.position;
+      const head = Math.hypot(Math.abs(x) - breakwater.centerX, z - breakwater.headZ);
+      const edge = Math.min(Math.abs(head - breakwater.radius),
+        Math.abs(Math.abs(x) - breakwater.centerX - breakwater.width / 2));
+      const weight = 1 - THREE.MathUtils.smoothstep(Math.hypot(edge, y), 2, 4.5);
+      if (!weight) return;
+      const target = renderer.getRenderTarget();
+      // Bound the copy even during a 4K photograph. The reflection camera
+      // and shadow passes must never copy or sample the active attachment.
+      const width = Math.min(1440, target.width);
+      const height = Math.min(960, target.height);
+      if (behindSpray.value?.image.width !== width || behindSpray.value.image.height !== height) {
+        releaseImage();
+        const buffer = new THREE.FramebufferTexture(width, height);
+        buffer.type = target.texture.type;
+        buffer.minFilter = THREE.LinearFilter;
+        buffer.magFilter = THREE.LinearFilter;
+        behindSpray.value = buffer;
+      }
+      crop.set(Math.floor((target.width - width) / 2), Math.floor((target.height - height) / 2));
+      renderer.copyFramebufferToTexture(behindSpray.value, crop);
+      sprayWindow.value.set(crop.x, crop.y, weight);
     };
     sheet.renderOrder = 1;
     drops.renderOrder = 2;
@@ -633,6 +768,10 @@ export function nearSpray({ position: { x, y, z }, userData }, visible) {
 
 export function updateSpray(group, camera, visible) {
   group.visible = nearSpray(camera, visible);
+  group.userData.encounters.update(camera);
+  if (camera.userData.quality?.percent < 75 || !group.userData.encounters.uniforms.collisionTable.value) {
+    group.userData.releaseImage();
+  }
   if (!group.visible) return;
   for (const bank of group.children) bank.visible = bank.userData.side * camera.position.x > 0;
 }

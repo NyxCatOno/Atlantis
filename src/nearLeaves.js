@@ -1,10 +1,31 @@
 import * as THREE from 'three';
-import { hasPattern, patchCost, unfold } from './frondPattern.js';
+import { hasPattern, midCost, patchCost, unfold, unfoldMid } from './frondPattern.js';
 
 const grids = new WeakMap();
 const ranges = new WeakMap();
 const backups = new WeakMap();
 const clocks = new WeakMap();
+const coverage = new WeakMap();
+export const treeSlots = 32;
+
+// Each tree owns two sets of 128 bits, one per depth layer. A particular
+// fan only loses its painted silhouette if it has a real replacement.
+// Match planted origins, since the visibility pass repacks instance IDs.
+export function leafCoverage(material) {
+  if (!coverage.has(material)) {
+    coverage.set(material, {
+      trees: { value: new Float32Array(treeSlots * 4) },
+      count: { value: 0 },
+      masks: { value: new Uint32Array(treeSlots * 8) },
+      range: { value: 0 },
+    });
+  }
+  return coverage.get(material);
+}
+
+export function midRange(material) {
+  return leafCoverage(material).range;
+}
 
 export function leafClock(material) {
   if (!clocks.has(material)) clocks.set(material, { value: 0 });
@@ -12,7 +33,15 @@ export function leafClock(material) {
 }
 
 export function registerCards(geometry, sprays) {
-  for (const card of sprays) card.computeBoundingSphere();
+  const fans = new Uint8Array(geometry.attributes.position.count);
+  let start = 0;
+  sprays.forEach((card, index) => {
+    card.computeBoundingSphere();
+    const end = start + card.attributes.position.count;
+    fans.fill(index + 1, start, end);
+    start = end;
+  });
+  geometry.setAttribute('leafFan', new THREE.BufferAttribute(fans, 1));
   grids.set(geometry, sprays);
 }
 
@@ -33,7 +62,7 @@ function viewingCone(eye, camera) {
   const view = new THREE.Matrix4().makeRotationFromQuaternion(camera.quaternion)
     .setPosition(eye).invert().premultiply(camera.projectionMatrix);
   const { planes } = new THREE.Frustum().setFromProjectionMatrix(view);
-  for (const plane of planes) plane.constant += .39;
+  for (const plane of planes) plane.constant += .57;
   // A sphere around the eye wastes most of its volume behind the viewer.
   // Move it along the optical axis until it touches the cone's far rim and
   // (for a narrow view) the eye. Include the turn allowed between updates.
@@ -69,7 +98,9 @@ function gather(sources, eye, limit, camera) {
       const shift = offset.clone().applyMatrix3(new THREE.Matrix3().setFromMatrix4(inverse));
       temp.setFromMatrixScale(matrix);
       const scale = 1 / Math.max(.001, Math.min(temp.x, temp.y, temp.z));
-      for (const card of cards) {
+      const tree = new THREE.Vector3().setFromMatrixPosition(matrix);
+      const origin = tree.toArray().join();
+      for (const [index, card] of cards.entries()) {
         sphere.copy(card.boundingSphere).applyMatrix4(matrix);
         if (sphere.distanceToPoint(eye) > limit) continue;
         let distance = limit;
@@ -82,11 +113,16 @@ function gather(sources, eye, limit, camera) {
           if (planes.some(outside)) continue;
           distance = Math.min(distance, tri.closestPointToPoint(eye, temp).distanceTo(eye));
         }
-        if (distance < limit) candidates.push({ distance, card, mesh, i, focus, scale, shift, radius });
+        if (distance < limit) candidates.push({ distance, card, mesh, i, focus, scale, shift, radius, tree, origin, index });
       }
     }
   }
-  return candidates.sort((a, b) => a.distance - b.distance);
+  const rows = new Map();
+  return candidates.sort((a, b) => a.distance - b.distance).filter((hit) => {
+    if (!rows.has(hit.origin)) rows.set(hit.origin, rows.size);
+    hit.row = rows.get(hit.origin);
+    return hit.row < treeSlots && hit.index < 128;
+  });
 }
 
 // The center and guard band are in the card's coordinate system. A patch
@@ -113,9 +149,7 @@ function allocate(hits, medium, cache) {
   const capacity = medium ? 24 : 36;
   const budget = medium ? 192000 : 336000;
   const minimum = medium ? .56 : .73;
-  let range = medium ? 1.55 : 2.08;
-  for (;;) {
-    range = Math.max(minimum, range);
+  function fit(range) {
     const patches = [];
     const available = new Set(cache);
     let triangles = 0;
@@ -132,8 +166,56 @@ function allocate(hits, medium, cache) {
       available.add(entry);
       triangles += entry.cost;
     }
-    if (!backup || range <= minimum) return { patches, range, backup };
-    range -= .21;
+    return { patches, range, backup };
+  }
+  // A 21 cm step in the limit can exchange an entire branch at once.
+  // Five bisections keep changes below a blade length with fixed CPU work.
+  let high = fit(medium ? 1.55 : 2.08);
+  if (!high.backup) return high;
+  let low = fit(minimum);
+  if (low.backup) return low;
+  for (let i = 0; i < 5; i += 1) {
+    const next = fit((low.range + high.range) * .5);
+    if (next.backup) high = next;
+    else low = next;
+  }
+  return low;
+}
+
+// The second shell is light enough to reuse complete branching fans.
+// At saturation let its outer edge follow the first omitted fan, keeping
+// the high-resolution shell intact even if the next tree is very dense.
+function middle(hits, medium, shared) {
+  const far = medium ? 3.6 : 5.2;
+  const capacity = medium ? 80 : 128;
+  const budget = medium ? 56000 : 96000;
+  const patches = [];
+  let triangles = 0;
+  for (const hit of hits) {
+    const { card, mesh } = hit;
+    const { map } = mesh.material;
+    let entry = shared.get(card);
+    if (!entry || entry.map !== map) {
+      entry = { card, map, mid: true, cost: midCost(map, card) };
+      shared.set(card, entry);
+    }
+    if (!entry.cost) continue;
+    if (patches.length >= capacity || triangles + entry.cost > budget) {
+      return { patches, range: Math.min(far, Math.max(.94, hit.distance - .10)) };
+    }
+    patches.push({ hit, entry });
+    triangles += entry.cost;
+  }
+  return { patches, range: patches.length ? far : 0 };
+}
+
+function mark(patches, mid) {
+  for (const { hit: { mesh, tree, row, index } } of patches) {
+    const { trees, masks, count } = leafCoverage(mesh.material);
+    count.value = Math.max(count.value, row + 1);
+    tree.toArray(trees.value, row * 4);
+    trees.value[row * 4 + 3] = 1;
+    masks.value[row * 8 + (mid ? 4 : 0) + (index >> 5)] |= 1 << (index & 31);
   }
 }
 
@@ -141,6 +223,7 @@ export function nearLeaves(scene, wind) {
   const sources = scene.children.filter((m) => m.isInstancedMesh && grids.has(m.geometry)
     && hasPattern(m.material.map)).map((mesh) => ({ mesh, cards: grids.get(mesh.geometry) }));
   if (wind) for (const { mesh } of sources) clocks.set(mesh.material, wind);
+  const materials = new Set(sources.map(({ mesh }) => mesh.material));
   const cache = new Set();
   const pool = [];
   const previous = new THREE.Vector3();
@@ -164,16 +247,35 @@ export function nearLeaves(scene, wind) {
     for (const layer of pool) layer.visible = false;
     const medium = quality === 50;
     const hits = quality >= 50 && eye.y < 85
-      ? gather(sources, eye, medium ? 1.7 : 2.23, camera) : [];
-    const { patches, range, backup } = allocate(hits, medium, cache);
-    for (const { mesh } of sources) {
-      leafRange(mesh.material).value = patches.length ? range : 0;
-      leafBackup(mesh.material).value = backup;
+      ? gather(sources, eye, medium ? 3.75 : 5.35, camera) : [];
+    const nearCache = [];
+    const midCache = new Map();
+    for (const entry of cache) {
+      if (entry.mid) midCache.set(entry.card, entry);
+      else nearCache.push(entry);
     }
-    patches.forEach(({ hit, entry }, j) => {
+    const { patches, range, backup } = allocate(hits, medium, nearCache);
+    const mid = middle(hits, medium, midCache);
+    for (const material of materials) {
+      leafRange(material).value = patches.length ? range : 0;
+      leafBackup(material).value = backup;
+      const state = leafCoverage(material);
+      state.count.value = 0;
+      state.trees.value.fill(0);
+      state.masks.value.fill(0);
+      state.range.value = mid.range;
+    }
+    mark(patches, false);
+    mark(mid.patches, true);
+    const active = patches.concat(mid.patches);
+    active.forEach(({ hit, entry }, j) => {
       const { mesh, i } = hit;
       if (!entry.geometry) {
-        entry.geometry = unfold(entry.map, entry.card, entry.focus, entry.radius);
+        if (entry.mid) {
+          entry.geometry = unfoldMid(entry.map, entry.card);
+          const fans = new Uint8Array(entry.geometry.attributes.position.count).fill(hit.index + 1);
+          entry.geometry.setAttribute('leafFan', new THREE.BufferAttribute(fans, 1));
+        } else entry.geometry = unfold(entry.map, entry.card, entry.focus, entry.radius);
         cachedTriangles += entry.cost;
       }
       const { geometry } = entry;
@@ -181,13 +283,13 @@ export function nearLeaves(scene, wind) {
       cache.add(entry);
       if (!pool[j]) {
         const layer = new THREE.InstancedMesh(geometry, mesh.material, 1);
-        layer.name = 'Unfolded leaves';
         layer.receiveShadow = true;
         layer.matrixAutoUpdate = false;
         scene.add(layer);
         pool.push(layer);
       }
       const layer = pool[j];
+      layer.name = entry.mid ? 'Mid canopy' : 'Unfolded leaves';
       layer.geometry = geometry;
       layer.material = mesh.material;
       mesh.getMatrixAt(i, matrix);
@@ -202,10 +304,10 @@ export function nearLeaves(scene, wind) {
     });
     // Do not let invisible slots keep evicted CPU buffers alive. Lowering
     // texture detail releases the extra GPU buffers as well as the draw.
-    for (let i = patches.length; i < pool.length; i += 1) {
+    for (let i = active.length; i < pool.length; i += 1) {
       pool[i].geometry = sources[0].mesh.geometry;
     }
-    while (cache.size && (quality < 50 || cache.size > 48 || cachedTriangles > 495000)) {
+    while (cache.size && (quality < 50 || cache.size > 196 || cachedTriangles > 595000)) {
       const first = cache.values().next().value;
       cachedTriangles -= first.cost;
       first.geometry.dispose();
