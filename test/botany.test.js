@@ -84,6 +84,24 @@ test('近遠樹冠與枝條索引有效、法線為單位向量，遠景沿用�
   }));
 });
 
+test('Grove leaf clusters grow at the actual woody tips after trunk rescaling', () => {
+  const point = new THREE.Vector3();
+  for (let i = 0; i < draws.length; i += 2) {
+    const { geometry, matrix } = draws[i];
+    const crown = draws[i + 1];
+    if (crown.material.name !== 'grove') continue;
+    const { tips } = geometry.userData;
+    assert.equal(tips.length, 32);
+    const scale = new THREE.Vector3(...crown.matrix.slice(6));
+    tips.forEach(([x, y, z], j) => {
+      const anchor = new THREE.Vector3(x * matrix[6] / .038,
+        (y - .286) * matrix[7] / .58 + matrix[1], z * matrix[8] / .038);
+      point.fromBufferAttribute(crown.geometry.attributes.position, j * 18 + 4).multiply(scale);
+      assert.ok(point.distanceTo(anchor) < 1e-5);
+    });
+  }
+});
+
 test('彎曲枝幹的樹皮接縫共用位置、法線及等價的環繞座標', () => {
   const geo = limb([[0, 0, 0], [0.16, 0.42, 0.17], [0.72, 0.61, 0.18]],
     [0.125, 0.069, 0.032], 9);

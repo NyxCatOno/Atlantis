@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { seeded } from './builder.js';
-import { leafIrradiance } from './botany.js';
+import { bark, leafIrradiance } from './botany.js';
 import { airPerspective } from './countryside.js';
 
 const tau = Math.PI * 2;
@@ -74,7 +74,8 @@ function branches(kind) {
     // 逐漸收束外枝，樹梢和側邊免被圖集方框裁成直線。
     const distance = Math.hypot(p.x, p.z);
     const scale = distance > .67 ? (.67 + .307 * Math.tanh((distance - .67) / .36)) / distance : 1;
-    const top = p.y < .828 ? p.y : .828 + .163 * Math.tanh((p.y - .828) / .19);
+    let top = p.y < .828 ? p.y : .828 + .163 * Math.tanh((p.y - .828) / .19);
+    if (light > 0 && top < .238) top = .238 + .116 * Math.tanh((top - .238) / .116);
     points.push(p.x * scale, top, p.z * scale);
     normals.push(n.x, n.y, n.z);
     uv.push(u, v);
@@ -85,39 +86,46 @@ function branches(kind) {
     const right = new Vector3(1, 0, 0).cross(along).normalize();
     const side = right.clone().cross(along).normalize();
     const start = points.length / 3;
-    for (let i = 0; i < count; i += 1) {
+    for (let i = 0; i <= count; i += 1) {
       const phase = tau * i / count;
       const n = right.clone().multiplyScalar(Math.sin(phase)).addScaledVector(side, Math.cos(phase));
       const t = n.clone();
       t.y *= upright ? .18 : .39;
       add(a.clone().addScaledVector(t, w), n, i / count, 0, -1);
       add(b.clone().addScaledVector(t, tip), n, i / count, 1, -1);
+      if (i === count) break;
       const index = start + 2 * i;
-      const next = start + 2 * ((i + 1) % count);
+      const next = index + 2;
       indices.push(index, next, index + 1, next, next + 1, index + 1);
     }
   };
+  // Four faces share an exposed growing tip. The outer twigs curl back
+  // towards the branch instead of intersecting through the same point.
   const plume = (centre, angle, radius, rise) => {
-    const horizontal = new Vector3(Math.cos(angle), 0, Math.sin(angle));
-    const out = up.clone().multiplyScalar(Math.sin(rise))
-      .addScaledVector(new Vector3(-horizontal.z, 0, horizontal.x), Math.cos(rise));
-    const vertical = horizontal.clone().cross(out).normalize();
+    const out = new Vector3(Math.cos(angle) * Math.cos(rise), Math.sin(rise),
+      Math.sin(angle) * Math.cos(rise));
+    const horizontal = up.clone().cross(out).normalize().applyAxisAngle(out, rnd() * 1.63);
+    const vertical = out.clone().cross(horizontal);
     const start = points.length / 3;
     const tile = Math.floor(rnd() * 4);
-    const shade = (.79 + rnd() * .22) * (.67 + .46 * centre.y);
-    for (let i = 0; i < 4; i += 1) {
-      const dx = i % 2;
-      const dy = Math.floor(i / 2);
-      const ray = horizontal.clone().multiplyScalar((dx - .5) * 2)
-        .addScaledVector(vertical, (dy - .5) * 2);
-      const n = new Vector3(centre.x, (centre.y - .48) * 3, centre.z)
-        .addScaledVector(ray, .44).addScaledVector(out, .13).normalize();
-      ray.y *= upright ? .235 : .41;
+    const shade = (.78 + rnd() * .26) * (.64 + .52 * centre.y);
+    const curl = .22 + rnd() * .21;
+    for (let i = 0; i < 5; i += 1) {
+      const dx = i === 4 ? .5 : i % 2;
+      const dy = i === 4 ? .5 : Math.floor(i / 2);
+      const ray = horizontal.clone().multiplyScalar((dx - .5) * 2.23)
+        .addScaledVector(vertical, (dy - .5) * 2.16);
+      const n = new Vector3(centre.x, (centre.y - .48) * 2.2, centre.z)
+        .addScaledVector(ray, .58).addScaledVector(out, .39).normalize();
+      ray.addScaledVector(out, i === 4 ? curl * .49 : -.55 * curl + .13 * (rnd() - .5));
+      ray.y *= upright ? .236 : .391;
       const p = centre.clone().addScaledVector(ray, radius);
-      const skylight = shade * (.97 + .47 * ray.y + .09 * Math.cos(angle + i));
+      const skylight = shade * ((i === 4 ? 1.12 : .83) + .56 * ray.y + .12 * n.y);
       add(p, n, (tile % 2 + dx) / 2, (Math.floor(tile / 2) + dy) / 2, skylight);
     }
-    indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3);
+    const tip = start + 4;
+    indices.push(start, start + 1, tip, start + 1, start + 3, tip,
+      start + 3, start + 2, tip, start + 2, start, tip);
   };
 
   const trunk = new Vector3((rnd() - .5) * .094, umbrella ? .33 : upright ? .14 : .22, .031);
@@ -140,18 +148,24 @@ function branches(kind) {
       + .047 * Math.sin(angle + kind);
     const end = new Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
     const mid = footpoint.clone().lerp(end, .55);
-    mid.y -= upright ? .025 : .049;
+    const crook = (rnd() - .5) * (upright ? .087 : .209);
+    mid.x -= Math.sin(angle) * crook;
+    mid.z += Math.cos(angle) * crook;
+    mid.y -= (upright ? .025 : .049) + .18 * crook;
     limb(footpoint, mid, girth * .6, girth * .35);
     limb(mid, end, girth * .35, girth * .14, 3);
-    const size = upright ? .54 - .37 * t : .263 + .198 * rnd();
+    const size = upright ? .54 - .37 * t : .302 + .144 * rnd();
     for (let j = 0; j < 7; j += 1) {
       const bearing = j * 2.4 + angle;
-      const fork = end.clone().add(new Vector3(Math.cos(bearing) * size * .48,
-        (rnd() - .39) * size * .37, Math.sin(bearing) * size * .48));
+      const fork = end.clone().lerp(mid, j % 2 ? .48 : .06);
+      const reach = size * (j % 2 ? .27 : .59);
+      fork.x += Math.cos(bearing) * reach;
+      fork.y += (rnd() - .31) * size * (upright ? .22 : .39);
+      fork.z += Math.sin(bearing) * reach;
       if (!upright && j % 2 === 0) limb(mid, fork, girth * .27, .006, 3);
-      const w = size * (.48 + rnd() * .50);
-      plume(fork, bearing, w, rnd() * .91);
-      plume(fork, bearing + 1.32, w * .79, .91 + rnd() * .57);
+      const w = size * (.54 + rnd() * .44);
+      const tilt = j % 2 ? -.76 + 1.27 * rnd() : .15 + 1.38 * rnd();
+      plume(fork, bearing + .41 * Math.sin(i * 2.34 + j), w, tilt);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -183,25 +197,39 @@ function material() {
     side: THREE.DoubleSide, alphaTest: .41, map: leafMap,
   });
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.barkScan = { value: bark.map };
     const vary = 'varying vec3 vHill; varying vec2 vBranch;\n';
     shader.vertexShader = vary + 'attribute float light;\n' + treeBlend
       + shader.vertexShader.replace('#include <begin_vertex>', `
         #include <begin_vertex>
-        vHill = (instanceMatrix * vec4(position,1.)).xyz;
         float h = length(instanceMatrix[1].xyz);
         vec3 centre = instanceMatrix[3].xyz + vec3(0.,.61*h,0.);
         vBranch = vec2(light,nearTree(centre,h));
+        // A single growth field bends both wood and leaves. Taper it out
+        // before the transition to the projected views of the same tree.
+        vec2 drift = fract(centre.xz * vec2(.231,.1387) + centre.zx * .0657) - .5;
+        float growth = smoothstep(.12,.84,position.y) * smoothstep(.79,1.,vBranch.y);
+        float exposure = dot(position.xz,drift);
+        transformed.xz += growth * (drift * .31 + position.xz * exposure * .28);
+        transformed.y += growth * exposure * .143;
+        vHill = (instanceMatrix * vec4(transformed,1.)).xyz;
+        if (light < 0.) vMapUv.y += dot(drift,vec2(.36,.63));
       `);
-    shader.fragmentShader = vary + shader.fragmentShader.replace('#include <map_fragment>', `
+    shader.fragmentShader = vary + 'uniform sampler2D barkScan;\n'
+      + shader.fragmentShader.replace('#include <map_fragment>', `
       ${stipple}
       if (fleck >= vBranch.y) discard;
-      vec4 sprig = texture2D(map,vMapUv,-.49);
       bool wood = vBranch.x < 0.;
-      diffuseColor.a *= wood ? 1. : sprig.a;
-      vec3 relief = sprig.rgb / max(.1,sprig.a);
-      float bark = fract(sin(floor(vMapUv.x*51.)*.71)*41.);
-      diffuseColor.rgb = wood ? vec3(.106,.062,.03)*(.56+bark*.54)
-        : diffuseColor.rgb * (.23+relief.b*1.47) * vBranch.x;
+      vec3 relief = vec3(0.);
+      if (wood) {
+        vec3 grain = texture2D(barkScan,vMapUv).rgb;
+        diffuseColor.rgb = grain * vec3(.52,.42,.33) + vec3(.029,.02,.012);
+      } else {
+        vec4 sprig = texture2D(map,vMapUv,-.49);
+        diffuseColor.a *= sprig.a;
+        relief = sprig.rgb / max(.1,sprig.a);
+        diffuseColor.rgb *= (.28+relief.b*1.33) * vBranch.x;
+      }
     `).replace('#include <normal_fragment_begin>', `
       #include <normal_fragment_begin>
       if (!wood) {
@@ -216,7 +244,7 @@ function material() {
           * vec3(.135,.103,.045)*glow*relief.b;
       #endif
       ${leafIrradiance}
-      outgoingLight += diffuseColor.rgb * (wood ? .063 : .166) * leafLight;
+      outgoingLight += diffuseColor.rgb * (wood ? .184 : .166) * leafLight;
       #include <opaque_fragment>
     `).replace('#include <fog_fragment>', airPerspective);
   };

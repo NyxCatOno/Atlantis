@@ -29,12 +29,14 @@ Board again to draw a new schedule. Rewinding preserves the current voyage, so y
 
 ## Find a view
 
-Select the place name in the lower left and search by number or name. The 172 viewpoints have Ancient Greek names and English subtitles.
+Select the place name in the lower left and search by number or name. The 173 viewpoints have Ancient Greek names and English subtitles.
 
 | View | What to look for |
 | --- | --- |
 | 9 | The three rings from above |
+| 51 | Worn flagstones and glazed pottery along the market lane |
 | 69 | The temple interior and its evening lamps |
+| 96 | A residential side street with shaded doorways and planted jars |
 | 104 | The city, canal and coastline |
 | 159 | The voyage from the outer harbor |
 | 163 | The helmsman at the steering oar |
@@ -44,6 +46,7 @@ Select the place name in the lower left and search by number or name. The 172 vi
 | 170 | Passing sails at the sea gate |
 | 171 | Departures spreading out beyond the breakwaters |
 | 172 | Walkers on both canal banks and stevedores on the lower wharves |
+| 173 | A stone well, a wooden pail and a bench under a tree |
 
 ![The two raised canal paths in the morning](art/canal/banks.jpg)
 

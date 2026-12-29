@@ -229,13 +229,14 @@ export function rootFlare(radius, stemHeight, count) {
 // 遠處用同一樹形的簡化版，以免極細枝條在高空形成閃點。
 export function branchingTree(seed) {
   const woodwork = rootFlare(0.045, 0.144, 6);
+  const tips = [];
   const bend = seed * .028;
   const fork = [bend, .243, -.012];
   const crook = [-bend * .61, .391, .033];
   const center = [[0, -.013, 0], [0, .026, 0], [.011, .129, .009],
     fork, crook, [0.025, 0.548, 0], [-0.02, 0.794, 0]];
   const radii = [0.058, 0.044, 0.034, 0.035, 0.026, 0.017, 0.003];
-  woodwork.push(limb(center, radii, 27, 0.14));
+  woodwork.push(limb(center, radii, 25, 0.14));
   const profile = [0, 2, 3, 5, 6];
   const far = [limb(profile.map((i) => center[i]), profile.map((i) => radii[i]), 5, .02)];
   for (let j = 0; j < 9; j += 1) {
@@ -255,21 +256,33 @@ export function branchingTree(seed) {
     const taper = .81 + Math.sin(3.7 * a) * .24;
     if (j < 3) far.push(limb([start, elbow, joint, [x * span * .82, y + .156, z * span * .82]],
       [.021, .014, .009, .002], 3, .02));
-    woodwork.push(limb([foot, shoulder, elbow, joint, [x * span, y, z * span]],
+    const end = [x * span, y, z * span];
+    tips.push(end);
+    woodwork.push(limb([foot, shoulder, elbow, joint, end],
       [0.021, 0.022, 0.013, 0.007, 0.001].map((r) => r * taper), 8));
     for (let s = -1; s <= 1; s += 2) {
       const lean = s * (.086 + .034 * warp);
       const knee = [x * .206 + z * lean, y + .053 * warp * s, z * .206 - x * lean];
-      woodwork.push(limb([joint, knee,
-        [x * .237 + s * z * .14, y + .112, z * .237 - s * x * .14]],
-      [.007, .0043, .001], 4));
+      const forkTip = [x * .237 + s * z * .14, y + .112, z * .237 - s * x * .14];
+      tips.push(forkTip);
+      woodwork.push(limb([joint, knee, forkTip], [.007, .0043, .001], 4));
     }
+  }
+  // Fill the top with a few upward forks, leaving gaps between scaffold limbs.
+  for (let j = 0; j < 5; j += 1) {
+    const a = j * 2.4 + seed;
+    const reach = .178 - .025 * j;
+    const end = [Math.sin(a) * reach, .805 + j * .039, Math.cos(a) * reach];
+    const joint = [end[0] * .66, .709 + .037 * j, end[2] * .59];
+    tips.push(end);
+    woodwork.push(limb([center[j < 3 ? 5 : 6], joint, end], [.008, .005, .001], 3));
   }
   // 把樹幹中心及尺寸轉回原本圓柱碰撞範圍，保留沿街步道。
   const shape = mergeGeometries(woodwork);
   shape.translate(0, -0.286, 0);
   shape.scale(1 / 0.038, 1 / 0.58, 1 / 0.038);
   const trunk = new THREE.CylinderGeometry();
+  trunk.userData.tips = tips;
   trunk.clearGroups();
   trunk.setIndex(shape.index);
   Object.entries(shape.attributes).forEach(([key, attr]) => trunk.setAttribute(key, attr));

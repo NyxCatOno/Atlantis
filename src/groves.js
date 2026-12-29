@@ -35,7 +35,7 @@ function leaves(random) {
         const yaw = random(-0.41, 0.41);
         if (draw && i % 3 !== 2) {
           pen.fillStyle = `rgb(${(97 - 38 * yaw) * light},${133 * light},${(62 + 45 * yaw) * light})`;
-          blade(pen, width, height, yaw, 'grove');
+          blade(pen, width * .79, height * .88, yaw, 'grove');
         }
       }
       pen.restore();
@@ -57,50 +57,51 @@ function leaves(random) {
   return sprayMap(pen, size, 'grove');
 }
 
-// 每條主枝各有朝天與朝外的兩束嫩枝。長短依採光面起伏，保留側面與下方的空隙。
-function crowns(random) {
+// Each woody fork carries a branching fan and a higher, off-centre flush.
+// Use the existing planting RNG sequence so changes here never move other trees.
+function crowns(random, tips) {
   const sprays = [];
-  for (let layer = 0; layer < 4; layer += 1) {
-    const t = layer / 3;
-    const spread = .242 * (1 - .54 * t * t);
-    for (let leaf = 0; leaf < 8; leaf += 1) {
-      const bearing = (leaf + layer * .38) * Math.PI / 4;
-      const base = .525 + .342 * t + random(-.092, .085);
-      const width = random(.268, .438);
-      const height = random(.263, .424);
-      const tilt = random(-.47, .59);
-      const variation = Array.from({ length: 4 }, () => random(0.75, 1.19));
-      for (let tip = 0; tip < 2; tip += 1) {
-        const y = base + tip * 0.051;
-        const angle = bearing + tilt * 0.42 + tip * 0.39;
-        const x = Math.sin(angle);
-        const z = Math.cos(angle);
-        const reach = spread * (0.74 + tilt * 0.25 + 0.31 * tip + 0.22 * variation[2]);
-        const sprig = new THREE.PlaneGeometry(width, height, 2, 2);
-        const { position, uv, normal } = sprig.attributes;
-        const tint = [];
-        for (let k = 0; k < position.count; k += 1) {
-          const u = uv.getX(k) - 0.5;
-          const v = uv.getY(k) - 0.5;
-          const sag = .036 * Math.sin(leaf * 1.76 + k * 2.315 + layer);
-          position.setZ(k, .044 - .244 * (u * u + v * v) + sag);
-        }
-        sprig.rotateZ(tilt * 1.52 + tip * 0.92);
-        sprig.rotateX(-t * .71 + tilt - (1 - tip) * .78 + .19 * Math.sin(leaf * 4));
-        sprig.rotateY(angle + 0.61 * tip);
-        sprig.translate(x * reach + tilt * 0.046, y, z * reach + t * 0.043);
-        for (let k = 0; k < position.count; k += 1) {
-          const p = new THREE.Vector3().fromBufferAttribute(position, k);
-          const n = new THREE.Vector3(p.x, p.y - 0.47, p.z).normalize();
-          normal.setXYZ(k, n.x, n.y, n.z);
-          const light = variation[k % 4] * (.71 + .29 * t + .14 * tip);
-          tint.push(light, light, light * variation[0]);
-        }
-        sprig.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
-        sprays.push(sprig);
+  const p = new THREE.Vector3();
+  tips.forEach(([x, y, z], index) => {
+    const angle = Math.atan2(x, z);
+    const sway = random(-.092, .085);
+    const width = random(.301, .485);
+    const height = random(.312, .452);
+    const tilt = random(-.47, .59);
+    const variation = Array.from({ length: 4 }, () => random(.75, 1.19));
+    for (let tip = 0; tip < 2; tip += 1) {
+      const bearing = angle + tilt + tip * (index % 2 ? .92 : -.92);
+      const sprig = new THREE.PlaneGeometry(width, height, 2, 2);
+      const { position, uv, normal } = sprig.attributes;
+      const tint = [];
+      for (let k = 0; k < position.count; k += 1) {
+        const u = uv.getX(k) - .5;
+        const v = uv.getY(k) - .5;
+        const sag = Math.sin(index * 1.76 + k * 2.315 + tip) * .041;
+        const depth = -.48 * u * u - .27 * v * v + (k === 4 ? 0 : sag) + v * sway;
+        position.setXYZ(k, u * width * variation[0] + v * sway,
+          v * height * variation[1] + u * tilt * .12, width * depth);
       }
+      sprig.rotateZ(tilt * 1.24 + tip * .73);
+      sprig.rotateX(-.24 - tip * .84 + .49 * tilt);
+      sprig.rotateY(bearing);
+      sprig.translate(x + tip * .073 * Math.sin(bearing), y + tip * (.094 + sway * .48),
+        z + tip * .073 * Math.cos(bearing));
+      for (let k = 0; k < position.count; k += 1) {
+        p.fromBufferAttribute(position, k);
+        const n = new THREE.Vector3(p.x, p.y - .54, p.z);
+        n.x += (p.x - x) * .78;
+        n.y += (p.y - y) * .82;
+        n.z += (p.z - z) * .78;
+        n.normalize();
+        normal.setXYZ(k, n.x, n.y, n.z);
+        const light = variation[k % 4] * (.64 + .32 * y + .09 * tip + .11 * n.y);
+        tint.push(light, light, light * variation[0]);
+      }
+      sprig.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+      sprays.push(sprig);
     }
-  }
+  });
   return canopy(sprays, 'grove');
 }
 
@@ -110,7 +111,7 @@ export default function groves(b, random) {
   });
   leafLight(leaf);
   const trunks = [branchingTree(-1), branchingTree(1)];
-  const trees = [crowns(random), crowns(random)];
+  const trees = trunks.map(({ userData }) => crowns(random, userData.tips));
   return (x, z, size) => {
     const w = size * random(0.97, 1.51);
     const variety = Number(random(0, 1) > .5);
@@ -118,7 +119,8 @@ export default function groves(b, random) {
     // 小樹分枝跟著冠徑縮短，避免細枝穿出樹冠或探入走道。
     const radius = Math.min(0.38, 0.033 * w);
     b.add(bark, trunks[variety], x, size * .286, z, yaw, 0, 0, radius, size * .58, radius);
-    const height = size * (1.08 + 0.172 * Math.sin(31 * yaw));
-    b.add(leaf, trees[variety], x, 0, z, yaw, 0, 0, w, height, w * (0.91 + 0.19 * Math.sin(yaw)));
+    // Undo the collision cylinder scaling applied by branchingTree.
+    const spread = radius / .038;
+    b.add(leaf, trees[variety], x, 0, z, yaw, 0, 0, spread, size, spread);
   };
 }

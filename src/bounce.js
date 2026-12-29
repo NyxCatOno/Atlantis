@@ -1,5 +1,5 @@
-// 一次漫反射。以當幀 HDR 畫面作光源，將深度還原成相機空間座標。
-// 拒絕同平面、遠景和投影邊界，避免把天空或遠處的亮牆灑到近景。
+// At one third resolution, integrate diffuse returns from visible surfaces.
+// Work in linear HDR, before bloom, exposure, and tone mapping.
 export const gather = `
 uniform sampler2D image;
 uniform sampler2D surfaceDepth;
@@ -17,53 +17,76 @@ void main() {
   vec3 n = cross(dFdx(p),dFdy(p));
   vec3 normal = n*inversesqrt(max(1e-21,dot(n,n)));
   float depth = length(p);
-  float reach = mix(3.9,17.,smoothstep(22.,103.,depth));
+  float reach = mix(4.6,17.,smoothstep(19.,103.,depth));
   if (depth>166. || depth<.08) {
     gl_FragColor = vec4(0.,0.,0.,200.);
     return;
   }
-  vec2 limit = min(vec2(.18), .5*reach/(-p.z*vec2(projectionInv[0][0],projectionInv[1][1])));
-  float seed = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))) + shift);
+  vec2 lens = vec2(projectionInv[0][0],projectionInv[1][1]);
+  vec2 stepUV = 1./vec2(textureSize(surfaceDepth,0));
+  // Limit the projected radius in pixels, keeping the footprint round on
+  // wide screens. Nearby corners need more samples than the far arcades.
+  vec2 limit = .5 * min(.46*lens.y,reach/-p.z)/lens;
+  float seed = fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+shift);
   float phase = seed*6.283185;
   vec2 dir = vec2(cos(phase),sin(phase));
   vec3 light = vec3(0.);
   for (int i=0; i<20; ++i) {
     dir = mat2(-.737369,.67549,-.67549,-.737369)*dir;
-    float radius = (float(i)+.67+.28*seed)/20.;
-    vec2 at = vUv + limit*dir*radius*(.3+.7*radius);
+    float radius = (float(i)+.47+.48*seed)/20.;
+    vec2 at = vUv + limit*dir*radius*(.38+.62*radius);
+    float edge = min(min(at.x,at.y),min(1.-at.x,1.-at.y));
+    if (edge <= 0.) continue;
     vec3 q = viewPoint(at);
-    vec3 delta = q - p;
+    vec3 delta = q-p;
     float len2 = dot(delta,delta);
-    vec3 incoming = delta * inversesqrt(max(len2,.00001));
-    float facing = max(0.,dot(normal,incoming)-.065);
-    float footprint = min(at.x,min(at.y,min(1.-at.x,1.-at.y)));
-    float falloff = 1.-smoothstep(.05,1.,len2/(reach*reach));
-    float weight = facing*falloff*smoothstep(0.,.027,footprint);
-    // Suppress rays crossing an object in front of both endpoints.
+    float facing = dot(normal,delta)*inversesqrt(max(.00001,len2));
+    if (facing <= .048 || len2 > reach*reach) continue;
+    // Estimate the emitter's facing in the plane containing both camera
+    // rays. The underside of a lintel must not be lit by its own upper face.
+    vec3 inward = viewPoint(at - dir*stepUV*1.65) - q;
+    vec3 sourceN = cross(cross(inward,q),inward);
+    sourceN *= -inversesqrt(max(1.e-21,dot(sourceN,sourceN)));
+    float emit = max(0.,dot(sourceN,-delta)*inversesqrt(max(.00001,len2)));
+    float weight = (facing-.048)*(.19+.81*emit)*(1.-smoothstep(.018,1.,len2/(reach*reach)));
+    // Reject a point hidden by the nearer edge of a door, pillar or pot.
     float mid = viewPoint((vUv+at)*.5).z;
     float intercept = mid - 2.*p.z*q.z/(p.z+q.z);
-    weight *= 1.-smoothstep(.06,.25,intercept/(.7+sqrt(len2)));
-    vec3 sampleColor = clamp(texture2D(image,at).rgb,0.,1.8);
-    light += weight*sampleColor;
+    weight *= 1.-smoothstep(.044,.17,intercept/(.42+sqrt(len2)));
+    vec3 source = max(texture2D(image,at).rgb,vec3(0.));
+    // Limit highlights with one scalar, keeping the hue of a hot oil lamp.
+    float peak = max(source.r,max(source.g,source.b));
+    light += (source/(1.+.28*peak))*weight*smoothstep(0.,.026,edge);
   }
   float blend = (1.-smoothstep(91.,164.,depth))*(1.-smoothstep(67.,119.,height));
   gl_FragColor = vec4(light*(blend/20.),depth);
 }`;
 
 export const resolve = `
-  vec3 bounce = vec3(0.);
-  float total = .004;
-  for (int i=-1; i<=1; ++i) {
-    for(int j=-1; j<=1; ++j) {
-      vec2 uv = vUv + vec2(i,j)*texel*1.17;
-      vec4 sampleGI = texture2D(irradiance,uv);
-      float dz = abs(dist-sampleGI.w)/(.046 + dist*.031);
-      float weight = 1./((1.+dz*dz)*(1.+float(i*i+j*j)*.64));
-      total += weight;
-      bounce += sampleGI.rgb*weight;
+  // Filter irradiance and depth as a pair. Interpolating depth first creates
+  // bright seams where a dark column crosses a sunlit wall.
+  vec2 slope = clamp(vec2(dFdx(dist),dFdy(dist)),vec2(-.08),vec2(.08));
+  if (dist < 166.) {
+    vec3 bounce = vec3(0.);
+    float total = .002;
+    vec2 grid = vUv/texel-.5;
+    ivec2 center = ivec2(round(grid));
+    ivec2 last = textureSize(irradiance,0)-1;
+    vec2 cells = texel*vec2(textureSize(surfaceDepth,0));
+    for (int i=-1; i<=1; ++i) {
+      for (int j=-1; j<=1; ++j) {
+        ivec2 cell = clamp(center+ivec2(i,j),ivec2(0),last);
+        vec4 sampleGI = texelFetch(irradiance,cell,0);
+        vec2 offset = vec2(cell)-grid;
+        float dz = (dist + dot(offset*cells,slope)-sampleGI.w)/(.027 + dist*.016);
+        float weight = 1./((1.+dz*dz)*(1.+dot(offset,offset)*.72));
+        total += weight;
+        bounce += sampleGI.rgb*weight;
+      }
     }
+    float luma = dot(base,vec3(.21,.72,.07));
+    vec3 albedo = clamp(sqrt(max(base,vec3(0.)))*1.81,vec3(.086),vec3(.94));
+    vec3 spill = min(bounce/total,vec3(.34)) * albedo;
+    base += spill*(1.58-.98*smoothstep(.02,.52,luma));
   }
-  vec3 albedo = min(vec3(.98),sqrt(max(base,vec3(0.)))*1.54);
-  vec3 spill = min(bounce/total,vec3(.33)) * albedo;
-  base += .72*spill * (1. - .85*smoothstep(.14,.54,dot(base,vec3(.21,.72,.07))));
 `;

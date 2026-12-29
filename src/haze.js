@@ -21,6 +21,8 @@ uniform mat4 sunSpace;
 uniform mat4 viewToWorld;
 uniform mat4 projectionInv;
 uniform vec3 sunDir;
+uniform float sunlight;
+uniform float night;
 uniform float shift;
 varying vec2 vUv;
 void main() {
@@ -40,13 +42,19 @@ void main() {
   float lamps = 0.;
   float entrance = 0.;
   bool sacred = abs(eye.z+21.)<57. && abs(eye.x)<33. && eye.y>49. && eye.y<71.;
+  if (sunlight<=.001 && !sacred) {
+    gl_FragColor = vec4(0., min(lengthToSurface,200.),0.,0.);
+    return;
+  }
   for(int i=0;i<24;i++) {
     float t = (float(i)+rand)/24.;
     vec3 pt = origin + march*t;
-    float shadowDepth = unpackRGBAToDepth(texture2D(sunDepth,pt.xy));
-    float visible = step(pt.z-.000004,shadowDepth);
-    float attenuation = 1. - smoothstep(40.,123.,span*t);
-    sum += visible * attenuation;
+    if (sunlight>.001) {
+      float shadowDepth = unpackRGBAToDepth(texture2D(sunDepth,pt.xy));
+      float visible = step(pt.z-.000004,shadowDepth);
+      float attenuation = 1. - smoothstep(40.,123.,span*t);
+      sum += visible * attenuation;
+    }
     if (sacred) {
       // 依相機至場景深度積分。兩列燈的光暈遇到前方雕像、祭器和柱身便停止。
       vec3 p = eye+dir*(span*t);
@@ -64,7 +72,8 @@ void main() {
     }
   }
   float radiance = phase*span*sum/24.;
-  gl_FragColor = vec4(radiance, min(lengthToSurface,200.),entrance*span/24.,lamps*span/24.);
+  gl_FragColor = vec4(radiance,min(lengthToSurface,200.),
+    entrance*span*(1.-night)/24.,lamps*span*night/24.);
 }
 `;
 
@@ -99,19 +108,19 @@ void main() {
   }
   ${resolve}
   float integral = min(light/w,dist*2.);
-  float absorption = exp(-density*min(dist,90.)*.58);
+  float absorption = exp(-density*min(dist,90.)*.76);
   float longPath = smoothstep(8.,97.,dist);
   vec3 scattered = mix(sunColor,sunColor*vec3(.61,.83,1.22),.72*longPath);
-  vec3 color = base*absorption + scattered*integral*density;
+  vec3 color = base*absorption + scattered*(1.-exp(-integral*density));
   sacred /= w;
   color = mix(color, vec3(.79,.74,.66), min(.106,sacred.x*.00255));
-  color += vec3(.221,.084,.013)*sacred.y;
+  color += vec3(.189,.071,.012)*sacred.y;
   gl_FragColor = vec4(mix(texture2D(image,vUv).rgb,color,airMix),1.);
 }
 `;
 
 export default class Haze extends Pass {
-  constructor(source, sun, direction, camera, mobile) {
+  constructor(source, sun, direction, camera, mobile, nightLight) {
     super();
     this.source = source;
     this.sun = sun;
@@ -122,6 +131,7 @@ export default class Haze extends Pass {
     const shared = {
       surfaceDepth: { value: null },
       projectionInv: { value: camera.projectionMatrixInverse },
+      sunlight: { value: 1 },
     };
     this.gi = this.layer.clone();
     const shift = { value: 0 };
@@ -138,6 +148,7 @@ export default class Haze extends Pass {
         sunSpace: { value: sun.shadow.matrix },
         viewToWorld: { value: camera.matrixWorld },
         sunDir: { value: direction },
+        night: nightLight,
         shift,
       },
       depthWrite: false, depthTest: false,
@@ -173,7 +184,8 @@ export default class Haze extends Pass {
   render(renderer, output, input) {
     const rays = this.beams.material.uniforms;
     rays.surfaceDepth.value = this.source.beautyRenderTarget.depthTexture;
-    rays.sunDepth.value = this.sun.shadow.map.texture;
+    rays.sunDepth.value = this.sun.shadow.map?.texture || null;
+    rays.sunlight.value = rays.sunDepth.value ? this.lightStrength : 0;
     rays.shift.value = (rays.shift.value + .618034) % 1;
     renderer.setRenderTarget(this.layer);
     this.beams.render(renderer);

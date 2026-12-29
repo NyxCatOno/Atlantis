@@ -1,5 +1,6 @@
-import { sillWash } from './ashlar.js';
 import * as THREE from 'three';
+import { ashlarCourses, sillWash } from './ashlar.js';
+import { exposure, limework } from './limework.js';
 
 // 屋身沿用門窗繪圖的座標。石材、木紋與表面蝕痕以公尺取樣，避免隨窗格拉長。
 const maxOpenings = 18;
@@ -11,6 +12,7 @@ const varyings = `
 
 const wallVertex = `
   mat4 house = modelMatrix * instanceMatrix;
+  vSpray = sprayAt(house[3].xz,normalize(mat3(house)*normal));
   vec3 across = abs(normal.x) > .5 ? -normal.x * house[2].xyz
     : (normal.z < 0. ? -house[0].xyz : house[0].xyz);
   vec3 upWall = abs(normal.y) > .5 ? -normal.y * house[2].xyz : house[1].xyz;
@@ -87,10 +89,23 @@ const wallFragment = `
     vec3 finishN = wallN;
     finishN.xy += (textureGrad(normalMap, wallP * 1.62 + vWall.wz,
       wallDX * 1.62, wallDY * 1.62).xy - .5) * .66;
+    float detailRange = textureSize(lime,0).x>128 ? 67. : 24.;
+    float detail = (1.-smoothstep(detailRange*.42,detailRange,length(vViewPosition)));
+    if (detail>.001) {
+      float lot = fract(dot(cell,vec2(.743,.327))+dot(vWall.zw,vec2(4.72,7.91)));
+      vec4 history = limeHistory(q,extent.x+.174,door,wallP.y,lot,
+        vec3(limeGrain, wash,wet*.16+.19),wallAA);
+      vec2 slope = limeSlope(history,wallDX,wallDY);
+      float render = detail*(1.-frame)*(1.-footing);
+      finish = mix(finish,limeColor(finish,history,limeGrain),render);
+      finishN.xy += slope*render;
+      stone = mix(stone,max(stone*(1.-history.y),history.x),render);
+    }
     if (stone > .001) {
       vec2 blocks = wallP * .31 + vec2(vWall.z, .003);
-      vec3 masonry = textureGrad(wallStone, blocks, wallDX * .31, wallDY * .31).rgb;
-      vec3 masonryN = textureGrad(wallStoneNormal, blocks, wallDX * .31, wallDY * .31).xyz * 2. - 1.;
+      vec3 laid = laidStone(blocks, .31*(abs(wallDX)+abs(wallDY)));
+      vec3 masonry = textureGrad(wallStone, laid.xy, wallDX * .31, wallDY * .31).rgb * laid.z;
+      vec3 masonryN = textureGrad(wallStoneNormal, laid.xy, wallDX * .31, wallDY * .31).xyz * 2. - 1.;
       finish = mix(finish, masonry * vec3(.8,.7,.62) * (1. - .53 * damp), stone);
       finishN = mix(finishN, masonryN, stone);
     }
@@ -156,10 +171,10 @@ export default function makeFacade(map, openings, stories, bays, { plaster, ashl
       wallWood: { value: wood.map },
       wallWoodNormal: { value: wood.normalMap },
     });
-    shader.vertexShader = varyings + shader.vertexShader.replace(
+    shader.vertexShader = exposure + varyings + shader.vertexShader.replace(
       '#include <project_vertex>', `${wallVertex}\n#include <project_vertex>`,
     );
-    shader.fragmentShader = sillWash + varyings + uniforms + shader.fragmentShader
+    shader.fragmentShader = limework + ashlarCourses + sillWash + varyings + uniforms + shader.fragmentShader
       .replace('#include <map_fragment>', wallFragment)
       .replace('#include <normal_fragment_maps>', `
         normal = normalize(tbn * wallN);

@@ -111,7 +111,7 @@ export default function createView(canvas) {
   fxaa.uniforms.inverseProjection.value = camera.projectionMatrixInverse;
   composer.addPass(ao);
   composer.addPass(new Afterglow(scene, camera, ao));
-  const haze = new Haze(ao, sun, sunDirection, camera, mobile);
+  const haze = new Haze(ao, sun, sunDirection, camera, mobile, nightLight);
   composer.addPass(haze);
   const dive = immersion(scene, camera, sunDirection, sea, ao, nightLight, mobile);
   composer.addPass(dive.pass);
@@ -265,7 +265,8 @@ export default function createView(canvas) {
     const radiusAO = THREE.MathUtils.clamp((y - 48) * .081, 1.36, 30);
     ao.configuration.aoRadius = THREE.MathUtils.lerp(radiusAO, .056, close);
     ao.configuration.intensity = THREE.MathUtils.lerp(3.12, 1.46, close);
-    haze.enabled = budget.percent >= 50 && y >= .16 && y < 119 && !mobile && haze.lightStrength > .02;
+    // The same pass handles short-range contact and reflected light after sunset.
+    haze.enabled = budget.percent >= 50 && y >= .16 && y < 119 && !mobile;
     const aperture = Math.max(camera.userData.zoom || 0, close);
     const framing = still || camera.userData.clean;
     focus.enabled = (still || budget.percent > 0) && (aperture > .02 || (framing && y < 100));

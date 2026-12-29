@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Texture } from 'three';
-import { leafMap, trunks } from '../src/outerBranches.js';
+import { Color, Group, InstancedMesh, Matrix4, Texture, Vector3 } from 'three';
+import outerBranches, { leafMap, trunks } from '../src/outerBranches.js';
 import canopy from '../src/outerCrown.js';
 
 function coverage(texture, side, column, row, inner = 0, outer = 2) {
@@ -46,4 +46,50 @@ test('Canal trees keep visible trunks and distinct side and aerial profiles with
       assert.ok(ratio > (view === 4 ? .35 : .23) && ratio < .61);
     }
   });
+});
+
+test('Outer trees use arched foliage fans with a raised centre', () => {
+  for (const tree of trunks) {
+    const { position, light } = tree.attributes;
+    const point = (i) => new Vector3().fromBufferAttribute(position, i);
+    let fans = 0;
+    for (let i = 0; i < position.count; i += 1) {
+      if (light.getX(i) < 0) continue;
+      const a = point(i);
+      const axis = point(i + 1).sub(a).cross(point(i + 2).sub(a)).normalize();
+      const rise = Math.abs(point(i + 4).sub(a).dot(axis));
+      assert.ok(Number.isFinite(rise) && rise > .001);
+      fans += 1;
+      i += 4;
+    }
+    assert.ok(fans >= 90);
+  }
+});
+
+test('Returning to a canal view restores the same local trees without allocating new batches', () => {
+  const scene = new Group();
+  const grove = outerBranches(scene);
+  const source = new InstancedMesh(undefined, undefined, 2);
+  [2, 6].forEach((radius, i) => {
+    const transform = new Matrix4().makeScale(radius, 15, radius).setPosition(38, 12, 2100 + i * 24);
+    source.setMatrixAt(i, transform);
+    source.setColorAt(i, new Color(0x536543));
+  });
+  grove.add(source);
+  const eye = new Vector3(0, 25, 2093);
+  grove.update(eye);
+  const nearby = scene.children.slice();
+  assert.equal(nearby.length, 2);
+  const matrix = new Matrix4();
+  const transforms = () => nearby.map((tree) => {
+    tree.getMatrixAt(0, matrix);
+    return matrix.toArray();
+  });
+  const before = transforms();
+  grove.update(new Vector3(0, 1450, 2093));
+  assert.ok(nearby.every((tree) => tree.count === 0));
+  grove.update(eye);
+  assert.equal(scene.children.length, nearby.length);
+  assert.ok(nearby.every((tree) => tree.count === 1));
+  assert.deepEqual(transforms(), before);
 });

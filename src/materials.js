@@ -1,5 +1,6 @@
 import { registerTexture } from './textureBudget.js';
 import { craft } from './workshop.js';
+import { streetWear } from './streetWear.js';
 import { votiveFunctions, votiveLighting } from './votiveLights.js';
 import { fireVisibility } from './fireShadows.js';
 import { chamberLight } from './sanctuary.js';
@@ -102,6 +103,7 @@ export async function loadMaterials(cover, progress) {
     const wear = { paint: .26, teal: .31, red: .26, plaster: .33, wood: .11, roof: .19 };
     const m = new THREE.MeshStandardMaterial({ color, map, normalMap, roughness, metalness });
     m.name = name;
+    if (height) m.defines.STREET_PAVING = 1;
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, cover);
       shader.uniforms.stoneGrain = { value: m.userData.harbor || textures.dressed[1] };
@@ -132,7 +134,7 @@ export async function loadMaterials(cover, progress) {
       );
       shader.fragmentShader = vary + volumeGLSL + ambientGLSL + reflectionGLSL + functions
         + fireVisibility + votiveFunctions + shader.fragmentShader
-        .replace('#include <map_fragment>', fragment)
+        .replace('#include <map_fragment>', height ? fragment + streetWear : fragment)
         .replace('#include <normal_fragment_maps>', relief)
         .replace('#include <aomap_fragment>', illumination + galleryLight + lamplight + floorLight + chamberLight + votiveLighting);
     };

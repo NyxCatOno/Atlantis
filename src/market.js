@@ -5,6 +5,7 @@ import { clothBolt, boltCord, nextDye, knottedHem } from './loom.js';
 import { linen } from './marketFinish.js';
 import { cornice, terracotta } from './eaves.js';
 import { seeded } from './builder.js';
+import { shopFinishes } from './shopLime.js';
 
 const TAU = 2 * Math.PI;
 const both = [-1, 1];
@@ -286,6 +287,7 @@ function supplies(b, random) {
   });
   return {
     pick, jug, hamper, glaze, shades, paints, fabrics, timber, lamp, hanger, shard, loop,
+    finish: shopFinishes(b.mats),
     nail, variety, tassel, edge, dish, stack,
     shade: fabric('awning'), sail: fabric('sail', rope), drape: fabric('drape'),
     brassRing, runner, rope, roll: clothBolt(), wrap: boltCord(curved), fringe: hem(runner),
@@ -323,7 +325,7 @@ function gate(b, shop, boards, wall) {
     cut('ashlar', 0.936 * s, 1.38, 0.111, 0.14, 2.58, 0.23);
     cut('ashlar', 0.88 * s, 0.29, 0.14, 0.39, 0.54, 0.36);
     repeat(4, (j) => {
-      cut(boards, s * (0.097 + (0.175 * j)), 1.4, 0.054, 0.169, 2.27, 0.068, 0, 0, 0, 0.008);
+      cut(shop.finish(boards), s * (0.097 + (0.175 * j)), 1.4, 0.054, 0.169, 2.27, 0.068, 0, 0, 0, 0.008);
     });
     [0.51, 1.18, 2.26].forEach((h) => {
       cut(timber, s * 0.362, h, 0.119, 0.68, 0.126, 0.067, 0, 0, 0, 0.008);
@@ -386,7 +388,7 @@ function opening(b, shop, random, boards, upper) {
     const angle = closed ? 0 : 1.89 + (random() * 1.1);
     b.group(s * 0.704, 0, 0.151, angle * s, () => {
       repeat(4, (i) => {
-        cut(boards, -s * (0.09 + (i * 0.171)), 0, 0, 0.165, 1.366, 0.057, 0, 0, 0, 0.006);
+        cut(shop.finish(boards), -s * (0.09 + (i * 0.171)), 0, 0, 0.165, 1.366, 0.057, 0, 0, 0, 0.006);
       });
       both.forEach((t) => {
         b.box(timber, -s * 0.346, 0.464 * t, 0.048, 0.704, 0.09, 0.044);
@@ -582,7 +584,8 @@ function facade(b, shop, random, side, index, width, h) {
   const wall = pick(shades);
   const floor = 3.455;
   const depth = side > 0 ? 5.31 : 6.2;
-  b.box(wall, 0, h * 0.5, -depth * 0.5, width, h, depth);
+  const mirror = (index % 2 ? 1 : -1) * side;
+  b.box(shop.finish(wall, mirror), 0, h * 0.5, -depth * 0.5, width, h, depth);
   b.box('foundation', 0, 0.39, 0.007, width, 0.79, 0.044);
   b.box(index % 3 ? 'paint' : timber, 0, 0.83, 0.027, width, 0.094, 0.058);
   b.box('limestone', 0, 0.901, 0.016, width, 0.036, 0.059);
@@ -599,7 +602,6 @@ function facade(b, shop, random, side, index, width, h) {
     b.box('ashlar', 0, h + 0.73, -0.115, width, 0.11, 0.4);
   }
 
-  const mirror = (index % 2 ? 1 : -1) * side;
   const door = mirror * (width * 0.298);
   b.group(door, 0, 0.055, 0, () => gate(b, shop, boards, wall));
   streetEdge(b, shop, side, index, width, door);

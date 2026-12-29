@@ -199,6 +199,14 @@ test('三環水面與泉池不可站立，從水上切換步行會就近著陸',
   });
 });
 
+test('側街公井有井壁與桶身碰撞，路中央可連續走過井邊', () => {
+  assert.ok(walk.blocked(20.61, 13.75, -1677.75));
+  assert.ok(walk.blocked(22.12, 13.75, -1677.38));
+  for (let x = 9; x <= 46; x += .125) {
+    assert.equal(walk.blocked(x, 13.75, -1662), false);
+  }
+});
+
 test('各觀景點切換步行可安全站立，遠海回到橋面', () => {
   places.forEach(({ eye, name, walk: onFoot }) => {
     const [x, , z] = eye;

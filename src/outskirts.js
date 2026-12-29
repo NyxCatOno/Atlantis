@@ -1,4 +1,5 @@
-import { sillWash } from './ashlar.js';
+import { ashlarCourses, sillWash } from './ashlar.js';
+import { exposure, limework } from './limework.js';
 import * as THREE from 'three';
 import { tileShader } from './ceramic.js';
 import { interior } from './windowInterior.js';
@@ -71,8 +72,9 @@ export function streetside(mats) {
     shader.uniforms.chisel = { value: mats?.ashlar?.map ?? null };
     shader.uniforms.shutters = { value: mats?.wood?.map ?? null };
     shader.uniforms.limeNormal = { value: mats?.plaster?.normalMap ?? null };
-    shader.vertexShader = vary + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.vertexShader = exposure + vary + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
+      vSpray = sprayAt(instanceMatrix[3].xz,normalize(mat3(instanceMatrix)*normal));
       vHouse = position;
       vDistrict = 1.-smoothstep(1750.,2400.,length(instanceMatrix[3].xz));
       float ix = length(instanceMatrix[0].xyz);
@@ -87,7 +89,7 @@ export function streetside(mats) {
       vBlock.w = step(0.,instanceColor.r)*(1.+step(.99,normal.z));
       vColor.rgb = abs(vColor.rgb);
     `);
-    shader.fragmentShader = sillWash + vary + 'uniform sampler2D chipped, limeNormal, chisel, shutters;\n'
+    shader.fragmentShader = limework + ashlarCourses + sillWash + vary + 'uniform sampler2D chipped, limeNormal, chisel, shutters;\n'
       + interior + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       vec2 surfaceSlope = vec2(0.);
@@ -183,7 +185,9 @@ export function streetside(mats) {
         vec3 opening = mix(vec3(.021,.012,.008),vec3(.17,.092,.043),shut);
         if (close>.001) {
           float base = 1.-smoothstep(.04,.14,metric.y-min(2.32,dims.y*.173));
-          vec3 exposed = texture2D(chisel,metric/4.3+seed).rgb;
+          vec2 dx = dFdx(metric), dy = dFdy(metric);
+          vec3 block = laidStone(metric/4.3+seed,(abs(dx)+abs(dy))/4.3);
+          vec3 exposed = textureGrad(chisel,block.xy,dx/4.3,dy/4.3).rgb*block.z;
           // 鹽霧使臨海屋舍底部、牆角和窗臺下方的石灰層先剝落。
           float above = max(.0,metric.y-sunk);
           float corner = 1.-smoothstep(.01,.87, (.477-abs(vBlock.z))*dims.x);
@@ -215,6 +219,19 @@ export function streetside(mats) {
           float chippedArea = smoothstep(.43,.61,injury)*(.27+.73*age);
           float flake = 1.-smoothstep(.004,.095,abs(injury-.51));
           float wear = max(erosion*(.42*age+.51*damp+.16*corner),fineWall*chippedArea);
+          float render = textureSize(chipped,0).x>128 ? fineWall :
+            1.-smoothstep(10.,24.,length(vViewPosition));
+          vec2 lift = vec2(0.);
+          if (render>.001) {
+            vec2 relative = mix(under,vec2(under.x,above),door);
+            float footprint = max(w*bayScale.x,h*bayScale.y);
+            vec4 history = limeHistory(relative,radius*bayScale.x+.13,door,above,
+              fract(bay*6.43+seed.y),vec3(grain,mortar+.02,trails),footprint);
+            float plaster = occupied*render*(1.-jambs)*(1.-base);
+            stone = mix(stone,limeColor(stone,history,grain),plaster);
+            lift = limeSlope(history,dx,dy)*plaster;
+            wear = mix(wear,max(wear*(1.-history.y),history.x),plaster);
+          }
           stone = mix(stone,stone*exposed*vec3(1.34,1.24,1.06),close*max(base,wear));
           stone *= 1.-fineWall*(vec3(.82,.94,1.)*rain+vec3(.23,.21,.17)*rising);
           stone += fineWall*(salt*trace+.43*flake)*vec3(.088,.078,.062)*(.6+.9*age);
@@ -226,7 +243,7 @@ export function streetside(mats) {
           stone *= 1.-close*occupied*span*apron*(1.-door)*(.073+.127*deposit);
           stone *= 1.-.16*close*occupied*span*(1.-smoothstep(.01,.145,abs(uv.y-.49-top)));
           surfaceSlope = (texture2D(limeNormal,metric*.21+seed).rg*2.-1.)
-            * ((.88+.74*wear+.42*fineWall*flake)*close*(1.-aperture));
+            * ((.88+.74*wear+.42*fineWall*flake)*close*(1.-aperture))+lift;
           float depth = smoothstep(-w,w,gap);
           vec3 boards = texture2D(shutters,(metric.yx-shift.yx)*.51+seed).rgb;
           vec3 timber = boards*vec3(.96,.58,.37)*(1.-.51*board)*(1.-.43*bar);

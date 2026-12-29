@@ -4,6 +4,29 @@ export const detail = `
 uniform float shift;
 uniform vec3 sunInView;
 uniform float relief;
+uniform float sunlight;
+// Trace a short segment toward the sun. It bridges the gap made by the
+// shadow map bias under feet, pottery bases and the lips of steps.
+float sunContact(vec3 p, vec3 light, float pixel, float phase) {
+  float lengthRay = min(.42, .126 + .015 * abs(p.z));
+  vec2 focal = .5/vec2(projectionInv[0][0],projectionInv[1][1]);
+  float blocked = 0.;
+  for (int i=0; i<7; ++i) {
+    float t = (float(i)+.64+.48*phase)/7.;
+    vec3 q = p + light*(lengthRay*t*(.37+.63*t));
+    if (q.z >= -.07) break;
+    vec2 uv = vUv + focal*(q.xy/-q.z - p.xy/-p.z);
+    float edge = min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y));
+    if (edge<=0.) break;
+    float z = texture2D(surfaceDepth,uv).r;
+    float delta = -1./(projectionInv[2].w*(z*2.-1.)+projectionInv[3].w) - q.z;
+    // Sky and unrelated silhouettes several metres away cast no shadow.
+    float front = smoothstep(.002+pixel,.004+pixel*2.6,delta);
+    float behind = 1.-smoothstep(.036,.114+pixel*3.,delta);
+    blocked = max(blocked,front*behind*smoothstep(.0,.018,edge)*(1.-.69*t*t));
+  }
+  return blocked;
+}
 vec3 localLight(vec3 point, float distanceEye, vec3 inputLight) {
   vec3 across = dFdx(point);
   vec3 along = dFdy(point);
@@ -40,7 +63,12 @@ vec3 localLight(vec3 point, float distanceEye, vec3 inputLight) {
     blocks += angle*influence*sunWeight*smoothstep(.0,.012,edge);
   }
   float darken = clamp(blocks/float(TAPS),.0,.49) * weight;
+  float gain = sunlight*weight*smoothstep(.08,.39,dot(n,light))
+    * smoothstep(.043,.27,dot(inputLight,vec3(.21,.72,.07)));
+  float sunBlock = 0.;
+  if (gain>.015) sunBlock = sunContact(point,light,pixel,phase)*gain;
   float emissive = smoothstep(.76,2.24,max(inputLight.r,max(inputLight.g,inputLight.b)));
-  return inputLight * exp(-vec3(2.37,2.53,2.71)*darken*(1.-emissive));
+  vec3 occlusion = vec3(2.61,2.81,2.95)*darken + vec3(.86,.77,.64)*sunBlock;
+  return inputLight * exp(-occlusion*(1.-emissive));
 }
 `;

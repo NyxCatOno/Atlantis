@@ -5,6 +5,8 @@ import { streetJoinery } from './joinery.js';
 import raceDistrict from './raceDistrict.js';
 import buildMarket, { marketWorkshop } from './market.js';
 import streetJars from './streetJars.js';
+import thresholds from './thresholds.js';
+import wayside from './wayside.js';
 import rooflines from './rooflines.js';
 import { terracotta } from './eaves.js';
 import groves from './groves.js';
@@ -656,7 +658,8 @@ function house(b, style, w, d, options) {
   } else if (!barracks) {
     style.roofs.furnish(w, d, h + .181, enclosed);
   }
-  if (random() < (mainland ? .23 : .52) && !barracks) {
+  const wing = random() < (mainland ? .23 : .52) && !barracks;
+  if (wing) {
     const wingHeight = random(3.75, Math.min(8.5, h));
     const wingWidth = random(6.6, Math.min(w - .26, 12));
     const wingDepth = random(6.1, 9.8);
@@ -673,7 +676,8 @@ function house(b, style, w, d, options) {
     });
     if (!crafted) b.box('paint', 0, .88, 0, w + .17, .24, d + .13);
   }
-  if (barracks || random() < (mainland && !detail ? .09 : .39)) {
+  const hasPorch = barracks || random() < (mainland && !detail ? .09 : .39);
+  if (hasPorch) {
     const span = w * 0.92;
     const bays = Math.ceil(span / 4);
     const porchH = barracks ? h - 0.74 : 3.9;
@@ -692,6 +696,9 @@ function house(b, style, w, d, options) {
     });
   } else if (detail && random() < 0.55 && w > 12) {
     shop(b, w, d, random, pot);
+  }
+  if (!detail && !barracks && options.site) {
+    style.thresholds(fronts[facade], w, h, d, options.site, hasPorch, wing);
   }
   if (detail) {
     const count = Math.ceil(w / 1.55);
@@ -761,7 +768,16 @@ function street(b, style, row) {
     const drift = radius * .0037;
     const quarter = Math.sin(angle * 13 + drift) * .6 + Math.sin(angle * 22 - drift) * .4;
     const grove = Math.sin(angle * 9 - drift) * .52 + Math.cos(angle * 31 + drift) * .48;
-    if (random() > density || (!barracks && Math.abs(Math.sin(angle * alleys)) < .062)) return;
+    const empty = random() > density;
+    if (!barracks && Math.abs(Math.sin(angle * alleys)) < .062) return;
+    if (empty) {
+      if (mainland && radius > 1390) {
+        const x = Math.sin(angle)*radius;
+        const z = Math.cos(angle)*radius;
+        if (z < 0 || Math.abs(x) > 130) style.commons.push({ x, z, angle, span });
+      }
+      return;
+    }
     const bend = Math.sin(angle * 17) * 1.84 + Math.sin(angle * 9 + .73) * 1.13;
     const displacement = barracks ? 0 : bend + random(-1.3, 1.3);
     const rho = radius + displacement;
@@ -778,10 +794,16 @@ function street(b, style, row) {
     let skew = 0;
     if (backstreet) {
       const site = landUse(x, z);
-      if (site.street < 10 + span * .26) return;
+      if (site.street < 10 + span * .26) {
+        style.commons.push({ x, z, angle, span });
+        return;
+      }
       const inland = THREE.MathUtils.smoothstep(radius, 1390, 1640);
       const open = (1 - site.density) * (.58 + .42 * inland);
-      if (random() < .46 * open) return;
+      if (random() < .46 * open) {
+        style.commons.push({ x, z, angle, span });
+        return;
+      }
       gardens += .54 * open + .055 * inland;
       skew = (.07 + .08 * inland) * Math.sin(x * .019 + z * .016 + quarter);
     }
@@ -821,6 +843,7 @@ function street(b, style, row) {
       const crafted = detail && inner && Math.abs(x) < 158;
       house(b, style, w, d, {
         detail, barracks, close: detail && Math.abs(x) < 173, quarter, mainland, crafted,
+        site: { x, z },
       });
       if (random() < (mainland ? .17 : .58) + grove * .29) {
         b.tree((w + span) / 4, 0, random(-8, 8), random(10, 23));
@@ -914,6 +937,7 @@ function ceremonialRoad(b, style) {
 export function buildCity(b) {
   const market = marketWorkshop(b);
   const style = {
+    commons: [],
     random: makeRandom(83047),
     fronts: makeStreetPalette(b.mats),
     roofs: rooflines(b, makeRandom(51621)),
@@ -921,6 +945,7 @@ export function buildCity(b) {
     grove: groves(b, makeRandom(58314)),
     shade: wornPavement(),
     pot: streetJars(b, market.shop.glaze),
+    thresholds: thresholds(b, market.shop),
   };
   arena(b);
   raceDistrict(b);
@@ -954,4 +979,5 @@ export function buildCity(b) {
   });
   rows.forEach((row) => street(b, style, row));
   buildMarket(b, style.shade, market);
+  wayside(b, style.commons, landUse, style);
 }
