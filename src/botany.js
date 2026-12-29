@@ -65,7 +65,11 @@ bark.onBeforeCompile = (shader) => {
     float grey = dot(diffuseColor.rgb,vec3(.27,.63,.1));
     diffuseColor.rgb = mix(diffuseColor.rgb,vec3(grey),.19 + .29 * lichen);
     diffuseColor.rgb *= (.69 + .49*fissure) * (.74 + min(.62,stain + 1.76*crust));
-    diffuseColor.rgb += mix(vec3(.057,.072,.053),vec3(.028,.047,.020),root) * lichen * fissure;
+    // Split the bark into islands of pale lichen. Keep the dark, moist
+    // channels between them, even on the shaded side of a fork.
+    float film = smoothstep(.113,.256,stain+.73*crust+.27*mottling.r);
+    vec3 bloom = mix(vec3(.069,.081,.058),vec3(.034,.051,.022),root);
+    diffuseColor.rgb += bloom * (.54*lichen + .46*film) * (.27 + .73*fissure);
     // 樹穴、碎屑與主幹共用一個批次。整數 UV 偏移只標示表層材質，不影響重複採樣。
     float humus = step(30.,vMapUv.x);
     float litter = smoothstep(.19,.27,crust) * smoothstep(.12,.24,stain);
@@ -82,6 +86,8 @@ bark.onBeforeCompile = (shader) => {
     // 讓嵌在根縫的陰影連續過渡到土面，削弱根部來自環境貼圖的亮白反光。
     float occlusion = 1. - smoothstep(.01,.43,vBark.w + .29 * crust);
     outgoingLight *= (1. - .39 * root - .32 * occlusion + .18 * humus);
+    outgoingLight += reflectedLight.indirectDiffuse * (1.-humus)
+      * (.43 + .47 * vCollar + .51 * film) * (1.-.63*root);
     #include <opaque_fragment>
   `);
 };

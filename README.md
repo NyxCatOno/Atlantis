@@ -29,7 +29,7 @@ Board again to draw a new schedule. Rewinding preserves the current voyage, so y
 
 ## Find a view
 
-Select the place name in the lower left and search by number or name. The 176 viewpoints have Ancient Greek names and English subtitles.
+Select the place name in the lower left and search by number or name. The 181 viewpoints have Ancient Greek names and English subtitles.
 
 | View | What to look for |
 | --- | --- |
@@ -50,6 +50,13 @@ Select the place name in the lower left and search by number or name. The 176 vi
 | 174 | A walk through the coastal market and the workshops next to the square |
 | 175 | Swell, spray and receding foam at the foot of the harbor beacon |
 | 176 | Overlapping clay covers along the ridge of a repaired roof |
+| 177 | The three harbors, the canal and the mountains above the plain |
+| 178 | Courtyard walls, shaded loggias and rooftop drying racks |
+| 179 | Sunlight passing through petals at the edge of a garden bed |
+| 180 | Spray breaking against a bronze mooring ring |
+| 181 | Slender shoots and silver leaves above the garden path |
+
+Try **City and Plain** at 16:00 and **Blossom** at 09:00. Press **C** to save a photograph without the controls. GitHub and [luckyfish.app](https://www.luckyfish.app/) are in the header on wide screens and in the controls guide on smaller ones.
 
 Start at 174 to walk around the coastal market. From 154 or 155, press F to land on the same street. The walkable square spans 82 by 82 scene units. Switch to flight to cross the residential blocks between the market and the canal towpath.
 

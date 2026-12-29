@@ -218,6 +218,17 @@ export const places = [
   { name: 'Παραλία ἀγορά', english: 'Coastal Market', eye: [241, 13.66, 6286.55], aim: [235.6, 13.58, 6277.91], fov: 53, walk: true },
   { name: 'Κλύδων', english: 'Breaking Waves', eye: [169, 4.2, 6474], aim: [154, .5, 6458], fov: 54, restart: true },
   { name: 'Κέραμοι', english: 'Roof Tiles', eye: [214, 30, 463], aim: [201, 26, 462], fov: 64 },
+  {
+    name: 'Ἄστυ καὶ πεδίον', english: 'City and Plain', eye: [0, 936, 2560], aim: [0, 161, 101], fov: 43,
+    portrait: { eye: [0, 1650, 3250], aim: [0, 120, 127], span: .5 },
+  },
+  { name: 'Αὐλαί', english: 'Courtyards', eye: [180, 43, 1839], aim: [132, 16, 1812], fov: 45 },
+  { name: 'Ἄνθος', english: 'Blossom', eye: [42.685, 13.81, 219.99], aim: [42.565, 13.618, 219.661], fov: 27, restart: true },
+  {
+    name: 'Ἀφρός', english: 'Sea Spray', eye: [155.77, 1.04, 6386.6], aim: [153.82, .67, 6390.72], fov: 51,
+    portrait: { aim: [153.61, .62, 6389.43] }, restart: true,
+  },
+  { name: 'Κλάδοι ἐλαίας', english: 'Olive Branches', eye: [46.6, 17.54, 189.3], aim: [46.85, 18.03, 190.3], fov: 42 },
 ];
 
 // The two paved towpaths connect to the inner city. The coastal square

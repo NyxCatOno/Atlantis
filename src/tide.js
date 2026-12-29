@@ -3,7 +3,7 @@ import { skyCoordinates } from './skyField.js';
 import * as THREE from 'three';
 import { breakwater, landings } from './breakwater.js';
 import { wake } from './wake.js';
-import { swellPhase } from './surf.js';
+import { swellPhase, waveSurface } from './surf.js';
 
 // The central 30 metres have closely spaced vertices for the camera at water level.
 // Logarithmic spacing farther out keeps the horizon continuous without LOD seams.
@@ -196,41 +196,12 @@ export const swell = `
 ${swellPhase}
 varying vec3 waveFront;
 varying vec4 seaScreen;
-// Deep water dispersion, with horizontal compression on the leading face.
-void roll(vec2 p, vec2 dir, float k, float height, float phase, inout vec3 offset, inout vec2 gradient){
-  float w = dot(p,dir)*k - time*sqrt(9.81*k) + phase;
-  float crest = sin(w);
-  float rise = cos(w);
-  offset.xz += .67*dir*height*rise;
-  offset.y += height*crest;
-  gradient -= dir*(k*height*rise)*(1.+crest*.24);
-}
+${waveSurface}
 void main() {
   vec2 p = vec2(position.x,-position.y) + floor(cameraPosition.xz*4.)*.25;
-  vec3 offset = vec3(0.);
-  vec2 gradient = vec2(0.);
-  float nearWave = 1. - smoothstep(12.,37.,length(position.xy));
-  float broad = 1. - smoothstep(29.,92.,length(position.xy));
-  roll(p,vec2(.89,-.456),.58,.115*broad,.1,offset,gradient);
-  roll(p,vec2(.69,.724),.917,.063*broad,.75,offset,gradient);
-  roll(p,vec2(-.452,.892),1.609,.031*broad,1.82,offset,gradient);
-  roll(p,vec2(.962,-.273),2.894,.022*nearWave,2.42,offset,gradient);
-  roll(p,vec2(.308,-.951),4.5,.012*nearWave,.59,offset,gradient);
-  roll(p,vec2(-.866,-.5),7.91,.006*nearWave,1.41,offset,gradient);
-  if (p.y > 6060. && broad > .0) {
-    float lee = smoothstep(6060.,6300.,p.y)
-      * max(smoothstep(6420.,6505.,p.y),smoothstep(140.,166.,abs(p.x)));
-    float phase = incoming(p,time);
-    float amp = broad*lee*(.087+.192*packet(p,time));
-    float ridge = cos(phase);
-    offset.y += amp*(ridge+.16*(2.*ridge*ridge-1.));
-    gradient += vec2(.116,.359)*amp*sin(phase)*(1.+.64*ridge);
-  }
-  // 防止波峰越過鏡頭和近裁切面。只在鏡頭真的接近水線時逐漸壓低眼前的起伏。
-  float windowRadius = smoothstep(.47,2.5,length(p-cameraPosition.xz));
-  float crestScale = mix(windowRadius,1.,smoothstep(.225,.61,cameraPosition.y));
-  offset *= crestScale;
-  gradient *= crestScale;
+  vec3 offset;
+  vec2 gradient;
+  waveSurface(p,offset,gradient);
   waveFront = vec3(gradient,offset.y);
   worldPosition = vec4(vec3(p.x,0.,p.y) + offset,1.);
   mirrorCoord = textureMatrix * vec4(worldPosition.x,0.,worldPosition.z,1.);
@@ -597,7 +568,18 @@ export const lagoon = `
     float bubbles = .67*skin+.33*fine;
     float sheet = smoothstep(.21,.86,white);
     float tint = mix(-.45,.32,sheet)+1.58*bubbles;
-    white = mix(white,min(1.,white*clamp(tint,.068,1.59)),detail);
+    // Surface bubbles collect on stretched filaments. As a sheet thins,
+    // leave open patches of clear water instead of a uniform bubble film.
+    float thin = 1.-smoothstep(.17,.61,white);
+    float film = 1.;
+    if (mirrorsEnabled && thin>.001 && masonry>.0) {
+      vec2 spiral = mat2(.57,-.82,.82,.57)*(drift+.19*gust+.042*n);
+      float gap = abs(foamField(spiral*vec2(2.1,3.7))-.5+.13*chop.y);
+      float ribbon = 1.-smoothstep(.039,.142+.13*white,gap);
+      float cells = textureLod(normalSampler,spiral*.43,max(.0,lod-1.1)).a;
+      film = mix(1.,smoothstep(.27,.78,.45*ribbon+.57*cells+.22*bubbles),thin*masonry);
+    }
+    white = mix(white,min(1.,white*clamp(tint,.068,1.59)*film),detail);
   }
   vec3 diffuseFoam = vec3(.84,.935,.918)*(.053+.28*skyFill
     + .77*shade*keyPower*sunColor*(.62+.38*max(.0,dot(N,sunDirection))));

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import shoots from './shoots.js';
+import { registerTips } from './crownDetail.js';
 import { leafIrradiance } from './botany.js';
 
 const tau = Math.PI * 2;
@@ -16,6 +17,14 @@ export function sprayMap(pen, size, species) {
   const { data } = pen.getImageData(0, 0, size, size);
   const rgb = colors[species];
   for (let i = 0; i < data.length; i += 4) {
+    if (species !== 'grove' && data[i + 3]) {
+      // Taper the outermost twigs before the rectangular texture cut.
+      // Leave the central petiole intact where it joins the branch.
+      const u = Math.abs((i / 4) % size - size * .5) / size;
+      const v = Math.floor(i / 4 / size) / size;
+      const edge = Math.min(.5 - u, v, 1 - v + Math.max(0, .075 - u));
+      data[i + 3] *= THREE.MathUtils.smoothstep(edge, .005, .038);
+    }
     if (data[i + 3]) continue;
     data[i] = rgb >> 16;
     data[i + 1] = (rgb >> 8) & 255;
@@ -129,7 +138,7 @@ export function canopy(sprays, species) {
   const seed = Math.abs(Math.sin(sprays[0].attributes.position.getY(0) * 27)) * tau;
   const body = volume(species, seed);
   const layers = [...sprays, body];
-  if (species !== 'cypress') layers.push(shoots(sprays, species === 'olive'));
+  if (species !== 'cypress') layers.push(shoots(sprays, species));
   function complete(layer) {
     const count = layer.attributes.position.count;
     if (!layer.hasAttribute('bladeUV')) {
@@ -181,6 +190,7 @@ export function canopy(sprays, species) {
     distant.push(card);
   }
   near.userData.distant = mergeGeometries([...distant, body]);
+  registerTips(near, sprays, species);
   return near;
 }
 
@@ -256,6 +266,10 @@ export function leafLight(mat) {
       ` : ''}
       vec3 shade = mix(vec3(.70,.81,1.05),vec3(1.14,1.05,.84),vCrown.x);
       if (vCrown.w < -.5) {
+        if (abs(vMapUv.y - .5) > .09) {
+          float fade = smoothstep(7.,13.,distance(vLeaf,cameraPosition));
+          if (fade > .0 && fade > fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))) discard;
+        }
         diffuseColor.rgb *= vCrown.w < -1.5 ? .78 : 1.04;
       } else if (vCrown.w > .5) {
         if (farLeaf < .006) discard;

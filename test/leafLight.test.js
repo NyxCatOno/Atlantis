@@ -1,3 +1,4 @@
+import visibility from '../src/visibility.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
@@ -104,4 +105,47 @@ test('Market olives use the existing orchard assets and retire before the distan
   grove.update(eye);
   assert.equal(source.count, 0);
   assert.ok(olives.every((part) => part.visible));
+});
+
+test('Close shoots share the parent transform, stay bounded and release their draw at distance', () => {
+  for (const species of ['grove', 'olive', 'cypress']) {
+    const geometry = crown(species);
+    const scene = new THREE.Scene();
+    const source = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial(), 12);
+    const matrix = new THREE.Matrix4();
+    for (let i = 0; i < source.count; i += 1) {
+      source.setMatrixAt(i, matrix.makeScale(9, 12, 9).setPosition(12 - i, 0, 0));
+      source.setColorAt(i, new THREE.Color(.5, .7, .3));
+    }
+    source.computeBoundingSphere();
+    scene.add(source);
+    const update = visibility(scene);
+    const eye = new THREE.Vector3(0, 6, 0);
+    update(eye, 55, 25);
+    assert.equal(scene.children.length, 1);
+    update(eye, 55, 50);
+    const layer = scene.children.find((m) => m.name === 'Leaf tips');
+    assert.ok(layer.visible);
+    assert.equal(layer.material, source.material);
+    assert.equal(layer.count, 4);
+    layer.getMatrixAt(0, matrix);
+    assert.equal(matrix.elements[12], 1);
+    const { position, normal, uv, shelter } = layer.geometry.attributes;
+    assert.equal(shelter.count, position.count);
+    assert.ok(shelter.array.some(Boolean));
+    assert.equal(uv.count, position.count);
+    assert.ok(position.array.every(Number.isFinite));
+    assert.ok(normal.array.every(Number.isFinite));
+    assert.ok(layer.geometry.index.count / 3 < 10000);
+    update(eye, 55, 100);
+    assert.equal(layer.count, 8);
+    update(eye.set(0, 50, 0), 55, 100);
+    assert.equal(layer.visible, false);
+    update(eye.set(0, 6, 0), 55, 100);
+    assert.ok(layer.visible);
+    update(eye, 55, 0);
+    assert.equal(layer.visible, false);
+    assert.equal(source.count, 12);
+    assert.equal(scene.children.length, 2);
+  }
 });

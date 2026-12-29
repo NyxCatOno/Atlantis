@@ -33,6 +33,17 @@ function drySoil(grass) {
       vec3 stems = diffuseColor.rgb * vec3(.84,1.07,.76)*clamp(.39+2.72*shoots.g,.38,1.67);
       diffuseColor.rgb = mix(clay,stems,.14+.83*clump);
       diffuseColor.rgb *= .73+1.34*speck;
+      // Resolve clustered rootlets and chips on exposed loam. Reuse the
+      // existing scans at centimetre scale and filter with the camera footprint.
+      float loamFine = 1.-smoothstep(.006,.029,length(fwidth(plot)));
+      if (loamFine > .001) {
+        vec3 chip = texture2D(weather, plot*7.3 + vSalt.xy).rgb;
+        vec3 moss = texture2D(map, plot*3.81 - vSalt.yx).rgb;
+        float gravel = smoothstep(.18,.30,chip.r + .46 * sand.r) * (1.-.72*clump);
+        vec3 crumb = mix(vec3(.24,.138,.075),vec3(.54,.44,.32),smoothstep(.12,.35,chip.g));
+        diffuseColor.rgb *= 1. + loamFine * clamp((moss.g-.13)*1.82 + (chip.b-.09)*1.39,-.32,.49);
+        diffuseColor.rgb = mix(diffuseColor.rgb,crumb,.42*loamFine*gravel);
+      }
       if (vStock.w > .99) {
         float wear = smoothstep(.09,1.12,edge+.92*(speck-.18));
         diffuseColor.rgb = mix(vec3(.32,.198,.095)*(.37+3.3*sand.r),diffuseColor.rgb,wear);
@@ -76,18 +87,25 @@ function tuft(seed) {
     tint.setHex(fallen ? (i === 20 ? 0xc19b55 : 0x875c2f) : blades[Math.floor(blades.length * rng())]);
     const root = fallen ? .002 : -.009;
     const d = fallen ? .002 : w;
-    const steps = fallen ? 2 : 3;
+    const steps = fallen ? 4 : 3;
     const lean = rng() * .54 - .27;
+    const curl = Math.sin(seed * 2.63 + i * 4.01);
+    const roll = Math.cos(i * 5.61 + seed);
     for (let step = 0; step < steps; step += 1) {
       const t = step / steps;
-      const span = fallen ? d + t * w : d * (1 - t * t * .86);
-      const rise = root + 1.46 * height * t - .43 * height * t * t;
+      const span = fallen ? d + w * Math.sin(Math.PI * t) : d * (1 - t * t * .86);
+      const rise = root + 1.46 * height * t - .43 * height * t * t
+        + Math.sin(Math.PI * t) * (fallen ? .004 : .12 * height * curl);
       const run = fallen ? reach * t : reach * t * (.15 + .85 * t);
-      const drift = lean * t * reach;
+      const drift = lean * t * reach + .11 * reach * curl * Math.sin(Math.PI * t);
       const px = cx + run * x + drift * z;
       const pz = cz + run * z - drift * x;
-      vert(px - span * z, rise, pz + span * x, .53 + 1.18 * t, -1, fallen ? -1 : t);
-      vert(px + span * z, rise + .002, pz - span * x, .41 + 1.03 * t, 1, fallen ? -1 : t);
+      const twist = roll * t * 1.32;
+      const sx = span * (z * Math.cos(twist) + x * Math.sin(twist));
+      const sz = span * (x * Math.cos(twist) - z * Math.sin(twist));
+      const fold = span * (fallen ? .25 : .53) * Math.sin(5.3 * t + i);
+      vert(px - sx, rise - fold, pz + sz, .53 + 1.18 * t, -1, fallen ? -1 : t);
+      vert(px + sx, rise + fold, pz - sz, .41 + 1.03 * t, 1, fallen ? -1 : t);
       const p = base + 2 * step;
       faces.push(p, p + 2, p + 1);
       if (step < steps - 1) faces.push(p + 2, p + 3, p + 1);

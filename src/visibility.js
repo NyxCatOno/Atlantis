@@ -1,3 +1,5 @@
+import { detailLayer } from './crownDetail.js';
+
 // 只重排顯示用的實例。步行索引已在 controls 啟動時由完整矩陣建立。
 // 以街廓切換可見範圍，原始矩陣及顏色分開保存，回到原位能恢復每一棟建築。
 function layers(object) {
@@ -73,6 +75,8 @@ function select(batch, x, z, limit, skip = 0) {
 }
 
 export default function visibility(scene) {
+  const crowns = scene.children.filter((o) => o.isInstancedMesh)
+    .map((o) => detailLayer(scene, o)).filter(Boolean);
   const batches = scene.children.filter((o) => o.isInstancedMesh && !o.userData.suburb)
     .map(layers).filter(Boolean);
   batches.forEach((batch) => {
@@ -139,5 +143,6 @@ export default function visibility(scene) {
       select(batch, x, z, limit);
       object.visible = object.count !== 0;
     });
+    for (const update of crowns) update(eye, quality);
   };
 }

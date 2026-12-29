@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { seaEdge } from '../src/tide.js';
-import { nearSpray, sprayGeometry } from '../src/surf.js';
+import { nearSpray, spray, sprayGeometry, updateSpray } from '../src/surf.js';
 import { breakwater } from '../src/breakwater.js';
 import { breakwaterDistance } from '../src/navigation.js';
 import { harbourWorks } from '../src/seaDefences.js';
@@ -72,4 +72,50 @@ test('Interlocking beacon courses stay inside the swim clearance', () => {
     const r = Math.hypot(position.getX(i), position.getZ(i));
     assert.ok(Math.abs(r - breakwater.radius) < .29);
   }
+});
+
+test('Only the nearer jetty submits its sheet and velocity-stretched spray', () => {
+  const time = { value: 1.22 };
+  const normalSampler = { value: new THREE.Texture() };
+  const distantSky = { value: new THREE.Texture() };
+  const group = spray({ time, normalSampler, distantSky });
+  const camera = new THREE.PerspectiveCamera();
+  camera.userData.quality = { percent: 50 };
+  const { centerX, headZ } = breakwater;
+  for (const side of [-1, 1]) {
+    camera.position.set(side * centerX, 1.3, headZ + 13);
+    updateSpray(group, camera, true);
+    const visible = [];
+    group.traverseVisible((node) => {
+      if (node.isMesh) visible.push(node);
+    });
+    assert.equal(visible.length, 2);
+    const [sheet, drops] = visible;
+    assert.equal(sheet.material.uniforms.normalSampler, normalSampler);
+    assert.equal(sheet.material.uniforms.distantSky, distantSky);
+    assert.ok(sheet.material.forceSinglePass);
+    assert.ok(sheet.geometry.index.count > 100);
+    assert.ok(sheet.geometry.instanceCount < 200);
+    assert.equal(drops.geometry.index.count, 6);
+    assert.ok(drops.geometry.instanceCount < 18000);
+    assert.ok(sheet.renderOrder < drops.renderOrder);
+    const viewport = { getCurrentViewport: (out) => out.set(0, 0, 911, 502) };
+    drops.onBeforeRender(viewport);
+    assert.equal(drops.material.uniforms.imageHeight.value, 502);
+    for (const { material, geometry } of visible) {
+      assert.equal(material.uniforms.time, time);
+      assert.ok(!material.depthWrite);
+      const { origin, launch } = geometry.attributes;
+      assert.ok(origin.isInstancedBufferAttribute && launch.isInstancedBufferAttribute);
+      assert.equal(origin.count, geometry.instanceCount);
+      assert.equal(launch.count, geometry.instanceCount);
+      assert.ok(geometry.boundingSphere.radius < 64);
+      for (let i = 0; i < origin.count; i += 1) {
+        assert.ok(origin.getX(i) * side > 130);
+      }
+    }
+  }
+  camera.userData.quality.percent = 0;
+  updateSpray(group, camera, true);
+  assert.ok(!group.visible);
 });

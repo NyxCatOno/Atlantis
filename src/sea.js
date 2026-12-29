@@ -6,7 +6,7 @@ import { surfaceGrid, shoreMap, seaEdge, swell, littoral, lagoon } from './tide.
 import { Water } from 'three/addons/objects/Water.js';
 import { seeded } from './builder.js';
 import spindrift from './spindrift.js';
-import { nearSpray, spray } from './surf.js';
+import { spray, updateSpray } from './surf.js';
 
 // Periodic wind spectrum. Each wave is an integer number of cycles across the tile.
 function wind() {
@@ -148,7 +148,7 @@ export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun)
         && (!(inland && y > 12 && y < 15.5) || Math.abs(x) < 9);
       mat.transparent = y < .31;
       mat.depthWrite = !mat.transparent;
-      if (droplets) droplets.visible = nearSpray(camera, water.visible);
+      if (droplets) updateSpray(droplets, camera, water.visible);
       pool.update(camera, water.visible);
     },
   };

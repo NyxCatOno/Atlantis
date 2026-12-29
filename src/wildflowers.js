@@ -28,7 +28,7 @@ const crocusBlades = [0x647339, 0x445631, 0x3b5b36, 0x6c8345];
 const leafWidths = [.025, .018, .058];
 
 // ribs 記錄各片的左右、根尖及組織類型。近景以此在著色器補上細脈。
-function tissue() {
+function tissue(macro = false) {
   const coords = [];
   const shades = [];
   const ribs = [];
@@ -36,10 +36,29 @@ function tissue() {
   const indices = [];
   const tint = new THREE.Color();
   const variant = seeded(975043);
-  function grid(rows, columns, kind, color, point, type = 0) {
+  function grid(rowCount, columnCount, kind, color, point, type = 0, fixedPhase) {
     tint.set(color);
+    let rows = rowCount;
+    let columns = columnCount;
+    // Subdivide the same growth curves only within arm's reach. A petal's
+    // scalloped lip needs more points than a tubular floret or a grass blade.
+    if (macro) {
+      if (kind === 2) {
+        rows += type === 4 ? 2 : 4;
+        columns += type === 1 ? 2 : 4;
+        if (type === 4) columns = 15;
+      } else if (kind === 1 && columns === 2) {
+        rows += 2;
+        columns += 2;
+      } else if (kind === 3) {
+        rows += 3;
+      } else if (kind === 4) {
+        rows += 1;
+        columns += 3;
+      }
+    }
     const stride = columns + 1;
-    const phase = Math.floor(variant() * 256);
+    const phase = fixedPhase ?? Math.floor(variant() * 256);
     for (let j = 0; j <= rows; j += 1) {
       for (let i = 0; i <= columns; i += 1) {
         const n = coords.length / 3;
@@ -55,9 +74,24 @@ function tissue() {
     }
   }
   function stalk(path, r, color, n = 4, width = 4) {
-    grid(n, width, 0, color, (t, s) => {
+    // A tube perpendicular to the tangent also has thickness where a
+    // trailing hedge stem turns through horizontal. Transport the frame
+    // along the stem to avoid axial twists and pinching at its elbow.
+    const tangent = new THREE.Vector3();
+    const lateral = vector(1, 0, 0);
+    const depth = new THREE.Vector3();
+    grid(macro ? n + 3 : n, macro ? width + 2 : width, 0, color, (t, s) => {
+      if (s === -1) {
+        tangent.subVectors(path(Math.min(1, t + .012)), path(Math.max(0, t - .012))).normalize();
+        depth.crossVectors(lateral, tangent);
+        if (depth.lengthSq() < .0001) depth.crossVectors(up, tangent);
+        depth.normalize();
+        lateral.crossVectors(tangent, depth).normalize();
+      }
       const scale = r * (1.08 - .58 * t);
-      return [path(t).addScaledVector(axis(PI * s), scale), .31 + .65 * t];
+      const point = path(t).addScaledVector(lateral, scale * sin(PI * s))
+        .addScaledVector(depth, scale * cos(PI * s));
+      return [point, .31 + .65 * t];
     });
   }
   function bulb(origin, rotation, r, h, color, n = 3, segments = 7, pollen = false) {
@@ -79,8 +113,8 @@ function tissue() {
     const skew = cos(3.33 * angle - reach * 26);
     grid(segments, near ? 2 : 1, blade ? 3 : 1, color, (t, s) => {
       const u = t ** (folded ? .53 : 1.23);
-      const tooth = 1 + .063 * sin(t * 19 + 3 * angle + s)
-        + (blade ? 0 : .11) * sin(t * 28 + 6 * angle + .61 * s);
+      const tooth = 1 + .043 * sin(t * 19 + 3 * angle + s)
+        + (blade ? 0 : .059) * sin(t * 28 + 6 * angle + .61 * s);
       const curl = Math.abs(s) * Math.sin(PI * t) * sin(14 * t + 3 * angle + 2 * s);
       // Crocus leaves are folded straps. Anemone leaves carry lobes on a slender petiole.
       let span = (.021 + sin(PI * u) ** (folded ? .68 : .79)) * tooth;
@@ -91,15 +125,17 @@ function tissue() {
       }
       const w = width * span * (1 + .115 * skew * s);
       const roll = twist * (t - .25) + .35 * sin(t * 5 + 6 * angle) + turn * .31 * t;
-      const edge = crocus ? .66 : -.24;
-      const y = rise * t - sag * t * t + Math.abs(s) * w * edge + s * w * sin(roll)
-        + w * .09 * sin(t * 10 + angle) - t ** 4 * sag * (.11 + .13 * cos(angle));
+      const edge = crocus ? .66 : -.28 + .16 * sin(5.3 * t + angle);
+      const arch = (s * s * .72 + .28 * Math.abs(s)) * edge;
+      const y = rise * t - sag * t * t + arch * w + s * w * sin(roll)
+        + w * .11 * sin(t * 10 + angle) - t ** 4 * sag * (.11 + .13 * cos(angle));
       const p = root.clone().addScaledVector(forward,
         reach * t * (blade ? .53 + .47 * t : 1) + (cleft ? .53 * w * Math.abs(s) : 0))
         .addScaledVector(across, s * w * cos(roll) + width * twist * t * t
           + .12 * reach * skew * sin(PI * t));
       p.y += y + curl * w * .16;
-      return [p, tone * (.49 + .66 * t) * (1.1 - .14 * Math.abs(s) + s * .08)];
+      const shade = .44 + .63 * t + .132 * sin(PI * t);
+      return [p, tone * shade * (1.08 - .13 * Math.abs(s) + s * .064)];
     }, plant + 1);
   }
   function finish() {
@@ -113,12 +149,12 @@ function tissue() {
     geometry.computeBoundingSphere();
     return geometry;
   }
-  return { grid, stalk, bulb, leaf, finish };
+  return { grid, stalk, bulb, leaf, finish, macro };
 }
 
 function blossom(work, kind, point, normal, opening, rng, level) {
   const flower = flowers[kind];
-  const near = level === 0;
+  const near = level <= 0;
   const far = level === 2;
   const align = new THREE.Quaternion().setFromUnitVectors(up, normal);
   const radius = flower.radius * (.71 + .43 * rng());
@@ -160,19 +196,38 @@ function blossom(work, kind, point, normal, opening, rng, level) {
       const reach = .046 + t * opening + (1 - opening) * .21 * sin(PI * t)
         - mature * t ** 4 * (.12 * s * s + notch + .03 * sin(phi + s * 9)
           - .041 * turn + .044 * inset);
-      const lip = (.043 * sin(7 * s + phi) * t ** 4 + .03 * wave * t
+      const lip = (.034 * sin(7 * s + phi) * t ** 4 + .022 * wave * t
         + .023 * sin(15 * s + 2 * phi) * t ** 3
         + .029 * t * sin(3 * phi + 5.6 * s) + .012 * sin(13 * t + phi) * s ** 4)
         * (1 + crimp) * profile;
+      // The top lip of each tepal curls out at its own angle. Its two
+      // shoulders unfold at different rates as the bud opens.
+      const reflex = mature * (.078 + .046 * turn) * (1. - s * s) * t ** 6;
       const lift = (1 - opening) * t + opening * bowl * t ** 1.79
         + .124 * sin(PI * t) + .107 * s * s * profile + lip + .026 * inset
         + mature * t * (s * twist + .039 * inset) - unfurl * t ** 4;
-      const p = point.clone().addScaledVector(outward, len * reach)
-        .addScaledVector(lateral, w).addScaledVector(normal, len * lift);
+      const p = point.clone().addScaledVector(outward, len * (reach + .57 * reflex))
+        .addScaledVector(lateral, w).addScaledVector(normal, len * (lift - reflex));
       const edge = .66 + .34 * t + .081 * wave + .14 * Math.abs(s) + .095 * turn;
       const shadow = .84 + .16 * t + inset * .11 * (1 - t);
       return [p, edge * shadow];
     }, kind);
+  }
+  if (work.macro && kind !== 3) {
+    // Small pointed sepals beneath the head. Use the same floral axis
+    // and leave bloom coordinates, pigment and plant RNG unchanged.
+    for (let i = 0; i < 5; i += 1) {
+      const angle = first + i * tau / 5;
+      const out = axis(angle).applyQuaternion(align);
+      const cross = side(angle).applyQuaternion(align);
+      work.grid(5, 2, 1, 0x778f4a, (t, s) => {
+        const w = .111 * (.02 + sin(PI * t));
+        const p = calyx.clone().addScaledVector(out, radius * (t * (bud ? .26 : .49) + w * .57))
+          .addScaledVector(cross, radius * w * s)
+          .addScaledVector(normal, radius * (-.076 + (bud ? .61 : .135) * t - w * s * s * .48));
+        return [p, .49 + .79 * t];
+      }, kind + 1, 17 + 49 * i);
+    }
   }
   if (bud) return;
   const base = point.clone().addScaledVector(normal, radius * .069);
@@ -189,10 +244,12 @@ function blossom(work, kind, point, normal, opening, rng, level) {
     const h = radius * ((kind === 3 ? .54 : .165) + .12 * rng());
     const tip = base.clone().addScaledVector(radial, r).addScaledVector(normal, h);
     const shade = kind === 2 ? 0x342234 : 0xe8a53b;
-    work.grid(kind === 3 ? 4 : 1, 1, 0, shade, (t, s) => {
+    work.grid(kind === 3 ? 4 : 1, work.macro ? 5 : 1, 0, shade, (t, s) => {
       const p = base.clone().addScaledVector(radial, r * (.41 + t * .59 + .19 * sin(t * PI)))
         .addScaledVector(normal, h * t);
-      p.addScaledVector(across, s * radius * (.019 - .009 * t));
+      const width = radius * (.019 - .009 * t);
+      if (work.macro) p.addScaledVector(radial, width * cos(PI * s));
+      p.addScaledVector(across, width * (work.macro ? sin(PI * s) : s));
       return [p, .77 + .46 * t];
     });
     const anther = new THREE.Quaternion().setFromUnitVectors(up,
@@ -216,8 +273,8 @@ function blossom(work, kind, point, normal, opening, rng, level) {
 // 同一組種子決定莖的著生、花心位置和傾角。遠近兩級改變採樣密度，保持每一朵的顏色和位置。
 export function wildflowers(kind, variation = 0, level = 0) {
   const base = 621179 + 1931 * variation + 13457 * kind;
-  const work = tissue();
-  const near = level === 0;
+  const work = tissue(level < 0);
+  const near = level <= 0;
   const far = level === 2;
   const heads = [];
   for (let i = 0; i < 8; i += 1) {
@@ -299,13 +356,19 @@ function spikelet(work, p, angle, rise, color, tuft, near) {
     work.grid(2, near ? 10 : 3, 2, color, (t, s) => {
       const a = PI * s;
       const fold = cos(a);
-      const flare = open * t ** 4;
-      const r = (.0032 + .0017 * sin(PI * t) + flare * (.0067 + .0024 * cos(5 * a))) * scale;
-      const run = reach * t * (.72 + .28 * open) + .0057 * flare * fold;
-      const point = p.clone().addScaledVector(radial, scale * run + .72 * r * fold)
-        .addScaledVector(lateral, r * sin(a));
-      point.y += scale * lip * (t - .31 * flare) - .81 * r * fold;
-      return [point, .48 + .38 * t + .49 * flare];
+      // Roll the upper lip back and let three lower lobes unfurl below
+      // it. The throat remains round at every opening angle.
+      const flare = open * t ** 2.8;
+      const lower = .5 + .5 * fold;
+      const lobes = cos(5 * a) * .5 + .5;
+      const bowl = .0032 + .0023 * sin(PI * t) + .0005 * t;
+      const r = (bowl + flare * (.0049 + .0029 * lobes)) * scale;
+      const rim = .0027 * lobes * t ** 5;
+      const run = reach * t * (.76 + .24 * open) + flare * (.0058 * lower + rim);
+      const point = p.clone().addScaledVector(radial, scale * run + .68 * r * fold)
+        .addScaledVector(lateral, r * sin(a) * (1. + .13 * lower));
+      point.y += scale * (lip * (t - .26 * flare) + rim - .0048 * flare * lower) - .69 * r * fold;
+      return [point, .48 + .34 * t + (.35 + .29 * lobes) * flare];
     }, 4);
   }
   if (!near) return;
@@ -320,8 +383,8 @@ function spikelet(work, p, angle, rise, color, tuft, near) {
 
 // 低矮芳香草本、銀綠葉薰衣草、灌木及乾穗禾草混植。不同分支由自己的種子決定節距和顏色。
 export function undergrowth(kind, level = 0) {
-  const near = level === 0;
-  const work = tissue();
+  const near = level <= 0;
+  const work = tissue(level < 0);
   const tuft = kind === 3;
   const count = tuft ? (near ? 104 : 51) : 12;
   for (let i = 0; i < count; i += 1) {
@@ -376,26 +439,59 @@ export function undergrowth(kind, level = 0) {
 
 // 綠籬從頂面探出的枝條沿外緣下垂，深淺不同的葉片朝向光線。
 export function overhang(level = 0) {
-  const work = tissue();
+  const work = tissue(level < 0);
   const rng = seeded(332815);
-  const near = level === 0;
+  const near = level <= 0;
   for (let i = 0; i < 11; i += 1) {
     const x = (i / 10 - .5) * .38;
     const height = .11 + .19 * rng();
     const reach = .146 + .118 * rng();
     const turn = (rng() - .5) * .39;
-    const drop = i % 4 ? height + .16 + .42 * rng() : .04;
-    const path = (t) => vector(x + turn * t + .045 * sin(t * 7 + i), height * t - drop * t ** 1.91,
-      -.18 + reach * 1.51 * (1 - (1 - t) ** 3.2));
+    const drop = i % 4 ? height + .19 + .34 * rng() : .04;
+    const wave = sin(i * 7.18);
+    const path = (t) => vector(x + turn * t + .045 * sin(t * 7 + i),
+      height * t - drop * t ** 1.91 + .026 * sin(9.5 * t + i) * t,
+      -.18 + reach * 1.51 * (1 - (1 - t) ** 3.2) + .043 * sin(8 * t + i) * t);
     work.stalk(path, .0045, 0x6b6c36, near ? 6 : 3, 3);
     for (let j = 0; j < 10; j += 1) {
       const t = (j + .69 * rng()) / 10;
-      const a = (j % 2 ? 1 : -1) * (.51 + .78 * rng());
-      const length = .061 + .071 * rng();
+      const a = (j % 2 ? 1 : -1) * (.31 + 1.14 * rng()) + .19 * wave;
+      const length = (.062 + .083 * rng()) * (1.12 - .28 * t ** 3);
       const green = choose(rng, greens[i % 3]);
-      const tilt = .074 + .065 * rng() - t * .068;
-      const tone = (.79 + .49 * rng()) * (1.36 - .42 * t);
-      work.leaf(path(t), a, tilt, length, .023 + .019 * rng(), .041, sin(i + j), green, tone, near);
+      const tilt = .043 + .11 * rng() - t * .077 + .031 * wave;
+      const tone = (.79 + .49 * rng()) * (1.36 - .29 * t);
+      const yaw = sin(2.7 * i + j * 1.3);
+      const sag = .023 + t * (.068 + wave * .033);
+      work.leaf(path(t), a, tilt, length, .022 + .023 * rng(), sag, yaw * 1.22, green, tone, near);
+    }
+  }
+  if (near) {
+    // Cover the exposed crest between the two trailing faces. Rosettes
+    // share a root and a local light level; older outer leaves lie flat
+    // against the hedge while the smaller central ones push through.
+    const shoots = seeded(429371);
+    const leaves = [0x5f7334, 0x70803f, 0x647737, 0x425929, 0x839053];
+    for (let i = 0; i < 9; i += 1) {
+      const root = vector((shoots() - .5) * .34, -.004, -.12 - .39 * shoots());
+      const tint = .67 + .62 * shoots();
+      const yaw = i * golden;
+      const size = .045 + .058 * shoots();
+      for (let j = 0; j < 6; j += 1) {
+        const outward = axis(yaw + j * golden);
+        const lateral = side(yaw + j * golden);
+        const length = size * (1.18 - .12 * j) * (.77 + .49 * shoots());
+        const curl = .49 + shoots() * .48;
+        const age = j === 0 && shoots() < .33;
+        const color = age ? 0x987039 : choose(shoots, leaves);
+        const sag = age ? .07 : .17 + .061 * j;
+        work.grid(4, 2, 1, color, (t, s) => {
+          const width = .26 * (.025 + sin(PI * t ** .92));
+          const p = root.clone().addScaledVector(outward, length * t)
+            .addScaledVector(lateral, length * (width * s + t * t * .13 * sin(yaw)));
+          p.y += length * (sag * t + width * (curl - s * s * .53 + s * .41 * sin(j)));
+          return [p, tint * (.4 + .54 * t + .22 * (1 - s * s))];
+        });
+      }
     }
   }
   return work.finish();

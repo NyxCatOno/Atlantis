@@ -9,6 +9,8 @@ import canopy from './outerCrown.js';
 import { groundPlan, masonry, streetside } from './outskirts.js';
 import { outerDefences } from './seaDefences.js';
 import { shadeTrees, landing, marketLane } from './coastalMarket.js';
+import { neighbourhoodHeight, pitchedFaces, quarter, roofForms, roofType } from './outerRoofs.js';
+import { precincts } from './precincts.js';
 
 export const cityRadius = 6350;
 const tau = Math.PI * 2;
@@ -53,14 +55,18 @@ export function landUse(x, z) {
 
 // 遠處仍有各自的屋面和牆身。把屋簷、暗窗、百葉、瓦脊放在同一批繪製。
 // 屋頂用頂點色指定坡度和向陽、背陽的瓦色。牆面往巷底逐漸變暗。
-function dwelling(terrace = false, detail = false) {
+export function dwelling(profile, detail = false) {
+  const terrace = !profile;
   const pos = [];
   const colors = [];
+  const joints = [];
   const indices = [];
-  const face = (points, tones) => {
+  const face = (points, tones, edges) => {
     const base = pos.length / 3;
     points.forEach((p, j) => {
       pos.push(...p);
+      if (edges) joints.push(...edges[j]);
+      else joints.push(0, 0, 0);
       colors.push(tones[j], tones[j], tones[j]);
     });
     indices.push(base, base + 1, base + 2);
@@ -68,7 +74,6 @@ function dwelling(terrace = false, detail = false) {
   };
   const eaves = [[-.5, .84, .5], [.5, .84, .5], [.5, .84, -.5], [-.5, .84, -.5]];
   const rim = (p, f, y) => [p[0] * f, y, p[2] * f];
-  const peak = [[-.27, 1, 0], [.27, 1, 0]];
   eaves.forEach((a, i) => {
     const b = eaves[(i + 1) % 4];
     const size = detail ? .954 : 1;
@@ -87,13 +92,13 @@ function dwelling(terrace = false, detail = false) {
           [.43, .4, .74, .74]);
       }
     }
-    if (terrace) return;
-    if (i % 2 === 0) face([a, b, peak[1 - i / 2], peak[i / 2]], [.79, .8, 1.13, 1.13]);
-    else face([a, b, peak[(3 - i) / 2]], [.8, .8, 1.08]);
   });
   if (terrace) face(eaves, [.87, .97, 1.13, 1.02]);
+  else pitchedFaces(profile, face);
   const geo = new THREE.BufferGeometry();
+  geo.userData.form = profile?.kind ?? 'terrace';
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('roofJoints', new THREE.Float32BufferAttribute(joints, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
@@ -126,11 +131,10 @@ export default function outerCity(scene, mats, terrain) {
   const random = seeded(32035);
   const near = outerBranches(scene);
   const wind = seeded(27114);
-  const shape = dwelling();
-  const terrace = dwelling(true);
+  const terrace = dwelling(null);
   const wall = streetside(mats);
   const joinery = outerJoinery(scene, mats, true);
-  const ornament = new Map([[shape, dwelling(false, true)], [terrace, dwelling(true, true)]]);
+  const ornament = new Map([[terrace, dwelling(null, true)]]);
   const { tex, mark, height, field } = groundPlan();
   const { geometry: foliage, material: green, depth: treeDepth } = canopy(tex);
   const body = new THREE.BoxGeometry();
@@ -144,24 +148,40 @@ export default function outerCity(scene, mats, terrain) {
   const meshes = [];
   const square = [];
   const trunks = [];
+  const districtTrees = [];
   const matrix = new THREE.Matrix4();
   const v = new THREE.Vector3();
   const tint = new THREE.Color();
-  function place(data, x, z, h, turn, w, d, color, height = 12, upper = false) {
+  const fired = new THREE.Color(0x713627);
+  const salt = new THREE.Color(0xc59473);
+  const soil = new THREE.Color(0x785846);
+  function place(data, x, z, h, turn, w, d, color, height = 12, upper = false, tone = .76 + random() * .39) {
     // 以色調的正負標示露臺增建層，頂點著色器讀回絕對值，保留同一批次與屋色。
-    const tone = .76 + random() * .39;
     data.push(x, height, z, h, turn, w, d, color, upper ? -tone : tone);
   }
-  function flush(data, geometry, material, label, far, forest = false) {
+  function flush(data, geometry, material, label, far, forest = false, windEnd = data.length) {
     if (data.length === 0) return;
     const batch = new THREE.InstancedMesh(geometry, material, data.length / 9);
+    let drawn = 0;
     for (let k = 0; k < data.length; k += 9) {
-      matrix.makeRotationY(geometry === foliage ? wind() * tau : data[k + 4]);
+      matrix.makeRotationY(geometry === foliage && k < windEnd ? wind() * tau : data[k + 4]);
+      if (geometry === foliage && !forest && joinery.insideWall(data[k], data[k + 2])) continue;
       matrix.scale(v.set(data[k + 5], data[k + 3], data[k + 6]));
       matrix.setPosition(data[k], data[k + 1], data[k + 2]);
-      batch.setMatrixAt(k / 9, matrix);
-      batch.setColorAt(k / 9, tint.setHex(data[k + 7]).multiplyScalar(data[k + 8]));
+      batch.setMatrixAt(drawn, matrix);
+      tint.setHex(data[k + 7]);
+      if (material === wall && geometry !== terrace) {
+        const district = quarter(data[k], data[k + 2]);
+        const weathered = Math.sin(data[k] * .124 + data[k + 2] * .37);
+        const source = district > 0 ? fired : salt;
+        tint.lerp(source, Math.min(.69, .14 + Math.abs(district) * .74));
+        if (weathered < -.52) tint.lerp(soil, .61);
+      }
+      batch.setColorAt(drawn, tint.multiplyScalar(data[k + 8]));
+      drawn += 1;
     }
+    batch.count = drawn;
+    if (!drawn) return;
     if (geometry === foliage) {
       batch.customDepthMaterial = treeDepth;
       near.add(batch, data === square);
@@ -335,8 +355,15 @@ export default function outerCity(scene, mats, terrain) {
             const turn = a + offset + (random() - .5) * .41;
             const w = dx * (.64 + .25 * random() + .042 * shore) * scale;
             const depth = dz * (.53 + .32 * random() + .043 * shore) * scale;
-            const h = high * (.52 + 1.05 * random()) + .89;
-            const flat = random() < flats;
+            const original = high * (.52 + 1.05 * random()) + .89;
+            const district = quarter(x, z);
+            const historic = marketLane(x, z, 30);
+            const h = historic ? original : neighbourhoodHeight(x, z, original, district);
+            // Keep the old plot decision to consume exactly the same
+            // sequence for its annexe, tree and all following parcels.
+            const originalFlat = random() < flats;
+            const breeze = Math.sin(x * .9174 + z * .369);
+            const flat = originalFlat || (!historic && flats < .41 && breeze > .79 + district * .19);
             const hue = random() < .52 ? red : choose(tiles);
             const lime = random() < .43 ? stoneType : choose(plaster);
             const y = streetHeight(x, z);
@@ -344,11 +371,12 @@ export default function outerCity(scene, mats, terrain) {
             place(flat ? roofs : houses, x, z, main, turn, w, depth, flat ? lime : hue, y - 1.21);
             mark(x, z, (w + depth) * .37);
             height(x, z, w, depth, turn, .89 * h);
-            if (flat && random() < .58) {
+            if (originalFlat && random() < .58) {
               const loft = random() > .74;
               const cap = random() < .045 ? h * .85 + 12 : 3.7 + 2.57 * random();
               const room = terraceRoom(x, z, w, depth, turn);
-              place(loft ? roofs : houses, room.x, room.z, cap,
+              const roomHeight = Math.min(cap, Math.max(6.27, Math.min(room.w, room.d) * 1.23));
+              place(loft ? roofs : houses, room.x, room.z, roomHeight,
                 room.angle, room.w, room.d, loft ? lime : hue, y + h - 1.36, true);
             } else if (random() < .21 + .22 * (1 - gradient)) {
               const wing = random() < .5 ? roofs : houses;
@@ -357,6 +385,12 @@ export default function outerCity(scene, mats, terrain) {
                 z + c * dz * .25 - side * w * .33 * s,
                 h * .77, turn + Math.PI / 2, depth * .67, w * .53,
                 wing === roofs ? lime : hue, y - 1.47);
+            } else if (flat && !originalFlat && breeze > .89) {
+              // A small off-centre utility room on the added sun terrace.
+              const room = terraceRoom(x, z, w, depth, turn);
+              const cap = 3.93 + 1.47 * Math.abs(Math.sin(x * 1.03 - z * .371));
+              place(houses, room.x, room.z, cap, room.angle, room.w, room.d,
+                hue, y + h - 1.36, true, .94 + district * .13);
             }
             if (random() < .23 + .11 * drift + .28 * shore) {
               grove(x + c * w * .56, z - s * w * .56, 3.62 + random() * 3.83, false, true);
@@ -365,9 +399,28 @@ export default function outerCity(scene, mats, terrain) {
         }
       }
     }
-    flush(houses, shape, wall, '外城里坊', far);
+    const windEnd = trees.length;
+    precincts(houses, roofs, stone, trees, {
+      mark, height, start, end, sector, count, landUse, onCourt: joinery.onCourt,
+    });
+    // Roof groups share the original material and transform layout. Pick a
+    // profile only after placing neighbours so no random stream is consumed.
+    const forms = roofForms(sector, start / 1000);
+    const types = forms.map(() => []);
+    for (let k = 0; k < houses.length; k += 9) {
+      const x = houses[k];
+      const z = houses[k + 2];
+      const type = roofType(x, z, houses[k + 5], houses[k + 6], houses[k + 3], quarter(x, z));
+      for (let n = k; n < k + 9; n += 1) types[type].push(houses[n]);
+    }
+    forms.forEach((profile, i) => {
+      if (!types[i].length) return;
+      const shape = dwelling(profile);
+      ornament.set(shape, dwelling(profile, true));
+      flush(types[i], shape, wall, '外城里坊', far);
+    });
     flush(roofs, terrace, wall, '外城露臺', far);
-    flush(trees, foliage, green, '外城樹冠', far);
+    districtTrees.push({ trees, far, windEnd });
     flush(stone, body, rock, '外城柱廊', far);
   }
   const rings = [1750, 2810, 4310, cityRadius - 36];
@@ -376,6 +429,12 @@ export default function outerCity(scene, mats, terrain) {
       district(rings[j - 1], rings[j], i, 20);
     }
   }
+  // Houses on the opposite side of a sector boundary are now registered.
+  // Submit the foliage in its original order, consuming the same wind field.
+  for (const { trees, far, windEnd } of districtTrees) {
+    flush(trees, foliage, green, '外城樹冠', far, false, windEnd);
+  }
+  districtTrees.length = 0;
 
   // 堤岸上的松柏與無花果樹遮蔽日照，避開橋頭及外牆門樓。
   for (let start = 1764; start < cityRadius - 95; start += 900) {

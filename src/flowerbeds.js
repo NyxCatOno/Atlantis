@@ -66,7 +66,10 @@ export default function flowerbeds(herbs) {
     if (!cells.has(key)) cells.set(key, { u, v, entries: [] });
     const variety = index + Number(index < 4 && random() < .5) * 4;
     const size = (.74 + h * .31) * (.87 + random() * .26);
-    matrix.makeRotationY(yaw).scale(scale.set(w, h, w)).setPosition(x, y, z);
+    // Rotate each trailing vine around its own root and vary its breadth.
+    const azimuth = index === 12 ? yaw + .41 * Math.sin(x * 9.7 + z * 13.4) : yaw;
+    const breadth = index === 12 ? .87 + .13 * Math.sin(x * 51.1 - z * 16.8) : 1;
+    matrix.makeRotationY(azimuth).scale(scale.set(w * breadth, h, w)).setPosition(x, y, z);
     const light = .72 + .35 * random();
     const color = new THREE.Color(light, light * (.9 + .16 * random()), light * (.79 + .26 * random()));
     cells.get(key).entries.push({
@@ -141,16 +144,41 @@ export default function flowerbeds(herbs) {
       batch('綠籬細枝', overhang(0), material, 180),
       batch('綠籬外葉', overhang(1), material, 930),
     ]);
+    // Allocate a shared close-up only the first time its species comes
+    // within arm's reach. The finer mesh replaces its ordinary draw.
+    const details = new Map();
+    const mobile = globalThis.matchMedia?.('(pointer: coarse)').matches;
+    const maxDetail = mobile ? 4 : 18;
+    function macro(code) {
+      if (!details.has(code)) {
+        let geometry;
+        if (code < 8) geometry = wildflowers(code % 4, Math.floor(code / 4), -1);
+        else if (code < 12) geometry = undergrowth(code % 4, -1);
+        else geometry = overhang(-1);
+        details.set(code, batch('Leaf and petal detail', geometry, material, maxDetail));
+      }
+      return details.get(code);
+    }
+    function place(mesh, plant) {
+      if (mesh.count >= mesh.instanceMatrix.count) return;
+      mesh.setMatrixAt(mesh.count, plant.transform);
+      mesh.setColorAt(mesh.count, plant.color);
+      mesh.count += 1;
+    }
+    const close = [];
     let filled = false;
     const last = new THREE.Vector3(0, -900, 0);
     const facing = new THREE.Vector3();
     const previous = new THREE.Vector3();
     let field = 0;
+    let lastQuality = -1;
     return (camera) => {
       const eye = camera.position;
+      const quality = camera.userData.quality?.percent ?? 50;
       camera.getWorldDirection(facing);
       if (last.distanceToSquared(eye) < .021 && Math.abs(camera.fov - field) < 2
-        && previous.dot(facing) > .997) return;
+        && previous.dot(facing) > .997 && quality === lastQuality) return;
+      lastQuality = quality;
       last.copy(eye);
       previous.copy(facing);
       field = camera.fov;
@@ -164,6 +192,8 @@ export default function flowerbeds(herbs) {
         filled = true;
       }
       draws.forEach((mesh) => { mesh.count = 0; });
+      const budget = quality < 50 ? 0 : Math.min(maxDetail, quality === 100 ? 18 : 10);
+      close.length = 0;
       for (const { u, v, entries } of cells.values()) {
         if ((u - eye.x) ** 2 + (v - eye.z) ** 2 > 248 ** 2) continue;
         for (const p of entries) {
@@ -176,17 +206,28 @@ export default function flowerbeds(herbs) {
           if (forward < -3.5 && forward * forward > sq * .01) continue;
           const options = catalog[p.variety];
           const size = p.size * zoom;
+          if (budget && sq < Math.min(2.75, 1.71 * size) ** 2 && forward > -.56) {
+            // Prefer the flowers actually in front of the lens. Plants at
+            // our feet can otherwise take the whole close-up budget.
+            const offAxis = Math.max(0, Math.sqrt(sq) - forward);
+            close.push({ plant: p, distance: (sq + offAxis * offAxis) / (size * size) });
+            continue;
+          }
           const near = (flower ? 5.6 : 4.35) * size;
           const mid = (flower ? 15.7 : 11.5) * size;
           let mesh = options[2] || options[1];
           if (sq < mid * mid && options[1].count < options[1].instanceMatrix.count) mesh = options[1];
           if (sq < near * near && options[0].count < options[0].instanceMatrix.count) mesh = options[0];
-          if (mesh.count >= mesh.instanceMatrix.count) continue;
-          mesh.setMatrixAt(mesh.count, p.transform);
-          mesh.setColorAt(mesh.count, p.color);
-          mesh.count += 1;
+          place(mesh, p);
         }
       }
+      close.sort((a, b) => a.distance - b.distance);
+      close.forEach(({ plant }, i) => {
+        const [near, middle] = catalog[plant.variety];
+        let mesh = i < budget ? macro(plant.variety) : near;
+        if (mesh.count >= mesh.instanceMatrix.count) mesh = middle;
+        place(mesh, plant);
+      });
       for (const mesh of draws) {
         mesh.visible = mesh.count > 0;
         if (!mesh.visible) continue;

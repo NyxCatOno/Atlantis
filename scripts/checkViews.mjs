@@ -32,7 +32,8 @@ async function sweep(width, height, hour, density, indices) {
   assert.deepEqual(errors, []);
   assert.equal(await page.locator('#menu button').count(), places.length);
   assert.equal(await page.locator('#density-value').textContent(), density + '%');
-  if (mobile) await page.tap('#guide');
+  const compact = !await page.locator('.brand .project-link').first().isVisible();
+  if (compact) await page.click('#guide');
   const sourceLink = page.getByRole('link', { name: /Atlantis on GitHub/ });
   assert.equal(await sourceLink.count(), 1);
   assert.equal(await sourceLink.getAttribute('href'), 'https://github.com/NyxCatOno/Atlantis');
@@ -40,10 +41,19 @@ async function sweep(width, height, hour, density, indices) {
   assert.match(await sourceLink.getAttribute('rel'), /\bnoopener\b/);
   // Check hit testing without leaving the local preview.
   await sourceLink.click({ trial: true, timeout: 4000 });
+  const siteLink = page.getByRole('link', { name: /luckyfish\.app/ });
+  assert.equal(await siteLink.count(), 1);
+  assert.equal(await siteLink.getAttribute('href'), 'https://www.luckyfish.app/');
+  assert.equal(await siteLink.getAttribute('target'), '_blank');
+  assert.match(await siteLink.getAttribute('rel'), /\bnoopener\b/);
+  await siteLink.click({ trial: true, timeout: 4000 });
+  const [repo, site] = await Promise.all([sourceLink.boundingBox(), siteLink.boundingBox()]);
+  assert.ok(repo.x + repo.width + 8 <= site.x && site.height >= 44);
+  assert.ok(site.x + site.width <= width);
   if (process.env.SHOTS) {
     await page.screenshot({ path: process.env.SHOTS + '/github-' + width + '.jpg', quality: 94 });
   }
-  if (mobile) await page.tap('#close');
+  if (compact) await page.click('#close');
   const checks = await page.evaluate(async (views) => {
     const source = document.getElementById('world');
     const list = document.getElementById('menu').children;

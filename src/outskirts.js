@@ -72,8 +72,9 @@ export function streetside(mats) {
     shader.uniforms.chisel = { value: mats?.ashlar?.map ?? null };
     shader.uniforms.shutters = { value: mats?.wood?.map ?? null };
     shader.uniforms.limeNormal = { value: mats?.plaster?.normalMap ?? null };
-    shader.vertexShader = exposure + vary + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.vertexShader = 'attribute vec3 roofJoints;\n' + exposure + vary + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
+      vRidge = roofJoints * vec3(span,span,slope);
       vSpray = sprayAt(instanceMatrix[3].xz,normalize(mat3(instanceMatrix)*normal));
       vHouse = position;
       vDistrict = 1.-smoothstep(1750.,2400.,length(instanceMatrix[3].xz));
@@ -115,6 +116,11 @@ export function streetside(mats) {
         float radius = mix(.108+.076*seed.x,.073,slitWindow);
         radius = mix(radius,clamp(cells.x*.98/dims.x,.147,.231),door);
         float top = mix(.133+.096*seed.y,.087,slitWindow)+.024*door;
+        float upstairs = (1.-store)*(1.-door);
+        float paired = upstairs * (1.-step(.43,family))*step(.19,bay);
+        float slender = upstairs * step(.66,family)*(1.-step(.78,bay));
+        radius = mix(radius,.241+.041*seed.x,paired)*(1.-.28*slender);
+        top = mix(top,min(.226,top*1.12),slender)*(1.-.09*paired);
         // Set-out is shared with the projecting joinery. Take derivatives
         // before the shift, so an irregular bay cannot blur the next one.
         uv.x -= (1.-door)*((bay-.5)*.137+(family-.5)*.046);
@@ -124,6 +130,8 @@ export function streetside(mats) {
         float occupied = max(door,step(.08+.17*store,bay));
         float lip = hole.y*(1.-door*step(uv.y,.5));
         float aperture = occupied*(1.-smoothstep(radius-w,radius+w,hole.x))*(1.-smoothstep(top-h,top+h,lip));
+        float mullion = .097*cells.x/dims.x;
+        aperture *= 1.-paired*(1.-smoothstep(mullion-.54*w,mullion+w,hole.x));
         float close = 1.-smoothstep(80.,232.,length(vViewPosition));
         vec2 shift = vec2(0.);
         float gap = 0.;
@@ -275,7 +283,7 @@ export function streetside(mats) {
           // 打開的木板靠在窗洞兩側，保留上、下橫拉條。
           float panel = smoothstep(radius+.007,radius+.022+w,hole.x)
             *(1.-smoothstep(radius*1.87-w,radius*1.87+w,hole.x));
-          panel *= occupied*(1.-shut)*(1.-slitWindow)*step(.25,bay)
+          panel *= occupied*(1.-shut)*(1.-slitWindow)*(1.-paired)*step(.25,bay)
             *(1.-smoothstep(top-h,top+h,lip))*close;
           panel *= smoothstep(69.,108.,length(vViewPosition));
           vec3 faded = mix(vec3(.95,.52,.26),vec3(.38,.61,.59),step(.71,family));

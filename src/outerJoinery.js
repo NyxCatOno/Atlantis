@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import blockLibrary from './chamfer.js';
 import { workshop } from './streetWorkshop.js';
 import { coastalMarket, landing, marketLane } from './coastalMarket.js';
+import { dryingFrame } from './outerRoofs.js';
 
 const { abs, cos, sin, floor, fround, PI, hypot, min, max } = Math;
 const fract = (x) => x - floor(x);
@@ -29,8 +30,14 @@ export function openings(w, h, sx, sz, front, upper, aperture) {
       const store = !upper && !j && !door;
       if (!door && bay < (store ? .25 : .08)) continue;
       const slit = store && family >= .4;
-      const r = door ? min(.231, max(.147, .98 / pitch)) : slit ? .073 : .108 + .076 * sx;
-      const dy = slit ? .087 : .133 + .096 * sz;
+      const paired = !store && !door && family < .43 && bay > .19;
+      const narrow = !store && !door && family > .66 && bay < .78;
+      let r = .108 + .076 * sx;
+      let dy = .133 + .096 * sz;
+      if (door) r = min(.231, max(.147, .98 / pitch));
+      else if (slit) { r = .073; dy = .087; }
+      else if (paired) { r = .241 + .041 * sx; dy *= .91; }
+      else if (narrow) { r *= .72; dy = min(.226, dy * 1.12); }
       // Match the shifted window coordinates on the distant facade.
       const dx = door ? 0 : (bay - .5) * .137 + (family - .5) * .046;
       const dySill = door ? 0 : (bay - .5) * .053;
@@ -39,7 +46,7 @@ export function openings(w, h, sx, sz, front, upper, aperture) {
       const top = min(.805 * h, y + tier * (dy + (door ? .024 : 0)));
       const low = door ? sunk : y - tier * dy;
       if (abs(x) + pitch * r + .1 < .477 * w && top > low + .15) {
-        aperture(x, low, top, pitch * r, door, slit, bay, j, family);
+        aperture(x, low, top, pitch * r, door, slit, bay, j, family, paired);
       }
     }
   }
@@ -76,6 +83,9 @@ function fitOut(home, eye, wood, stone, goods, nearby) {
   const beam = 0x976043;
   const pale = 0xb6a48e;
   const base = 0x978575;
+  if (flat && !upper && distance < 132) {
+    dryingFrame({ x, y, z, w, d, h, angle, sx, sz, distance, batch, index }, nearby, wood, goods);
+  }
   for (let side = 0; side < 4; side += 1) {
     const turn = angle + side * PI / 2;
     const span = side % 2 ? d : w;
@@ -133,7 +143,7 @@ function fitOut(home, eye, wood, stone, goods, nearby) {
     }
     let entrance;
     const sills = [];
-    openings(span, h, sx, sz, side === 0, upper, (u, low, top, r, door, slit, bay, j, family) => {
+    openings(span, h, sx, sz, side === 0, upper, (u, low, top, r, door, slit, bay, j, family, paired) => {
       if (goods && !j && !door && !upper && distance < 108) {
         const shutters = !slit && bay >= .25 && bay < .64;
         sills.push({ u, top, radius: r * (shutters ? 2 : 1) + .34 });
@@ -174,6 +184,9 @@ function fitOut(home, eye, wood, stone, goods, nearby) {
           part(wood, u + sign * (r + .107), top - .113, .432, .146, .141, .81, dark, -.738);
         }
         for (const q of [.19, .83]) part(wood, u, low + (top - low) * q, .042, wide, .116, .092, dark);
+      } else if (paired) {
+        part(stone, u, mid, .085, .193, top - low, .216, pale);
+        part(stone, u, top - .071, .085, .336, .141, .302, base);
       } else if (slit) {
         for (const q of [-.5, 0, .5]) part(wood, u + q * r, mid, .027, .041, top - low, .043, dark);
       } else if (bay >= .25 && bay < .64 && abs(u) + 2 * r + .056 < .477 * span) {
@@ -222,7 +235,7 @@ function fitOut(home, eye, wood, stone, goods, nearby) {
         }
       }
     });
-    if (goods && !upper && distance < 108 && tier > 2.9) {
+    if (goods && !upper && distance < 108 && tier > 2.9 && side !== home.court) {
       workshop(home, nearby, {
         span, side, sx, sz, entrance, sills, tier, edge, c, s, x, y, z,
       }, { prop, part, stone, wood, goods });
@@ -307,14 +320,41 @@ export default function outerJoinery(scene, mats, withMarket = false) {
   const stone = layer(root, mats?.limestone, 7200, '外城石作');
   const previous = new THREE.Vector3(0, Infinity, 0);
   const nearby = [];
+  const courts = new Map();
+  function onCourt(x, z, flank) {
+    courts.set(`${fround(x)},${fround(z)}`, flank === 0 ? 2 : (flank + 4) % 4);
+  }
   function register(batch, flat) {
     const m = batch.instanceMatrix.array;
     for (let index = 0; index < batch.count; index += 1) {
       const k = index * 16;
       const id = key(floor(m[k + 12] / width), floor(m[k + 14] / width));
       if (!cells.has(id)) cells.set(id, []);
-      cells.get(id).push({ batch, index, flat, distance: 0 });
+      const court = courts.get(`${m[k + 12]},${m[k + 14]}`);
+      cells.get(id).push({ batch, index, flat, distance: 0, court });
     }
+    // The map is shared by all roof forms in this sector.
+    if (flat) courts.clear();
+  }
+  // Reuse the joinery grid to reject trunks rooted inside a building.
+  // Test both rotated axes; canopies overhanging a roof are intentional.
+  function insideWall(x, z) {
+    for (let i = floor((x - 30) / width); i <= floor((x + 30) / width); i += 1) {
+      for (let j = floor((z - 30) / width); j <= floor((z + 30) / width); j += 1) {
+        const list = cells.get(key(i, j));
+        if (!list) continue;
+        for (const { batch, index } of list) {
+          const m = batch.instanceMatrix.array;
+          const k = 16 * index;
+          const dx = x - m[k + 12];
+          const dz = z - m[k + 14];
+          if (abs(dx) > 30 || abs(dz) > 30 || batch.instanceColor.array[3 * index] < 0) continue;
+          if (abs(dx * m[k] + dz * m[k + 2]) < .5 * (m[k] ** 2 + m[k + 2] ** 2)
+            && abs(dx * m[k + 8] + dz * m[k + 10]) < .5 * (m[k + 8] ** 2 + m[k + 10] ** 2)) return true;
+        }
+      }
+    }
+    return false;
   }
   // Replay just the market blocks with the same placement functions used
   // for rendering. The walk grid must not depend on the current camera LOD.
@@ -381,5 +421,5 @@ export default function outerJoinery(scene, mats, withMarket = false) {
     wood.flush();
     stone.flush();
   }
-  return { register, update, indexMarket };
+  return { register, update, indexMarket, onCourt, insideWall };
 }

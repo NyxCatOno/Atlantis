@@ -13,6 +13,11 @@ test('視點依原編號跳轉，古希臘文可省略附加符號，英文可�
   assert.deepEqual(matchingViews(places, 'market coastal'), [173]);
   assert.deepEqual(matchingViews(places, 'κλυδων'), [174]);
   assert.deepEqual(matchingViews(places, '#176'), [175]);
+  assert.deepEqual(matchingViews(places, 'city plain'), [176]);
+  assert.deepEqual(matchingViews(places, 'αυλαι'), [177]);
+  assert.deepEqual(matchingViews(places, 'blossom'), [178]);
+  assert.deepEqual(matchingViews(places, 'ΑΦΡΟΣ'), [179]);
+  assert.deepEqual(matchingViews(places, 'olive branches'), [180]);
   assert.deepEqual(matchingViews(places, '  '), places.map((_, i) => i));
 });
 

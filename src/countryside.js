@@ -149,8 +149,9 @@ export default function countryside(b, rnd, streets, woodland) {
         vec4 site = texture2D(urbanMap, .5 + p / 12800.);
         float sight = length(cameraPosition-vHill);
         vec2 dx = dFdx(p), dy = dFdy(p);
+        float closeGround = 1. - smoothstep(74.,176.,sight);
         float closeRoad = (1. - smoothstep(106.,328.,sight))
-          * smoothstep(1880.,2400.,r) * (1. - smoothstep(.05,.314,site.g));
+          * smoothstep(1740.,1790.,r) * (1. - smoothstep(.05,.314,site.g));
         // Skip the two old projection reads wherever the close pavement
         // covers them completely. Retain their cross-fade at distance.
         float chalk = .089;
@@ -241,8 +242,22 @@ export default function countryside(b, rnd, streets, woodland) {
         harvest *= mix(vec3(.68,.79,.65),vec3(1.26,1.12,1.14),weather);
         vec3 sand = vec3(.405,.302,.166) * (.52+.17*grain+.25*ridge+.18*cloud);
         vec3 openLand = mix(harvest*(.78+.19*grain+.16*ridge),sand,quay);
-        stone = mix(stone,openLand,smoothstep(.048,.314,site.g));
-        float meadow = smoothstep(.39,.84,site.g+.12*(grain-.92));
+        // The ground map has 6.25 metre texels. Break up its straight
+        // boundaries under the trees with the same dirt as the paved lanes.
+        float plot = site.g;
+        if (closeGround > .0 && site.g > .015) {
+          vec3 leaf = textureGrad(stubbleMap,uv*.453,dx*.453,dy*.453).rgb;
+          vec3 dust = textureGrad(screeMap,p*.29,dx*.29,dy*.29).rgb;
+          float grit = clamp(3.3*leaf.g+1.6*dust.r,.38,1.54);
+          plot += closeGround * (.21*(grit-.84)+.13*(loess-.87));
+          vec3 soil = vec3(.29,.207,.115)*(.31+.81*grit);
+          openLand = mix(openLand,soil,closeGround*.89);
+          turf *= mix(vec3(1.),.32+5.1*leaf,closeGround);
+          microNormal.xz += closeGround * smoothstep(.034,.21,plot)
+            * clamp(2.1*(dust.rg-leaf.gr),vec2(-.27),vec2(.27));
+        }
+        stone = mix(stone,openLand,smoothstep(.048,.314,plot));
+        float meadow = smoothstep(.39,.84,plot+.12*(grain-.92));
         diffuseColor.rgb = mix(stone,turf,meadow) * mix(shade,1.,quay*.73);
         #if NUM_DIR_LIGHTS > 0
           vec3 sun = inverseTransformDirection(directionalLights[0].direction,viewMatrix);
