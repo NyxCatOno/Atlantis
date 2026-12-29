@@ -1,0 +1,163 @@
+import * as THREE from 'three';
+
+// 屋身沿用門窗繪圖的座標。石材、木紋與表面蝕痕以公尺取樣，避免隨窗格拉長。
+const maxOpenings = 18;
+export const windowDepth = .15;
+const varyings = `
+  varying vec4 vWall;
+  varying vec3 vWallEye;
+`;
+
+const wallVertex = `
+  mat4 house = modelMatrix * instanceMatrix;
+  vec3 across = abs(normal.x) > .5 ? -normal.x * house[2].xyz
+    : (normal.z < 0. ? -house[0].xyz : house[0].xyz);
+  vec3 upWall = abs(normal.y) > .5 ? -normal.y * house[2].xyz : house[1].xyz;
+  vec3 toStreet = cameraPosition - (house * vec4(transformed, 1.)).xyz;
+  vWallEye = vec3(dot(toStreet, normalize(across)), dot(toStreet, normalize(upWall)),
+    dot(toStreet, normalize(mat3(house) * normal)));
+  vec2 phase = fract(house[3].xz * vec2(.8753,.3943) + normal.xz * .351);
+  vWall = vec4(length(across), length(upWall), phase);
+  vNormalMapUv = uv * vWall.xy * .31 + phase;
+`;
+
+const uniforms = `
+  uniform vec2 wallGrid;
+  uniform vec4 wallOpenings[${maxOpenings}];
+  uniform sampler2D lime, wallStone, wallStoneNormal, wallWood, wallWoodNormal;
+`;
+
+// 遠處只需畫布與石灰的漫反射、法線。近處用同一扇門窗的邊界計算視差及框邊積灰。
+const wallFragment = `
+  #include <map_fragment>
+  vec2 wallSize = vWall.xy;
+  vec2 wallP = vMapUv * wallSize;
+  vec2 wallDX = dFdx(wallP), wallDY = dFdy(wallP);
+  float wallAA = max(.003, .5 * (length(wallDX) + length(wallDY)));
+  float wallDetail = 1. - smoothstep(34., 136., length(vViewPosition));
+  float limeGrain = texture2D(lime, vNormalMapUv).r;
+  float corner = min(wallP.x, wallSize.x - wallP.x);
+  float damp = 1. - smoothstep(.0, 1.15, wallP.y + (limeGrain - .265) * .71);
+  vec3 wallN = texture2D(normalMap, vNormalMapUv).xyz * 2. - 1.;
+  wallN.xy *= normalScale;
+  float wallRough = .89;
+  diffuseColor.rgb *= clamp(.69 + limeGrain * 1.14, .64, 1.3);
+  diffuseColor.rgb *= 1. - .33 * damp - .14 * (1. - smoothstep(.0, .14, corner))
+    - .18 * smoothstep(.82, 1., vMapUv.y);
+  if (wallDetail > .001) {
+    vec2 cell = floor(vec2(vMapUv.x, (1. - vMapUv.y) * (384. / 344.)) * wallGrid);
+    cell = clamp(cell, vec2(0.), wallGrid - 1.);
+    vec4 aperture = wallOpenings[int(cell.y * wallGrid.x + cell.x)];
+    vec2 q = (vMapUv - aperture.xy) * wallSize;
+    vec2 extent = aperture.zw * wallSize;
+    vec2 inset = vec2(extent.x - abs(q.x), min(q.y, extent.y - q.y));
+    float edge = min(inset.x, inset.y);
+    float inside = smoothstep(-wallAA, wallAA, edge);
+    float door = 1. - step(.001, aperture.y);
+    vec2 brush = wallSize / vec2(768.,384.);
+    float lintel = min(inset.x + (10. + door * 8.) * brush.x,
+      min(q.y - extent.y, extent.y + 10. * brush.y - q.y));
+    float sill = min(inset.x + 10. * brush.x, min(-q.y, 4. * brush.y + q.y));
+    float crosspiece = smoothstep(-wallAA, wallAA, lintel);
+    float frame = max(crosspiece, smoothstep(-.085 - wallAA, -.075 + wallAA, edge));
+    float overhang = max(.0,wallSize.y - wallP.y - .45);
+    float eaveShade = .59*exp(-4.2*overhang) + .16*exp(-1.4*overhang);
+    float sillShade = smoothstep(-.27,.0,inset.x) * (1. - smoothstep(.0,.16,q.y))
+      * exp(-5.7 * abs(q.y + .11)) * (1.-door);
+
+    vec2 streak = vec2(.87, .145);
+    float wash = textureGrad(lime, wallP * streak + vWall.zw, wallDX * streak, wallDY * streak).r;
+    float runoff = (1. - smoothstep(.02, .23, abs(inset.x) + (wash - .28) * .29))
+      * (1. - smoothstep(.0, 1.5, abs(q.y))) * (1. - step(.0, q.y));
+    float damage = .43 * (1. - smoothstep(.0, .32, corner)) + .38 * damp
+      + .32 * runoff + (.3 - limeGrain) * 2.15 + (.27 - wash) * 1.37;
+    float spall = smoothstep(.64, .76, damage);
+    float footing = 1. - smoothstep(-wallAA, wallAA,
+      wallP.y - wallSize.y * .13 + (wash - .27) * .07);
+    float stone = max(footing, spall) * (1. - frame);
+    vec3 finish = diffuseColor.rgb * clamp(.76 + .9 * wash, .68, 1.2);
+    finish *= 1. - .25 * runoff - .22 * spall * (1. - spall);
+    vec3 finishN = wallN;
+    finishN.xy += (textureGrad(normalMap, wallP * 1.62 + vWall.wz,
+      wallDX * 1.62, wallDY * 1.62).xy - .5) * .66;
+    if (stone > .001) {
+      vec2 blocks = wallP * .31 + vec2(vWall.z, .003);
+      vec3 masonry = textureGrad(wallStone, blocks, wallDX * .31, wallDY * .31).rgb;
+      vec3 masonryN = textureGrad(wallStoneNormal, blocks, wallDX * .31, wallDY * .31).xyz * 2. - 1.;
+      finish = mix(finish, masonry * vec3(.8,.7,.62) * (1. - .53 * damp), stone);
+      finishN = mix(finishN, masonryN, stone);
+    }
+
+    // 門扇和窗板後退至牆內。斜看僅露出內側壁，取樣不能跨進隔壁窗格。
+    vec2 shift = mix(${windowDepth}, .08, door) * vWallEye.xy / max(vWallEye.z, max(.01, length(vWallEye) * .32));
+    vec2 back = q - shift;
+    vec2 bound = vec2(extent.x - abs(back.x), min(back.y, extent.y - back.y));
+    float visible = smoothstep(-wallAA, wallAA, min(bound.x, bound.y));
+    vec2 pane = clamp(back, vec2(-extent.x, 0.), extent);
+    vec3 shutter = textureGrad(map, aperture.xy + pane / wallSize, wallDX / wallSize, wallDY / wallSize).rgb;
+    vec3 reveal = vec3(.086,.049,.027) * (.52 + .48 * visible);
+    finish = mix(finish, mix(reveal, shutter, visible), inside);
+    float fibre = 1.;
+    if (frame > .001) {
+      // 過梁的木紋橫向，門板的木紋縱向。切線空間法線跟著木紋一起轉。
+      mat2 cut = crosspiece > .5 ? mat2(0.,.43,-.81,0.) : mat2(.81,0.,0.,.43);
+      vec2 board = cut * (wallP - shift * inside) + vWall.zw;
+      vec3 timber = textureGrad(wallWood, board, cut * wallDX, cut * wallDY).rgb;
+      vec3 timberN = textureGrad(wallWoodNormal, board, cut * wallDX, cut * wallDY).xyz * 2. - 1.;
+      if (crosspiece > .5) timberN.xy = vec2(timberN.y, -timberN.x);
+      fibre = clamp(.48 + dot(timber, vec3(1.5,1.7,.45)), .46, 1.8);
+      if (door > .5) {
+        // 與畫布上九片門板的分縫對齊，距離拉遠時濾掉細小的稜線。
+        float width = max(.01, extent.x - 5. * brush.x);
+        float seam = (fract((pane.x / width + 1.) * 4.5 + .5) - .5) * width / 4.5;
+        float joint = (1. - smoothstep(.004,.016,abs(seam))) * visible * inside
+          * (1. - smoothstep(.007,.035,wallAA)) * step(abs(pane.x), width);
+        fibre *= 1. - .41 * joint;
+        timberN.x -= sign(seam) * .65 * joint;
+      }
+      finishN = mix(finishN, timberN, frame);
+    }
+    float occlusion = 1. - smoothstep(.0, .17, abs(edge));
+    finish *= mix(1., fibre, frame) * (1. - .39 * occlusion);
+    finish *= (1.-eaveShade) * (1.-.53*sillShade) *
+      (1.-.45*exp(-5.5*max(.0,wallP.y-.62))*(1.-door*frame));
+    vec2 bevel = inset.x < inset.y ? vec2(-sign(q.x), 0.) : vec2(0., sign(.5 * extent.y - q.y));
+    float chamfer = 1. - smoothstep(.01, .05, wallAA);
+    finishN.xy += bevel * .47 * (1. - smoothstep(.0, .033, abs(edge))) * chamfer;
+    finishN.y += .52 * chamfer * (1. - smoothstep(.0, .028, abs(lintel))) * sign(q.y - extent.y - 5. * brush.y);
+    finishN.y += .52 * chamfer * (1. - smoothstep(.0, .028, abs(sill))) * sign(q.y + 2. * brush.y) * (1. - door);
+    wallN = mix(wallN, finishN, wallDetail);
+    diffuseColor.rgb = mix(diffuseColor.rgb, finish, wallDetail);
+    wallRough = mix(wallRough, mix(.92 - wash * .16, .69 - fibre * .082, frame), wallDetail);
+  }
+`;
+
+export default function makeFacade(map, openings, stories, bays, { plaster, ashlar, wood }) {
+  const facade = new THREE.MeshStandardMaterial({ map, normalMap: plaster.normalMap, roughness: .89 });
+  facade.name = 'painted stucco';
+  facade.userData.openings = openings;
+  facade.normalScale.set(.78, .78);
+  const bounds = openings.map((bay) => new THREE.Vector4(bay.x + .5, bay.y, bay.w / 2, bay.h));
+  while (bounds.length < maxOpenings) bounds.push(new THREE.Vector4());
+  facade.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, {
+      wallGrid: { value: new THREE.Vector2(bays, stories) },
+      wallOpenings: { value: bounds },
+      lime: { value: plaster.map },
+      wallStone: { value: ashlar.map },
+      wallStoneNormal: { value: ashlar.normalMap },
+      wallWood: { value: wood.map },
+      wallWoodNormal: { value: wood.normalMap },
+    });
+    shader.vertexShader = varyings + shader.vertexShader.replace(
+      '#include <project_vertex>', `${wallVertex}\n#include <project_vertex>`,
+    );
+    shader.fragmentShader = varyings + uniforms + shader.fragmentShader
+      .replace('#include <map_fragment>', wallFragment)
+      .replace('#include <normal_fragment_maps>', `
+        normal = normalize(tbn * wallN);
+        roughnessFactor = wallRough;
+      `);
+  };
+  return facade;
+}

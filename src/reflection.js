@@ -1,0 +1,143 @@
+import * as THREE from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+
+// 取腳下主要水平面作鏡像，依石材法線與磨損程度讀不同的模糊層。
+// 這張圖供表面著色取樣，場景裡不放置鏡子。
+export default function reflection(renderer, scene, mobile) {
+  const plane = new Reflector(new THREE.PlaneGeometry(), {
+    textureWidth: mobile ? 384 : 768,
+    textureHeight: mobile ? 256 : 512,
+    multisample: 0,
+  });
+  plane.rotation.x = -Math.PI / 2;
+  const texture = plane.getRenderTarget().texture;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  const projection = new THREE.Matrix4();
+  const inverse = new THREE.Matrix4();
+  const uniforms = {
+    polishedMap: { value: null },
+    polishedMatrix: { value: projection },
+    polishedY: { value: -200 },
+  };
+  // Observe the built pools before the visibility pass repacks their instances.
+  const pools = [];
+  function prepare() {
+    const model = new THREE.Matrix4();
+    scene.children.forEach((mesh) => {
+      if (mesh.name !== 'spring' || mesh.geometry.type !== 'BoxGeometry') return;
+      for (let i = 0; i < mesh.count; i += 1) {
+        mesh.getMatrixAt(i, model);
+        const m = model.elements;
+        pools.push({
+          x: m[12], z: m[14], y: m[13] + .5 * m[5],
+          dx: (Math.abs(m[0]) + Math.abs(m[8])) / 2,
+          dz: (Math.abs(m[2]) + Math.abs(m[10])) / 2,
+        });
+      }
+    });
+  }
+  let pose = '';
+  function refresh(camera, key) {
+    const { x, y, z } = camera.position;
+    const upper = Math.abs(x) < 39 && Math.abs(z + 21) < 65 && y > 51.05;
+    let floor = upper ? 51 : 12;
+    let nearest = 15;
+    pools.forEach((p) => {
+      if (y <= p.y + .06 || y - p.y > 13) return;
+      const distance = Math.hypot(Math.max(0, Math.abs(x - p.x) - p.dx),
+        Math.max(0, Math.abs(z - p.z) - p.dz), y - p.y);
+      if (distance >= nearest) return;
+      nearest = distance;
+      floor = p.y;
+    });
+    if (y < floor + .06 || y - floor > 13 || camera.rotation.x > .62) {
+      uniforms.polishedY.value = -200;
+      pose = '';
+      return;
+    }
+    // 固定日夜時鐘只鎖定日照，殿裡移動的行人與火光仍需更新倒影。
+    const hall = upper && Math.abs(x) < 16 && Math.abs(z + 21) < 38;
+    const tick = Math.floor((scene.userData.lampTime?.value ?? 0) * 12);
+    const mirrorKey = hall ? key + '/' + tick : key;
+    if (pose === mirrorKey) return;
+    pose = mirrorKey;
+    plane.position.y = floor;
+    plane.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    const hidden = [];
+    scene.children.forEach((object) => {
+      if (!object.visible || (!object.isMesh && !object.userData.dynamic)) return;
+      if (hall && object.name === '行人') {
+        for (const child of object.children) {
+          if (child.visible && (child.position.y < 50 || Math.abs(child.position.x) > 15)) {
+            hidden.push(child);
+            child.visible = false;
+          }
+        }
+        return;
+      }
+      if (hall && object.name === '夜間燈火') {
+        for (const child of object.children) {
+          if (child.visible && child.name === '窗後油燈') {
+            hidden.push(child);
+            child.visible = false;
+          }
+        }
+        return;
+      }
+      if (object.name === 'spring' || object.userData.suburb || !object.isInstancedMesh || (object.boundingSphere
+        && object.boundingSphere.distanceToPoint(camera.position) > 110)) {
+        hidden.push(object);
+        object.visible = false;
+      }
+    });
+    uniforms.polishedMap.value = null;
+    uniforms.polishedY.value = -200;
+    const update = renderer.shadowMap.needsUpdate;
+    try {
+      scene.userData.withSilhouettes(() => plane.onBeforeRender(renderer, scene, camera), 'floor');
+    } finally {
+      renderer.shadowMap.needsUpdate = update;
+      hidden.forEach((object) => { object.visible = true; });
+    }
+    projection.copy(plane.material.uniforms.textureMatrix.value)
+      .multiply(inverse.copy(plane.matrixWorld).invert());
+    uniforms.polishedMap.value = texture;
+    uniforms.polishedY.value = floor;
+  }
+  return { uniforms, refresh, prepare };
+}
+
+export const reflectionGLSL = `
+uniform mat4 polishedMatrix;
+uniform sampler2D polishedMap;
+uniform float polishedY;
+`;
+
+export const floorLight = `
+if ((surface.z < -.5 || surface.x > 0.) && w.y > .95
+    && abs(vStone.y-polishedY)<.09 && range < 48.) {
+  vec4 coord = polishedMatrix*vec4(vStone,1.);
+  vec2 targetUv = coord.xy/coord.w;
+  vec2 distortion = by*(.007 + .014*roughnessFactor)+micro*.002;
+  float gloss = surface.z < -.5 ? .60 : .36;
+  float grazed = 1.-max(0.,dot(normal,normalize(vViewPosition)));
+  float amount = (.07+pow(grazed,3.5)*.77) * gloss * (.66 + .46*salt) * (1.-seam);
+  amount *= 1.-smoothstep(24.,48.,range);
+  amount *= 1.-smoothstep(5.,13.,cameraPosition.y-polishedY);
+  float softness = clamp((roughnessFactor-.18)*5.+log2(.72+range*.37),1.,5.);
+  // 殿內銅地反照正面的祭壇和吊燈。腳步磨亮的中線比接縫與側板更清楚。
+  float hallFloor = inHall*(1.-smoothstep(4.5,5.2,abs(vStone.x)));
+  float worn = hallFloor*(1.-smoothstep(.9,3.8,abs(vStone.x)));
+  amount = mix(amount,(.12+.31*grazed+.092*worn)*(.82+.34*salt)*(1.-seam),hallFloor);
+  softness = mix(softness,clamp(.72+3.47*roughnessFactor+.047*range-.38*worn,.92,4.4),hallFloor);
+  distortion *= 1.+.73*hallFloor;
+  vec3 reflection = textureLod(polishedMap,clamp(targetUv+distortion,.003,.997),softness).rgb;
+  reflection *= mix(vec3(1.),vec3(.94,.84,.76),hallFloor);
+  reflectedLight.directDiffuse *= 1.-hallFloor*.29;
+  reflectedLight.indirectSpecular *= .47;
+  reflectedLight.indirectSpecular += min(reflection,vec3(2.6))*amount;
+  reflectedLight.indirectDiffuse *= 1.-amount*.78;
+}
+`;

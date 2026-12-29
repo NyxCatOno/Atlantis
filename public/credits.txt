@@ -1,0 +1,309 @@
+Ἀτλαντὶς
+
+Craftsmanship in the city and harbor · Original project work
+Running scripts/workshop.mjs generates textures/workshop.png. Its three linear channels store stone veining, wood grain, and wear.
+Procedural textures for hulls, sail seams, ropes, petals, and fish scales complement the materials credited below.
+The comparison images in materials/ and the stills in art/materials/ come from this project’s WebGL renderer.
+The fishing nets, wooden floats, wicker traps, ropes, shipyard hoists, lacquerware, textiles, fresh fruit, flowers, grasses, and ritual vessels in the temple were modeled for this project.
+The submerged portions of the oars and hulls use the original boat geometry. The code in src/spindrift.js stores surface bubbles in the alpha channel of the ripple map.
+The body color and gill cover markings of the gilthead seabream (Sparus aurata) follow the species reference from the Food and Agriculture Organization of the United Nations. The fish models and scales are original work.
+https://www.fao.org/fishery/docs/CDrom/aquaculture/I1129m/file/en/en_giltheadseabr.htm
+
+Scene lighting · Original project work
+The files light/hall.bin, light/island.bin, and light/rings.bin store diffuse lighting data for the static scene.
+Running scripts/transport.mjs exports 2,169,752 triangles for sampling by scripts/irradiance.py.
+To produce light/portico.png, scripts/bakeSilver.mjs captures ambient light at four locations in the temple colonnade at sixteen times of day.
+The lighting calculations use the current scene and the materials and skies credited below. The arrangement of ritual vessels, decorative motifs on still-life objects, and details of daily life in the outer city are artistic interpretations.
+
+Nereid sculptures · Statens Museum for Kunst (SMK) · CC0 1.0
+The thirteen scans below come from the Royal Cast Collection at the National Gallery of Denmark. The scans were cropped, simplified, reposed, and recombined, with ambient occlusion baked into the vertices. The dolphins, sea spray, ribbons, and arrangement of the figures are original work. Some hands also use the MakeHuman data credited below.
+Ubekendt, Kvinde med hovedet drejet mod h, , KAS531
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Kvinde_med_hovedet_drejet_mod_h%2C_%2C_KAS531%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Kvinde, Der schöne Kopf, , KAS394
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Kvinde%2C_Der_sch%C3%B6ne_Kopf%2C_%2C_KAS394%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Siddende kvinde, Penelope, , KAS202
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Siddende_kvinde%2C_Penelope%2C_%2C_KAS202%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Stående kvinde iført chiton og himation, Pudicitia, , KAS199
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_St%C3%A5ende_kvinde_if%C3%B8rt_chiton_og_himation%2C_Pudicitia%2C_%2C_KAS199%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Flavisk kvinde, Giulia giovane, , KAS1122
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Flavisk_kvinde%2C_Giulia_giovane%2C_%2C_KAS1122%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Hoved af Amazone, Sciarra-typen, , KAS615
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Hoved_af_Amazone%2C_Sciarra-typen%2C_%2C_KAS615%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Hoved fra statue af siddende pige, , KAS1128
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Hoved_fra_statue_af_siddende_pige%2C_%2C_KAS1128%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Hoved fra statuen Hera Barberini, , KAS622
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Hoved_fra_statuen_Hera_Barberini%2C_%2C_KAS622%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Kvinde med h bryst blottet, The Oxford bust, , KAS106
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Kvinde_med_h_bryst_blottet%2C_The_Oxford_bust%2C_%2C_KAS106%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Kvinde med håret bundet op over panden, og med lange lokker på skuldrene, , KAS807
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Kvinde_med_h%C3%A5ret_bundet_op_over_panden%2C_og_med_lange_lokker_p%C3%A5_skuldrene%2C_%2C_KAS807%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Portræt af Claudia Olympias, , KAS686
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Portr%C3%A6t_af_Claudia_Olympias%2C_%2C_KAS686%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Portræt af kvinde, , KAS449
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Portr%C3%A6t_af_kvinde%2C_%2C_KAS449%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+Ubekendt, Ung kvinde, Korinna, , KAS639
+https://commons.wikimedia.org/wiki/File:Ubekendt%2C_Ung_kvinde%2C_Korinna%2C_%2C_KAS639%2C_Statens_Museum_for_Kunst%2C_3D_model.stl
+
+Characters, carriage occupants, and people aboard ships · MakeHuman core data · CC0 1.0
+Data Collection AB, Joel Palmius, Jonas Hauquier and the MakeHuman community.
+https://www.makehumancommunity.org/mpfb/faq/build_other_chargen.html
+https://github.com/makehumancommunity/makehuman/tree/master/makehuman/data
+https://files1.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip
+https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/targets
+The file visages.bin combines MakeHuman morph targets for head shape, cheekbones, chin, mouth, nose, and age. Aligning the eye sockets and blending these shapes produced 48 sets of vertex offsets.
+The file portraitShade.bin stores occlusion precomputed from 96 directions using the actual geometry of the characters’ heads, hair, eyes, and accessories.
+The heads, necks, arms, and legs of adult hm08 models were extracted, adjusted, and re-rigged. The facial skin atlas uses portions of
+young_lightskinned_male_diffuse, young_lightskinned_male_diffuse2,
+young_lightskinned_female_diffuse, and old_lightskinned_male_diffuse.
+The clothing, hair, eyes, walking gaits, ships, horse-drawn carriages, schools of fish, and seabed vegetation were designed for this project.
+
+Golden statue in the Temple of Poseidon
+Statens Museum for Kunst (SMK), Den Kongelige Afstøbningssamling, KAS2100
+Poseidon eller Zeus fra Artemision · CC0 1.0
+https://commons.wikimedia.org/wiki/File:Poseidon_eller_Zeus_fra_Artemision_-_KAS2100.stl
+https://www.smk.dk/en/article/3d-models/
+The identity of the original figure remains uncertain. The museum scan was simplified, reposed, and cropped, with ambient occlusion baked into the vertices. The drapery, trident, chariot, and six winged horses were created for this project. The sculptural group is an artistic reconstruction.
+Plato, Κριτίας (Critias), 116e–117a
+https://classics.mit.edu/Plato/critias.html
+
+Scene materials and skies · Poly Haven · CC0 1.0
+https://polyhaven.com/license
+
+Kloofendal 38d Partly Cloudy (Pure Sky) · Greg Zaal, Jarod Guest
+https://polyhaven.com/a/kloofendal_38d_partly_cloudy_puresky
+
+Qwantani Sunset (Pure Sky) · Greg Zaal, Jarod Guest
+https://polyhaven.com/a/qwantani_sunset_puresky
+
+Palm Tree Bark · Dimitrios Savva, Rico Cilliers
+https://polyhaven.com/a/palm_tree_bark
+
+Tree Bark 03 · Rob Tuytel
+https://polyhaven.com/a/tree_bark_03
+
+Aerial Grass Rock · Rob Tuytel
+https://polyhaven.com/a/aerial_grass_rock
+
+Grass Ground · Charlotte Baglioni
+https://polyhaven.com/a/grass_ground
+
+Grey Plaster · Rob Tuytel
+https://polyhaven.com/a/grey_plaster
+
+Marble Rock 02 · Amal Kumar
+https://polyhaven.com/a/marble_rock_02
+
+Red Sandstone Wall · Amal Kumar
+https://polyhaven.com/a/red_sandstone_wall
+
+Rock Wall 03 · Dario Barresi, Charlotte Baglioni
+https://polyhaven.com/a/rock_wall_03
+
+Rough Wood · Rob Tuytel
+https://polyhaven.com/a/rough_wood
+
+Sand 01 · Rob Tuytel
+https://polyhaven.com/a/sand_01
+
+Seaworn Stone Tiles · Dimitrios Savva
+https://polyhaven.com/a/seaworn_stone_tiles
+
+White Sandstone Blocks 02 · Rob Tuytel
+https://polyhaven.com/a/white_sandstone_blocks_02
+
+Monastery Stone Floor · Amal Kumar
+https://polyhaven.com/a/monastery_stone_floor
+
+Red Plaster Weathered · Amal Kumar
+https://polyhaven.com/a/red_plaster_weathered
+
+Red Sandstone Pavement · Amal Kumar
+https://polyhaven.com/a/red_sandstone_pavement
+
+Rust Coarse 01 · Dimitrios Savva, Rico Cilliers
+https://polyhaven.com/a/rust_coarse_01
+
+Sandstone Cracks · Rob Tuytel
+https://polyhaven.com/a/sandstone_cracks
+
+The flagstones seen in first person use 2K textures. Other surfaces use 1K color maps and OpenGL normal maps. Some materials also include ambient occlusion, roughness, and height maps. The sky uses 2K HDRI imagery.
+
+Literary source
+Plato, Κριτίας (Critias), 115–118
+https://classics.mit.edu/Plato/critias.html
+
+The widths of the three waterways and the rings of land follow the proportions in Plato’s account. The colors, architecture, weather, streets, and surrounding terrain are artistic interpretations.
+
+Three.js
+The MIT License
+
+Copyright © 2010-2025 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+
+N8AO
+Creative Commons Legal Code
+
+CC0 1.0 Universal
+
+    CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND DOES NOT PROVIDE
+    LEGAL SERVICES. DISTRIBUTION OF THIS DOCUMENT DOES NOT CREATE AN
+    ATTORNEY-CLIENT RELATIONSHIP. CREATIVE COMMONS PROVIDES THIS
+    INFORMATION ON AN "AS-IS" BASIS. CREATIVE COMMONS MAKES NO WARRANTIES
+    REGARDING THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS
+    PROVIDED HEREUNDER, AND DISCLAIMS LIABILITY FOR DAMAGES RESULTING FROM
+    THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS PROVIDED
+    HEREUNDER.
+
+Statement of Purpose
+
+The laws of most jurisdictions throughout the world automatically confer
+exclusive Copyright and Related Rights (defined below) upon the creator
+and subsequent owner(s) (each and all, an "owner") of an original work of
+authorship and/or a database (each, a "Work").
+
+Certain owners wish to permanently relinquish those rights to a Work for
+the purpose of contributing to a commons of creative, cultural and
+scientific works ("Commons") that the public can reliably and without fear
+of later claims of infringement build upon, modify, incorporate in other
+works, reuse and redistribute as freely as possible in any form whatsoever
+and for any purposes, including without limitation commercial purposes.
+These owners may contribute to the Commons to promote the ideal of a free
+culture and the further production of creative, cultural and scientific
+works, or to gain reputation or greater distribution for their Work in
+part through the use and efforts of others.
+
+For these and/or other purposes and motivations, and without any
+expectation of additional consideration or compensation, the person
+associating CC0 with a Work (the "Affirmer"), to the extent that he or she
+is an owner of Copyright and Related Rights in the Work, voluntarily
+elects to apply CC0 to the Work and publicly distribute the Work under its
+terms, with knowledge of his or her Copyright and Related Rights in the
+Work and the meaning and intended legal effect of CC0 on those rights.
+
+1. Copyright and Related Rights. A Work made available under CC0 may be
+protected by copyright and related or neighboring rights ("Copyright and
+Related Rights"). Copyright and Related Rights include, but are not
+limited to, the following:
+
+  i. the right to reproduce, adapt, distribute, perform, display,
+     communicate, and translate a Work;
+ ii. moral rights retained by the original author(s) and/or performer(s);
+iii. publicity and privacy rights pertaining to a person's image or
+     likeness depicted in a Work;
+ iv. rights protecting against unfair competition in regards to a Work,
+     subject to the limitations in paragraph 4(a), below;
+  v. rights protecting the extraction, dissemination, use and reuse of data
+     in a Work;
+ vi. database rights (such as those arising under Directive 96/9/EC of the
+     European Parliament and of the Council of 11 March 1996 on the legal
+     protection of databases, and under any national implementation
+     thereof, including any amended or successor version of such
+     directive); and
+vii. other similar, equivalent or corresponding rights throughout the
+     world based on applicable law or treaty, and any national
+     implementations thereof.
+
+2. Waiver. To the greatest extent permitted by, but not in contravention
+of, applicable law, Affirmer hereby overtly, fully, permanently,
+irrevocably and unconditionally waives, abandons, and surrenders all of
+Affirmer's Copyright and Related Rights and associated claims and causes
+of action, whether now known or unknown (including existing as well as
+future claims and causes of action), in the Work (i) in all territories
+worldwide, (ii) for the maximum duration provided by applicable law or
+treaty (including future time extensions), (iii) in any current or future
+medium and for any number of copies, and (iv) for any purpose whatsoever,
+including without limitation commercial, advertising or promotional
+purposes (the "Waiver"). Affirmer makes the Waiver for the benefit of each
+member of the public at large and to the detriment of Affirmer's heirs and
+successors, fully intending that such Waiver shall not be subject to
+revocation, rescission, cancellation, termination, or any other legal or
+equitable action to disrupt the quiet enjoyment of the Work by the public
+as contemplated by Affirmer's express Statement of Purpose.
+
+3. Public License Fallback. Should any part of the Waiver for any reason
+be judged legally invalid or ineffective under applicable law, then the
+Waiver shall be preserved to the maximum extent permitted taking into
+account Affirmer's express Statement of Purpose. In addition, to the
+extent the Waiver is so judged Affirmer hereby grants to each affected
+person a royalty-free, non transferable, non sublicensable, non exclusive,
+irrevocable and unconditional license to exercise Affirmer's Copyright and
+Related Rights in the Work (i) in all territories worldwide, (ii) for the
+maximum duration provided by applicable law or treaty (including future
+time extensions), (iii) in any current or future medium and for any number
+of copies, and (iv) for any purpose whatsoever, including without
+limitation commercial, advertising or promotional purposes (the
+"License"). The License shall be deemed effective as of the date CC0 was
+applied by Affirmer to the Work. Should any part of the License for any
+reason be judged legally invalid or ineffective under applicable law, such
+partial invalidity or ineffectiveness shall not invalidate the remainder
+of the License, and in such case Affirmer hereby affirms that he or she
+will not (i) exercise any of his or her remaining Copyright and Related
+Rights in the Work or (ii) assert any associated claims and causes of
+action with respect to the Work, in either case contrary to Affirmer's
+express Statement of Purpose.
+
+4. Limitations and Disclaimers.
+
+ a. No trademark or patent rights held by Affirmer are waived, abandoned,
+    surrendered, licensed or otherwise affected by this document.
+ b. Affirmer offers the Work as-is and makes no representations or
+    warranties of any kind concerning the Work, express, implied,
+    statutory or otherwise, including without limitation warranties of
+    title, merchantability, fitness for a particular purpose, non
+    infringement, or the absence of latent or other defects, accuracy, or
+    the present or absence of errors, whether or not discoverable, all to
+    the greatest extent permissible under applicable law.
+ c. Affirmer disclaims responsibility for clearing rights of other persons
+    that may apply to the Work or any use thereof, including without
+    limitation any person's Copyright and Related Rights in the Work.
+    Further, Affirmer disclaims responsibility for obtaining any necessary
+    consents, permissions or other rights required for any use of the
+    Work.
+ d. Affirmer understands and acknowledges that Creative Commons is not a
+    party to this document and has no duty or obligation with respect to
+    this CC0 or use of the Work.
+
+postprocessing
+Copyright © 2015 Raoul van Rüschen
+
+This software is provided 'as-is', without any express or implied warranty. In
+no event will the authors be held liable for any damages arising from the use of
+this software.
+
+Permission is granted to anyone to use this software for any purpose, including
+commercial applications, and to alter it and redistribute it freely, subject to
+the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim
+   that you wrote the original software. If you use this software in a product,
+   an acknowledgment in the product documentation would be appreciated but is
+   not required.
+
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
+
+Lunar surface · NASA Goddard Scientific Visualization Studio · CGI Moon Kit #4720
+LROC WAC Color Mosaic / Arizona State University, lroc_color_2k.jpg
+Visualization: Ernie Wright (USRA). Scientist: Noah Petro (NASA/GSFC).
+https://science.nasa.gov/svs/cgi-moon-kit/
+The Moon’s position, sunrise and sunset, the night sky, and the star patterns are artistic choices for this scene.

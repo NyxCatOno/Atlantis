@@ -1,0 +1,202 @@
+import * as THREE from 'three';
+import clearBrazierLeaves from './brazierClearance.js';
+import { seeded } from './builder.js';
+import { husk } from './botany.js';
+import petals from './petalSurface.js';
+import { overhang, undergrowth, wildflowers } from './wildflowers.js';
+
+function spread(geometry, top = Infinity) {
+  const { position } = geometry.attributes;
+  let radius = 0;
+  for (let i = 0; i < position.count; i += 1) {
+    if (position.getY(i) > top) continue;
+    radius = Math.max(radius, Math.hypot(position.getX(i), position.getZ(i)));
+  }
+  return radius;
+}
+
+// 從棕櫚樹皮實際輪廓取得花台高度範圍內的底徑，包含主幹的彎曲和節疤。
+function clearPalms(scene, cells, catalog) {
+  const widths = new Map();
+  for (const mesh of scene.children) {
+    if (!mesh.isInstancedMesh || mesh.material !== husk) continue;
+    const trunk = spread(mesh.geometry, .2);
+    const m = mesh.instanceMatrix.array;
+    for (let i = 0; i < mesh.count * 16; i += 16) {
+      const x = m[i + 12];
+      const z = m[i + 14];
+      const radius = trunk * Math.hypot(m[i], m[i + 2]) + .008;
+      for (const { u, v, entries } of cells.values()) {
+        if (Math.abs(u - x) > 10 || Math.abs(v - z) > 10) continue;
+        for (const plant of entries) {
+          const matrix = plant.transform.elements;
+          if (plant.variety === 12 || Math.abs(matrix[13] - m[i + 13]) > .025) continue;
+          const distance = Math.hypot(plant.x - x, plant.z - z);
+          if (distance > 1.5) continue;
+          if (!widths.has(plant.variety)) {
+            const [near, middle] = catalog[plant.variety];
+            widths.set(plant.variety, Math.max(spread(near.geometry), spread(middle.geometry)));
+          }
+          const reach = Math.hypot(matrix[0], matrix[2]) * widths.get(plant.variety);
+          if (distance >= radius + reach) continue;
+          // 小盆先沿徑向外移，再收攏枝葉，保持根部位於石沿內的土中。
+          const target = Math.max(distance, Math.min(.87, radius + reach));
+          const stretch = Math.min(1, (target - radius) / reach);
+          plant.x = x + (distance ? (plant.x - x) / distance : 1) * target;
+          plant.z = z + (distance ? (plant.z - z) / distance : 0) * target;
+          plant.transform.scale(new THREE.Vector3(stretch, 1, stretch))
+            .setPosition(plant.x, matrix[13], plant.z);
+        }
+      }
+    }
+  }
+}
+
+// 草本依植株實際高度與鏡頭距離分級。花心、莖與著生位置不受切換影響。
+// 遠處沿用稀草紋理，近處以整株幾何替代，兩者不重疊。
+export default function flowerbeds(herbs) {
+  const random = seeded(96183);
+  const cells = new Map();
+  const matrix = new THREE.Matrix4();
+  const scale = new THREE.Vector3();
+  function plant(index, x, y, z, yaw, w, h) {
+    const u = Math.round(x / 16) * 16;
+    const v = Math.round(z / 16) * 16;
+    const key = u * 10000 + v;
+    if (!cells.has(key)) cells.set(key, { u, v, entries: [] });
+    const variety = index + Number(index < 4 && random() < .5) * 4;
+    const size = (.74 + h * .31) * (.87 + random() * .26);
+    matrix.makeRotationY(yaw).scale(scale.set(w, h, w)).setPosition(x, y, z);
+    const light = .72 + .35 * random();
+    const color = new THREE.Color(light, light * (.9 + .16 * random()), light * (.79 + .26 * random()));
+    cells.get(key).entries.push({
+      x, y: y + .53 * h, z, color, transform: matrix.clone(), variety, size,
+    });
+  }
+
+  // 王島的低籬原有固定寬度，從靜態矩陣讀取四邊，維持原來的步行淨寬。
+  function hedges(scene, surface) {
+    const rng = seeded(5716);
+    for (const mesh of scene.children) {
+      if (!mesh.isInstancedMesh || mesh.material !== surface) continue;
+      const m = mesh.instanceMatrix.array;
+      for (let i = 0; i < mesh.count * 16; i += 16) {
+        const x = m[i + 12];
+        const y = m[i + 13] + m[i + 5] / 2;
+        const z = m[i + 14];
+        if (Math.hypot(x, z) > 240 || Math.abs(m[i + 5] - .55) > .01) continue;
+        const w = Math.abs(m[i]) / 2;
+        const d = Math.abs(m[i + 10]) / 2;
+        for (const s of [-1, 1]) {
+          for (let u = -w + .11; u < w; u += .27 + .126 * rng()) {
+            plant(12, x + u, y, z + d * s, s > 0 ? 0 : Math.PI, 1, .73 + .56 * rng());
+          }
+          for (let v = -d + .11; v < d; v += .27 + .126 * rng()) {
+            plant(12, x + w * s, y, z + v, Math.PI * .5 * s, 1, .73 + .56 * rng());
+          }
+        }
+      }
+    }
+  }
+
+  function install(scene, hedgeMaterial) {
+    const material = petals();
+    const root = new THREE.Group();
+    root.name = '御苑與港岸花草';
+    root.userData.dynamic = true;
+    scene.add(root);
+    const draws = [];
+    function batch(label, geometry, surface, count) {
+      const mesh = new THREE.InstancedMesh(geometry, surface, count);
+      mesh.name = label;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.count = 0;
+      mesh.frustumCulled = false;
+      draws.push(mesh);
+      root.add(mesh);
+      return mesh;
+    }
+    const distantHerbs = batch('遠草', herbs.geometry, herbs.mat, 16200);
+    const catalog = [];
+    for (let code = 0; code < 12; code += 1) {
+      const kind = code % 4;
+      if (code < 8) {
+        const type = Math.floor(code / 4);
+        catalog.push([
+          batch('花萼與雄蕊', wildflowers(kind, type, 0), material, 90),
+          batch('花叢', wildflowers(kind, type, 1), material, 250),
+          batch('遠花', wildflowers(kind, type, 2), material, 1420),
+        ]);
+      } else {
+        catalog.push([
+          batch('草葉與嫩芽', undergrowth(kind, 0), material, 110),
+          batch('灌木', undergrowth(kind, 1), material, 560),
+          distantHerbs,
+        ]);
+      }
+    }
+    catalog.push([
+      batch('綠籬細枝', overhang(0), material, 180),
+      batch('綠籬外葉', overhang(1), material, 930),
+    ]);
+    let filled = false;
+    const last = new THREE.Vector3(0, -900, 0);
+    const facing = new THREE.Vector3();
+    const previous = new THREE.Vector3();
+    let field = 0;
+    return (camera) => {
+      const eye = camera.position;
+      camera.getWorldDirection(facing);
+      if (last.distanceToSquared(eye) < .021 && Math.abs(camera.fov - field) < 2
+        && previous.dot(facing) > .997) return;
+      last.copy(eye);
+      previous.copy(facing);
+      field = camera.fov;
+      const zoom = THREE.MathUtils.clamp(51 / field, .94, 1.51);
+      root.visible = eye.y < 260 && eye.y > 0;
+      if (!root.visible) return;
+      if (!filled && eye.x * eye.x + eye.z * eye.z < 315 * 315) {
+        hedges(scene, hedgeMaterial);
+        clearPalms(scene, cells, catalog);
+        clearBrazierLeaves(cells, catalog);
+        filled = true;
+      }
+      draws.forEach((mesh) => { mesh.count = 0; });
+      for (const { u, v, entries } of cells.values()) {
+        if ((u - eye.x) ** 2 + (v - eye.z) ** 2 > 248 ** 2) continue;
+        for (const p of entries) {
+          const sq = (p.x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (p.z - eye.z) ** 2;
+          const flower = p.variety < 8;
+          if (p.variety === 12 && sq > 24 * 24) continue;
+          if (sq > (flower ? 66 : 232) ** 2) continue;
+          // 鏡頭後方的枝葉只留會在近景投影的範圍。
+          const forward = (p.x - eye.x) * facing.x + (p.y - eye.y) * facing.y + (p.z - eye.z) * facing.z;
+          if (forward < -3.5 && forward * forward > sq * .01) continue;
+          const options = catalog[p.variety];
+          const size = p.size * zoom;
+          const near = (flower ? 5.6 : 4.35) * size;
+          const mid = (flower ? 15.7 : 11.5) * size;
+          let mesh = options[2] || options[1];
+          if (sq < mid * mid && options[1].count < options[1].instanceMatrix.count) mesh = options[1];
+          if (sq < near * near && options[0].count < options[0].instanceMatrix.count) mesh = options[0];
+          if (mesh.count >= mesh.instanceMatrix.count) continue;
+          mesh.setMatrixAt(mesh.count, p.transform);
+          mesh.setColorAt(mesh.count, p.color);
+          mesh.count += 1;
+        }
+      }
+      for (const mesh of draws) {
+        mesh.visible = mesh.count > 0;
+        if (!mesh.visible) continue;
+        for (const attr of [mesh.instanceMatrix, mesh.instanceColor]) {
+          attr.clearUpdateRanges();
+          attr.addUpdateRange(0, mesh.count * attr.itemSize);
+          attr.needsUpdate = true;
+        }
+      }
+    };
+  }
+  return { plant, install };
+}

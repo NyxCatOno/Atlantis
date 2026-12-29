@@ -1,0 +1,127 @@
+# Atlantis
+
+Explore an imagined Atlantis on foot, from the air, or aboard a sailing ship. Follow the central avenue to the Temple of Poseidon, dive below the bridges, or take the canal from the outer harbor to the open sea. A day lasts two minutes.
+
+![A ship leaving the harbor, the temple at dusk, a weaver's stall and a garden](art/materials/frames.jpg)
+
+## Run locally
+
+Use Node.js 22.12 or later and a browser with hardware acceleration and WebGL 2. The models, textures, lighting data and reference galleries ship with the project.
+
+```sh
+git clone https://github.com/NyxCatOno/Atlantis.git
+cd Atlantis
+npm ci
+npm run dev
+```
+
+Open the local URL printed by Vite. On macOS, after installing dependencies, you can also double-click `Atlantis.command` to launch the built preview. Run `npm run build` again after editing the source.
+
+## Sail out of the city
+
+Press **B** to board a ship. Drag to look around, scrub the timeline, switch between **1×**, **8×** and **32×**, or choose **Skip to sea**. The ship steers itself. Move in any direction to leave it.
+
+Harbor traffic changes with daylight. Boats slow at the bridge, pass through separate arches and steer around occupied berths. Beyond the breakwaters, each departure takes a heading toward open water and fades at its own distance. Inbound ships appear on separate approaches. The camera rises clear of the rigging and lets the ship sail away.
+
+Board again to draw a new schedule. Rewinding preserves the current voyage, so you can photograph the same encounter from another angle. Reloading also changes the occupied docks, sail patterns and traffic around the rings.
+
+[![The route from the harbor bridge to the open sea](art/canal/passage.jpg)](art/canal/sea-gate.jpg)
+
+## Find a view
+
+Select the place name in the lower left and search by number or name. The 171 viewpoints have Ancient Greek names and English subtitles.
+
+| View | What to look for |
+| --- | --- |
+| 9 | The three rings from above |
+| 69 | The temple interior and its evening lamps |
+| 104 | The city, canal and coastline |
+| 159 | The voyage from the outer harbor |
+| 163 | The helmsman at the steering oar |
+| 166 | The full length of the sea canal |
+| 167 | The towpath above the cargo landings |
+| 169 | The submerged gate foundations |
+| 170 | Passing sails at the sea gate |
+| 171 | Departures spreading out beyond the breakwaters |
+
+To open a scene directly, append `?view=171&hour=10&hold=1&population=100&quality=0` to the local URL. This holds the morning light while traffic continues to move. If your device requests reduced motion, start the voyage with the play button.
+
+## Controls
+
+| Action | Input |
+| --- | --- |
+| Look around | Drag or use the arrow keys |
+| Move | W, A, S, D |
+| Move faster | Hold Shift |
+| Walk or fly | F |
+| Dive or rise in flight | Q or E |
+| Jump underwater | V |
+| Board a ship | B |
+| Zoom | Hold Z |
+| Hold or resume daylight | P |
+| Change the time of day | L |
+| Hide controls | H |
+| Save a clean PNG | C |
+| Show controls and shortcuts | ? |
+
+On a touch screen, drag to look around, use the left stick to move and the arrows on the right to change depth or altitude.
+
+## Performance
+
+The people icon opens two independent controls. The browser remembers your choices locally.
+
+- **Texture quality** starts at **Minimum**. Five levels adjust image resolution, shadow maps, water reflections, post-processing and frame rate. At 0%, most surface textures are limited to 128 pixels on the long edge. Original images still load so you can raise quality without reloading the page.
+- **Population density** ranges from 0% to 100%. At zero, pedestrians, spectators, horses, chariots and sailing traffic stop. The 36 moored boats, fish and statues remain. You can still follow the voyage as a camera path.
+
+High-resolution photographs use multiple samples. Devices with limited memory, touch devices and the two lowest quality levels cap the long edge at 1920 pixels. Other configurations support up to 3840 pixels, subject to GPU limits.
+
+## Design references
+
+The city's proportions draw on [Plato's Critias, sections 115–118](https://classics.mit.edu/Plato/critias.html). One stadium corresponds to 100 scene units. The central island spans five stadia. Moving outward, the widths of the alternating water and land rings are one, two, two, three and three stadia. A fifty-stadium canal links the outer harbor to the sea.
+
+The sanctuary contains a chariot drawn by six winged horses and a hundred Nereids riding dolphins. The central figure adapts the [Artemision bronze scan](https://commons.wikimedia.org/wiki/File:Poseidon_eller_Zeus_fra_Artemision_-_KAS2100.stl) from the Statens Museum for Kunst. The pediment and roof details take cues from the [Temple of Zeus at Olympia](https://static.perseus.tufts.edu/Olympics/site_5.html) and [Parthenon roof ornaments](https://www.theacropolismuseum.gr/en/parthenon-antefix). The harbor engineering, street plan, ship traffic, scenery and lighting are artistic interpretations.
+
+[Temple details](art/materials/poseidon.jpg) · [Ships and rigging](art/materials/fleet.jpg) · [City gallery](art/materials/voyage.jpg) · [Asset credits and third-party licenses](public/credits.txt)
+
+## Build and verify
+
+```sh
+npm test -- --test-concurrency=2
+npm run build
+npm run preview -- --port 4186
+```
+
+For browser checks, keep the preview running and open a second terminal. The scripts use a local Chrome installation and Playwright Core.
+
+```sh
+workdir=$(mktemp -d)
+npm install --prefix "$workdir" playwright-core
+export NODE_PATH="$workdir/node_modules"
+node scripts/checkPassage.mjs
+node scripts/checkViews.mjs
+node scripts/checkStartup.mjs
+```
+
+The checks exercise boarding, replay, quality changes and saved preferences, read back every viewpoint on desktop and emulated mobile, and verify that the loading screen stays in place when a texture is delayed or fails.
+
+<details>
+<summary>Reproduce the canal gallery and lighting data</summary>
+
+With the development server running on port 5173, use the Playwright setup above to capture frames from the live scene. The recording script fixes the traffic seed for repeatable images.
+
+```sh
+CANAL=1 SAMPLE=1 node scripts/recordTour.mjs http://127.0.0.1:5173/ "$workdir/frames"
+```
+
+To rebuild indirect lighting after geometry changes, export the scene and run the offline sampler. The precomputed data is already included for normal use.
+
+```sh
+python3 -m venv "$workdir/env"
+"$workdir/env/bin/python" -m pip install numpy==2.5.5 embreex==4.4.0.post1
+node scripts/transport.mjs "$workdir/tri"
+"$workdir/env/bin/python" scripts/irradiance.py "$workdir/tri"
+node scripts/bakeSilver.mjs http://127.0.0.1:5173/
+npm run build
+```
+
+</details>

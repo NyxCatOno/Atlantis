@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ἀτλαντὶς</title>
+<link rel="icon" href="../mark.svg">
+<style>
+:root { color-scheme:dark; font:15px "PingFang TC", sans-serif; color:#fff9eb; background:#101b1d; }
+* { box-sizing:border-box; }
+body { margin:0; min-height:100dvh; display:grid; place-items:center; }
+main { width:min(94%,calc(152 / 90 * (100dvh - 170px)),1700px); min-width:min(94%,750px); }
+header,footer,nav,a,h1 { display:flex; align-items:center; gap:15px; flex-wrap:wrap; justify-content:space-between; }
+header { margin:22px 0 16px; }
+h1 { font:normal 24px "Songti TC",serif; letter-spacing:.15em; margin:0; }
+h1 img { width:41px; }
+button,a { color:inherit; text-decoration:none; font:inherit; cursor:pointer; border:none; background:none; padding:10px; min-height:44px; }
+button { border-bottom:2px solid transparent; }
+button:hover,button[aria-pressed="true"] { color:#ffdf9c; border-color:currentColor; }
+article { position:relative; aspect-ratio:152/90; overflow:hidden; border:1px solid #ece5c440; --split:50%; touch-action:pan-y; }
+article img, input { position:absolute; inset:0; width:100%; height:100%; }
+#old { clip-path:inset(0 calc(100% - var(--split)) 0 0); }
+label { position:absolute; top:16px; background:#0b161bcf; color:#ffefd2; padding:6px 13px; font-size:13px; border-radius:22px; }
+label:first-of-type { left:16px; }
+label:last-of-type { right:16px; }
+i { position:absolute; left:var(--split); top:0; height:100%; width:2px; background:#ffe0a2; box-shadow:0 0 9px #0a151a; }
+i::before { content:"↔"; font:24px/43px system-ui; width:43px; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); text-align:center; border-radius:100%; color:#172226; background:#ffe0a2; }
+input { appearance:none; margin:0; background:transparent; cursor:ew-resize; }
+input::-webkit-slider-thumb { appearance:none; width:1px; height:100vh; background:transparent; }
+input::-moz-range-thumb { width:1px; height:100%; background:transparent; border:0; }
+input:focus-visible { outline:3px solid #fff2c7; outline-offset:-4px; }
+footer { font-size:14px; color:#c8d0cc; margin:12px 0 22px; }
+a { color:#ffdf9c; border:1px solid #ffdf9c70; border-radius:24px; padding:9px 20px; }
+a:hover { background:#ffdf9c1c; }
+@media(max-width:720px) { nav { width:100%; gap:0; } button { padding:6px; font-size:14px; } footer { font-size:12px; } a { padding:8px 14px; } }
+
+nav {gap:5px;}
+button {border-radius:4px 4px 0 0;}
+button:focus-visible, a:focus-visible { outline: 2px solid #ffdf9c; }
+header {gap:10px;}
+i, label {pointer-events:none;}
+@media(max-width:1310px), (max-height:825px) {
+  nav {justify-content:space-between; width:100%; gap:2px; }
+  header {margin-top:10px; margin-bottom:9px; gap:5px;}
+  button {font-size:14px; padding:5px;}
+  h1 img {width:34px;}
+  h1 {font-size:21px;}
+  footer {margin:9px 0;}
+}
+@media(max-width:735px) {
+  nav {display:grid; grid-template-columns:repeat(4,1fr);}
+  button {padding:4px 1px;}
+  header {margin-top:20px;}
+  footer {display:block; font-size:14px; text-align:center;}
+  a {width:100%; justify-content:center; margin-top:14px;}
+  label {top:9px; font-size:12px; padding:4px 10px;}
+  label:first-of-type {left:10px;}
+  label:last-of-type {right:10px;}
+}
+h1 small, nav small {display:block; font:11px/1.4 system-ui,sans-serif; color:#ebcf9c; letter-spacing:.02em;}
+h1 small {letter-spacing:.23em; text-align:center; text-transform:uppercase;}
+nav {width:100%; display:grid; grid-template-columns:repeat(auto-fit,minmax(139px,1fr)); gap:3px;}
+nav button {font:17px/1.25 Georgia,serif; padding:7px 2px;}
+@media(max-width:750px){nav {grid-template-columns:repeat(2,1fr);} nav button{font-size:16px;}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1 lang="grc"><img src="../trident.svg" alt=""><span>Ἀτλαντὶς<small lang="en">Atlantis</small></span></h1>
+  <nav aria-label="Choose a view">
+    <button data-view="24" data-shot="icon"><span lang="grc">Ἄγαλμα Ποσειδῶνος</span><small lang="en">Statue of Poseidon</small></button>
+    <button data-view="27" data-shot="sun"><span lang="grc">Ὑπὸ τὴν γέφυραν</span><small lang="en">Beneath the Bridge</small></button>
+    <button data-view="28" data-shot="ship2"><span lang="grc">Ἀποβάθρα</span><small lang="en">Landing Stage</small></button>
+    <button data-view="30" data-shot="wood"><span lang="grc">Στοὰ τῶν πηγῶν</span><small lang="en">Portico of the Springs</small></button>
+    <button data-view="32" data-shot="terrace"><span lang="grc">Φοίνικες</span><small lang="en">Date Palms</small></button>
+    <button data-view="33" data-shot="garden"><span lang="grc">Τρίβος τοῦ κήπου</span><small lang="en">Garden Path</small></button>
+    <button data-view="34" data-shot="avenue"><span lang="grc">Ἔξω λιμήν</span><small lang="en">Outer Harbor</small></button>
+    <button data-view="35" data-shot="far"><span lang="grc">Κύκλοι καὶ ὄρη</span><small lang="en">Rings and Mountains</small></button>
+  </nav>
+</header>
+<article>
+  <img id="latest" alt="After">
+  <img id="old" alt="Before">
+  <label for="slider">Before</label><label for="slider">After</label>
+  <i aria-hidden="true"></i>
+  <input id="slider" type="range" min="0" max="100" value="50" aria-label="Drag to compare versions">
+</article>
+<footer><span>Drag the divider or use the arrow keys to compare.</span><a href="../?view=24">Explore this view ↗</a></footer>
+</main>
+<script>
+  const article = document.querySelector('article');
+  const slider = document.querySelector('input');
+  const buttons = document.querySelectorAll('button');
+  const link = document.querySelector('a');
+  slider.oninput = () => article.style.setProperty('--split',slider.value + '%');
+  function change(button) {
+    const { shot, view } = button.dataset;
+    buttons.forEach((item) => item.setAttribute('aria-pressed',String(item === button)));
+    document.getElementById('latest').src = shot + '.jpg';
+    document.getElementById('old').src = shot + '-old.jpg';
+    link.href = '../?view=' + view;
+    link.setAttribute('aria-label', 'Explore ' + button.querySelector('small').textContent);
+  }
+  buttons.forEach((button) => { button.onclick = () => change(button); });
+  const query = new URLSearchParams(location.search);
+  change(Array.from(buttons).find((b) => b.dataset.view === query.get('view')) || buttons[0]);
+</script>
+</body>
+</html>

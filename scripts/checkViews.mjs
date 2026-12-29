@@ -1,0 +1,84 @@
+// 使用本機 Chrome 讀取真正完成著色的畫面。減少動態讓每次選取視點恰好重畫一幀。
+import { createRequire } from 'node:module';
+import assert from 'node:assert/strict';
+import { places } from '../src/places.js';
+
+const { chromium } = createRequire(import.meta.url)('playwright-core');
+const base = process.argv[2] || 'http://127.0.0.1:4186/';
+const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu'] });
+
+async function sweep(width, height, hour, density, indices) {
+  const mobile = width < height;
+  const page = await browser.newPage({
+    viewport: { width, height },
+    reducedMotion: 'reduce',
+    hasTouch: mobile,
+    isMobile: mobile,
+    deviceScaleFactor: mobile ? 2 : 1,
+  });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' || /GL_INVALID|WebGL: INVALID/.test(msg.text())) errors.push(msg.text());
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 400) errors.push(response.url());
+  });
+  const url = new URL(base);
+  url.search = new URLSearchParams({ view: 1, hour, hold: 1, population: density, quality: mobile ? 0 : 100 });
+  await page.goto(url.href);
+  await page.waitForFunction(() => document.getElementById('status').hidden
+    || !document.querySelector('#status button').hidden, null, { timeout: 90000 });
+  assert.deepEqual(errors, []);
+  assert.equal(await page.locator('#menu button').count(), places.length);
+  assert.equal(await page.locator('#density-value').textContent(), density + '%');
+  const checks = await page.evaluate(async (views) => {
+    const source = document.getElementById('world');
+    const list = document.getElementById('menu').children;
+    const gl = source.getContext('webgl2');
+    const check = document.createElement('canvas');
+    check.width = 64;
+    check.height = 36;
+    const pen = check.getContext('2d', { willReadFrequently: true });
+    const next = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const results = [];
+    for (const id of views) {
+      await next();
+      const item = list[id - 1];
+      item.click();
+      // 必須與 Three.js 在同一個動畫幀內讀取，不要求 preserveDrawingBuffer。
+      await next();
+      pen.drawImage(source, 0, 0, check.width, check.height);
+      const { data } = pen.getImageData(0, 0, check.width, check.height);
+      let total = 0;
+      let squares = 0;
+      for (let j = 0; j < data.length; j += 4) {
+        const v = (.21 * data[j] + .72 * data[j + 1] + .07 * data[j + 2]);
+        total += v;
+        squares += v * v;
+      }
+      const n = data.length / 4;
+      const mean = total / n;
+      const deviation = Math.sqrt(Math.max(0, squares / n - mean * mean));
+      results.push({
+        id, mean, deviation, error: gl.getError(), lost: gl.isContextLost(),
+        selected: item.getAttribute('aria-current') === 'true',
+      });
+    }
+    return results;
+  }, indices);
+  const failed = checks.filter((v) => v.lost || v.error || !v.selected || v.deviation < .65);
+  const lowest = checks.reduce((a, b) => (a.deviation < b.deviation ? a : b));
+  console.log({ width, height, hour, density, views: checks.length, lowest, failed });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failed, []);
+  await page.close();
+}
+try {
+  const views = places.map((_, i) => i + 1);
+  const probe = process.env.VIEWS ? JSON.parse(process.env.VIEWS) : views;
+  await sweep(1240, 700, 10, 100, probe);
+  await sweep(390, 844, 19.3, 0, probe);
+} finally {
+  await browser.close();
+}

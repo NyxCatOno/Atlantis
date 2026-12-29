@@ -1,0 +1,299 @@
+import balconyGoods from './balconyGoods.js';
+import * as THREE from 'three';
+import blockLibrary from './chamfer.js';
+
+const { abs, cos, sin, floor, fround, PI, hypot, min, max } = Math;
+const fract = (x) => x - floor(x);
+const sides = [-1, 1];
+const width = 96;
+const key = (i, j) => i + 512 * j;
+const trim = blockLibrary()(.65, .64, .62, .024);
+
+// 和街屋 shader 共用浮點精度及格間尺寸。地面層的門從沉入地形的部分上方開始，
+// 露臺增建的房間則不設外門。
+export function openings(w, h, sx, sz, front, upper, aperture) {
+  const hue = fract(sx * 2.49 + sz * 1.72);
+  const family = fract(sx * 18.07 + sz * 7.51);
+  const cols = max(1, floor(w / (3.34 + sz * 2.68) + .58));
+  const rows = max(1, floor(h / (4.96 + hue * 1.51) + .58));
+  const entry = floor(cols * (.23 + family * .54));
+  const sunk = upper ? 0 : min(1.21, .22 * h);
+  const pitch = w / cols;
+  const tier = (h * .84 - sunk) / rows;
+  for (let j = 0; j < rows; j += 1) {
+    for (let i = 0; i < cols; i += 1) {
+      const door = !upper && front && i === entry && !j;
+      const bay = fract(i * .317 + j * .743 + sx);
+      const store = !upper && !j && !door;
+      if (!door && bay < (store ? .25 : .08)) continue;
+      const slit = store && family >= .4;
+      const r = door ? min(.231, max(.147, .98 / pitch)) : slit ? .073 : .108 + .076 * sx;
+      const dy = slit ? .087 : .133 + .096 * sz;
+      const x = ((i + .5) / cols - .5) * w;
+      const y = sunk + (j + .5 + (slit ? .082 : 0)) * tier;
+      const top = min(.805 * h, y + tier * (dy + (door ? .024 : 0)));
+      const low = door ? sunk : y - tier * dy;
+      if (abs(x) + pitch * r + .1 < .477 * w && top > low + .15) {
+        aperture(x, low, top, pitch * r, door, slit, bay, j, family);
+      }
+    }
+  }
+}
+
+// 每戶沿用原地塊、轉角和窗洞，不改動平面佈局。烘乾的木料、石條各佔一次繪製。
+function fitOut(home, eye, wood, stone, goods) {
+  const { batch, index, flat, distance } = home;
+  const m = batch.instanceMatrix.array;
+  const k = index * 16;
+  const x = m[k + 12];
+  const y = m[k + 13];
+  const z = m[k + 14];
+  const h = m[k + 5];
+  const w = hypot(m[k], m[k + 2]);
+  const d = hypot(m[k + 8], m[k + 10]);
+  const angle = Math.atan2(m[k + 8], m[k + 10]);
+  const sx = fract(fround(x * fround(.361)));
+  const sz = fract(fround(z * fround(.812)));
+  const upper = batch.instanceColor.array[index * 3] < 0;
+  const fine = distance < 63;
+  const medium = distance < 119;
+  const dark = 0x704126;
+  const beam = 0x976043;
+  const pale = 0xb6a48e;
+  const base = 0x978575;
+  for (let side = 0; side < 4; side += 1) {
+    const turn = angle + side * PI / 2;
+    const span = side % 2 ? d : w;
+    const depth = side % 2 ? w : d;
+    const s = sin(turn);
+    const c = cos(turn);
+    const edge = .477 * depth;
+    // 背向且離攝影機遠的面不需再作木窗，近處保留以承接日照投影。
+    if (!fine && (eye.x - x) * s + (eye.z - z) * c < edge - 1) continue;
+    function prop(put, u, v, offset, ...args) {
+      const p = edge + offset;
+      put(x + c * u + s * p, y + v, z - s * u + c * p, turn, ...args);
+    }
+    function part(layer, u, v, offset, a, b, e, tint, pitch = 0) {
+      prop(layer, u, v, offset, pitch, a, b, e, tint);
+    }
+    if (flat) {
+      part(stone, 0, h * .873, .007 * depth, span, .13, depth * .033, pale);
+    } else {
+      part(wood, 0, h * .806, .012 * depth, span * .981, .173, .025 * depth, dark);
+      if (medium) {
+        const braces = Math.ceil(span / 1.13);
+        for (let n = 0; n < braces; n += 1) {
+          const offset = (n + .5 - braces / 2) * .95 * span / braces;
+          part(wood, offset, h * .806 - .164, depth * .011, .159, .185, .026 * depth, beam);
+        }
+      }
+    }
+    if (!upper && (sx > .61 || sz < .24)) {
+      const rows = Math.ceil(h * .8 / .751);
+      const height = h * .8 / rows;
+      for (const sign of sides) {
+        if (!medium) continue;
+        for (let j = 1; j < rows; j += 1) {
+          const long = ((j + side) % 2) === 0;
+          const end = long ? .781 : .373;
+          part(stone, sign * (.477 * span - end * .5), (j + .5) * height,
+            .012, end, height - .018, .095, long ? base : 0xa4947e);
+        }
+      }
+    }
+    openings(span, h, sx, sz, side === 0, upper, (u, low, top, r, door, slit, bay, j, family) => {
+      const mid = (low + top) / 2;
+      const wide = 2 * r;
+      const lintel = door ? .29 : .153;
+      const posts = door ? .196 : .094;
+      part(door ? stone : wood, u, top + .5 * lintel, .06, wide + 4 * posts, lintel, .246, door ? pale : beam);
+      if (!door) part(stone, u, low - .082, .1, wide + .357, .16, .344, pale);
+      if (!(medium || door)) return;
+      for (const sign of sides) {
+        part(door ? stone : wood, u + sign * (r + .42 * posts), mid, .046,
+          posts, top - low, .137, door ? base : dark);
+      }
+      if (door) {
+        if (fine && goods && family > .18) {
+          const size = .713 + .39 * sz;
+          const left = u > 0 ? -1 : 1;
+          const a = u + left * (r + .956);
+          if (abs(a) + size * .5 < span * .477) {
+            part(stone, a, low - .078, .58, size + .13, .338, size + .14, base);
+            prop(goods.vessel, a, low + .09, .58, size, family);
+          }
+        }
+        // 門額承接短雨棚，兩道斜撐和石階在門板前留出開合空間。
+        part(stone, u, low - .101, .355, wide + .79, .47, .815, base);
+        part(stone, u, low - .274, .859, wide + 1.01, .42, .424, pale);
+        const canopy = min(wide + 1.23, span - 2 * abs(u) - .25);
+        part(wood, u, top + .317, .468, canopy, .162, 1.124, dark, .22);
+        const boards = Math.ceil(canopy / .27);
+        for (let n = 0; n < boards; n += 1) {
+          part(wood, u + (n + .5 - boards / 2) * canopy / boards, top + .416, .484,
+            canopy / boards - .012, .069, 1.161, beam, .22);
+        }
+        for (const sign of sides) {
+          part(wood, u + sign * (r + .107), top - .113, .432, .146, .141, .81, dark, -.738);
+        }
+        for (const q of [.19, .83]) part(wood, u, low + (top - low) * q, .042, wide, .116, .092, dark);
+      } else if (slit) {
+        for (const q of [-.5, 0, .5]) part(wood, u + q * r, mid, .027, .041, top - low, .043, dark);
+      } else if (bay >= .25 && bay < .64 && abs(u) + 2 * r + .056 < .477 * span) {
+        const paint = family >= .71 ? 0x456561 : 0x81583d;
+        for (const sign of sides) {
+          const panel = u + sign * (r * 1.48 + .054);
+          part(wood, panel, mid, .064, r * .87, top - low, .097, paint);
+          for (const q of sides) {
+            part(wood, panel, mid + q * (top - low) * .323, .133, r * .88, .083, .052, dark);
+          }
+        }
+      } else if (fine && bay >= .64) {
+        part(wood, u, mid, .026, .055, top - low, .082, dark);
+      }
+      if (j === 1 && !upper && bay > .25 && bay < .61 && span > 14 && sx > .3) {
+        const len = min(wide + .84, span * .93 - 2 * abs(u));
+        part(wood, u, low - .181, .577, len, .18, 1.19, beam);
+        part(wood, u, low + .676, 1.124, len, .097, .093, beam);
+        if (goods && distance < 83) {
+          const different = fract(bay * 5.47 + sx * 1.04 + side * .32);
+          if (different < .8) {
+            prop(goods.drape[floor(different * 3.74)], u + len * .126, low + .676, 1.124,
+              min(1.37, len * .54), 1.04 + .72 * sz, 1);
+          }
+          if (len > 1.66) {
+            prop(goods.vessel, u - len * .302, low - .093, .684, .62, .32 + .66 * different);
+          }
+        }
+        const count = Math.ceil(len / .353);
+        for (let n = 0; n <= count; n += 1) {
+          part(wood, u + (n / count - .5) * (len - .092), low + .286, 1.124, .069, .794, .067, dark);
+        }
+        for (const sign of sides) {
+          part(wood, u + sign * (len / 2 - .043), low + .676, .56, .089, .096, 1.121, beam);
+          part(wood, u + sign * len * .37, low - .633, .493, .138, .149, 1.18, dark, -.746);
+        }
+      }
+    });
+  }
+}
+
+function layer(scene, material, maxCount, tag) {
+  const surface = new THREE.MeshLambertMaterial({
+    map: material?.map || null,
+    normalMap: material?.normalMap || null,
+    normalScale: new THREE.Vector2(.67, .67),
+  });
+  surface.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+      #include <uv_vertex>
+      #ifdef USE_MAP
+        vec3 dim = vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+        vec3 local = position * dim;
+        vec2 uv = abs(normal.y)>.9 ? local.xz : abs(normal.x)>.9 ? local.zy : local.xy;
+        if (dim.y > dim.x) uv = uv.yx;
+        vMapUv = uv * .41 + fract(instanceMatrix[3].xz*.367);
+        #ifdef USE_NORMALMAP
+          vNormalMapUv = vMapUv;
+        #endif
+      #endif
+    `);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      #ifdef USE_MAP
+        vec3 surface = texture2D(map,vMapUv).rgb;
+        diffuseColor.rgb *= clamp(.23 + surface*2.21, .36, 1.27);
+      #endif
+    `);
+  };
+  const mesh = new THREE.InstancedMesh(trim, surface, maxCount);
+  mesh.name = tag;
+  mesh.userData.suburb = true;
+  mesh.count = 0;
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * maxCount), 3);
+  mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  scene.add(mesh);
+  const model = new THREE.Matrix4();
+  const scale = new THREE.Vector3();
+  const color = new THREE.Color();
+  const rot = new THREE.Euler(0, 0, 0, 'YXZ');
+  function add(x, y, z, turn, pitch, w, h, d, tint) {
+    if (mesh.count >= maxCount) return;
+    model.makeRotationFromEuler(rot.set(pitch, turn, 0));
+    model.scale(scale.set(w, h, d));
+    model.setPosition(x, y, z);
+    mesh.setMatrixAt(mesh.count, model);
+    mesh.setColorAt(mesh.count, color.setHex(tint));
+    mesh.count += 1;
+  }
+  function flush() {
+    mesh.visible = mesh.count > 0;
+    if (!mesh.visible) return;
+    for (const attr of [mesh.instanceMatrix, mesh.instanceColor]) {
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(0, mesh.count * attr.itemSize);
+      attr.needsUpdate = true;
+    }
+  }
+  return { add, flush, clear() { mesh.count = 0; } };
+}
+
+// 整座外城只記錄每戶在原有實例中的序號。靠近地面才建立視野附近的木作，
+// 不為數萬幢遠景住宅永久保留每扇窗的矩陣。
+export default function outerJoinery(scene, mats) {
+  const cells = new Map();
+  const root = new THREE.Group();
+  root.name = '外城門窗與陳設';
+  root.userData.suburb = true;
+  scene.add(root);
+  const goods = mats?.streetware && balconyGoods(root, mats);
+  const wood = layer(root, mats?.wood, 16400, '外城木作');
+  const stone = layer(root, mats?.limestone, 7200, '外城石作');
+  const previous = new THREE.Vector3(0, Infinity, 0);
+  const nearby = [];
+  function register(batch, flat) {
+    const m = batch.instanceMatrix.array;
+    for (let index = 0; index < batch.count; index += 1) {
+      const k = index * 16;
+      const id = key(floor(m[k + 12] / width), floor(m[k + 14] / width));
+      if (!cells.has(id)) cells.set(id, []);
+      cells.get(id).push({ batch, index, flat, distance: 0 });
+    }
+  }
+  function update(eye) {
+    if (previous.distanceToSquared(eye) < 4) return;
+    previous.copy(eye);
+    nearby.length = 0;
+    goods?.clear();
+    wood.clear();
+    stone.clear();
+    const reach = 173;
+    if (eye.y < reach + 50 && hypot(eye.x, eye.z) > 1750 - reach) {
+      const i = floor(eye.x / width);
+      const j = floor(eye.z / width);
+      for (let u = i - 2; u <= i + 2; u += 1) {
+        for (let v = j - 2; v <= j + 2; v += 1) {
+          const list = cells.get(key(u, v));
+          if (!list) continue;
+          for (const home of list) {
+            const m = home.batch.instanceMatrix.array;
+            const k = home.index * 16;
+            home.distance = hypot(eye.x - m[k + 12], eye.y - m[k + 13] - .47 * m[k + 5], eye.z - m[k + 14]);
+            if (home.distance < reach) nearby.push(home);
+          }
+        }
+      }
+      nearby.sort((a, b) => a.distance - b.distance);
+      for (const home of nearby) fitOut(home, eye, wood.add, stone.add, goods);
+    }
+    goods?.flush();
+    wood.flush();
+    stone.flush();
+  }
+  return { register, update };
+}

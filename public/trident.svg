@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <radialGradient id="sea" cx=".28" cy=".17" r=".9">
+      <stop stop-color="#256770"/><stop offset=".64" stop-color="#0e373d"/><stop offset="1" stop-color="#081f28"/>
+    </radialGradient>
+    <linearGradient id="edge" x2=".83" y2=".69">
+      <stop stop-color="#b0783b"/><stop offset=".3" stop-color="#fff1ba"/><stop offset=".51" stop-color="#c68f49"/><stop offset=".84" stop-color="#ffedab"/><stop offset="1" stop-color="#d59448"/>
+    </linearGradient>
+    <linearGradient id="sun" x2=".15" y2="1">
+      <stop stop-color="#fffbe6"/><stop offset=".33" stop-color="#ffe7a6"/><stop offset=".64" stop-color="#d3994f"/><stop offset=".86" stop-color="#ffdf87"/><stop offset="1" stop-color="#c98c42"/>
+    </linearGradient>
+    <path id="arm" d="M64 71C53 57 40 65 39 42L45 44 34 26 28 47 34 43C32 68 48 65 60 78Z"/>
+    <path id="seafoam" d="M64 81C56 80 55 68 42 68 25 68 26 90 39 90 52 90 49 75 42 76 37 76 36 81 39 83 39 79 45 79 44 83 42 90 32 85 34 78 37 66 51 78 55 82 58 85 61 86 64 86ZM33 91Q40 105 57 90C49 92 45 99 33 91Z"/>
+    <path id="ray" d="m64 5 3.3 6-3.3 6-3.3-6z"/>
+  </defs>
+  <circle cx="64" cy="64" r="61.5" fill="#081a20"/>
+  <circle cx="64" cy="64" r="58.5" fill="url(#sea)" stroke="url(#edge)" stroke-width="4.3"/>
+  <circle cx="64" cy="64" r="53" stroke="url(#edge)" stroke-width="1.35" stroke-dasharray="72 11.25" stroke-dashoffset="-5.6"/>
+  <g fill="url(#edge)">
+    <use href="#ray"/><use href="#ray" transform="rotate(90 64 64)"/><use href="#ray" transform="rotate(180 64 64)"/><use href="#ray" transform="rotate(270 64 64)"/>
+  </g>
+  <g fill="url(#sun)">
+    <use href="#arm"/><use href="#arm" transform="translate(128 0) scale(-1 1)"/>
+    <path d="M64 17 54 43 60 39V85L57 92 64 108 71 92 68 85V39L74 43Z"/>
+    <use href="#seafoam"/><use href="#seafoam" transform="translate(128 0) scale(-1 1)"/>
+  </g>
+  <path fill="#fff4c4" d="M64 17 60 39V77L64 70ZM34 26 28 47 34 43ZM94 26 83 44 89 42Z"/>
+  <path fill="#145259" d="M64 86 66.8 92 64 98 61.2 92Z"/>
+</svg>

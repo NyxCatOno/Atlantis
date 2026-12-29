@@ -1,0 +1,49 @@
+// 首次使用從節能檔開始。網址只覆蓋本次，親手調整才更新偏好。
+const key = 'atlantis.quality';
+export function qualityPercent(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 0;
+  return Math.max(0, Math.min(100, 25 * Math.round(number / 25)));
+}
+
+export function initialQuality(browser) {
+  if (!browser) return 100;
+  const query = new URLSearchParams(browser.location.search);
+  if (query.has('quality')) return qualityPercent(query.get('quality'));
+  try {
+    return qualityPercent(browser.localStorage.getItem(key));
+  } catch {
+    return 0;
+  }
+}
+
+export function saveQuality(percent, browser) {
+  const value = String(qualityPercent(percent));
+  try {
+    browser.localStorage.setItem(key, value);
+  } catch {
+    // 拒絕儲存時仍可在當頁切換。
+  }
+  const url = new URL(browser.location.href);
+  if (url.searchParams.has('quality')) {
+    url.searchParams.set('quality', value);
+    browser.history.replaceState(browser.history.state, '', url);
+  }
+}
+
+export function qualityBudget(percent, mobile = false) {
+  const i = qualityPercent(percent) / 25;
+  return {
+    percent: i * 25,
+    edge: [128, 256, 512, 1024, Infinity][i],
+    aniso: [1, 1, 2, 4, Infinity][i],
+    pixels: Math.min([380000, 650000, 1050000, 1620000, 2640000][i], mobile ? 1120000 : Infinity),
+    scale: [.68, .8, .95, 1.1, 1.22][i],
+    shadow: Math.min([1024, 1536, 2048, 3072, 4096][i], mobile ? 2048 : 4096),
+    ao: Math.min([3, 4, 6, 8, 12][i], mobile ? 6 : 12),
+    mirror: [0, .3125, .5, .75, 1][i],
+    refraction: Math.min([320, 448, 608, 864, 1152][i], mobile ? 608 : 1152),
+    idleRate: [15, 18, 21, 24, 24][i],
+    movingRate: [24, 30, 40, 60, Infinity][i],
+  };
+}

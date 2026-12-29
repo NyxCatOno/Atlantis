@@ -1,0 +1,150 @@
+:root {
+  color-scheme: dark;
+  --accent: #ffdd9e;
+  --paper: #fff7e5;
+  --rule: #eecc983b;
+  font: 15px/1.35 system-ui, sans-serif;
+  background: #0a171a;
+  color: var(--paper);
+}
+
+* { box-sizing: border-box; }
+body, h1, h2, p, figure { margin: 0; }
+body {
+  min-height: 100svh;
+  display: grid;
+  align-items: center;
+  padding: 0 max(15px, env(safe-area-inset-right)) env(safe-area-inset-bottom);
+  background: radial-gradient(ellipse at 35% 0%, #1c3436, transparent 80%);
+}
+main {
+  width: min(100%, 1620px, max(780px, (100svh - 254px) * 1.62));
+  margin-inline: auto;
+  min-width: 0;
+}
+header, h1, .tags, .details, button, a { display: flex; align-items: center; }
+header, .tags { justify-content: space-between; }
+header { margin: 16px 0; }
+h1, h2 { font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, serif; font-weight: normal; }
+h1 { gap: 12px; letter-spacing: .125em; font-size: 26px; }
+a, button {
+  cursor: pointer;
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 28px;
+  font: inherit;
+  justify-content: center;
+  padding: 0;
+}
+a { text-decoration: none; padding: 0 18px; gap: 14px; }
+button:hover, a:hover { background: #e8bb7614; border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--paper); outline-offset: 2px; }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+
+figure {
+  position: relative;
+  --split: 50%;
+  aspect-ratio: 1428/880;
+  background: #071012;
+  overflow: hidden;
+  isolation: isolate;
+  box-shadow: 0 16px 48px #02090d44;
+}
+#pair, #pair img, input { position: absolute; inset: 0; width: 100%; height: 100%; }
+#pair img { object-fit: cover; }
+#pair img + img { clip-path: inset(0 calc(100% - var(--split)) 0 0); }
+.tags { position: absolute; inset: 16px 16px auto; pointer-events: none; }
+.tags span {
+  background: #071316d9;
+  border-radius: 4px;
+  font-size: 13px;
+  letter-spacing: .035em;
+  padding: 6px 12px;
+}
+i {
+  position: absolute;
+  left: var(--split);
+  height: 100%;
+  width: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 5px #000a;
+  pointer-events: none;
+}
+i b {
+  position: absolute;
+  top: 50%;
+  left: 1px;
+  transform: translate(-50%,-50%);
+  font: 24px/43px system-ui, sans-serif;
+  text-align: center;
+  width: 44px;
+  height: 44px;
+  background: #0c1e21ed;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+}
+input {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+input::-webkit-slider-thumb { appearance: none; width: 1px; height: 100vh; background: transparent; }
+input::-moz-range-thumb { width: 1px; height: 100vh; border: 0; background: transparent; }
+input:focus-visible { outline-offset: -3px; }
+.details { margin: 16px 0; gap: 12px; }
+.caption { flex: 1; min-width: 0; }
+h2 { font-size: 24px; line-height: 1.18; }
+#english, #count { margin-top: 4px; color: #c4ceca; font-size: 13px; }
+#count {
+  font-variant-numeric: tabular-nums;
+  order: -1;
+  margin: 0 5px 0 0;
+  letter-spacing: .06em;
+}
+#prev { order: 1; }
+#next { order: 2; }
+nav {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 4px 12px;
+  margin-bottom: 12px;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+nav button {
+  border: 0;
+  width: 90px;
+  flex: none;
+  border-radius: 0;
+  opacity: .67;
+}
+nav button:hover, nav button:focus, nav button[aria-current] { opacity: 1; }
+nav button[aria-current] { box-shadow: 0 0 0 2px var(--accent); }
+nav img { width: 100%; height: 55px; object-fit: cover; }
+@media (max-width: 610px) {
+  body { align-items: start; }
+  h1 { font-size: 20px; gap: 7px; letter-spacing: .065em; }
+  h1 img { width: 28px; height: 28px; }
+  a { font-size: 13px; padding: 0 9px; gap: 6px; }
+  h2 { font-size: 20px; }
+  .tags { inset: 9px 9px auto; }
+  .tags span { font-size: 12px; padding: 4px 8px; }
+  .details { gap: 8px; }
+  #count { display: none; }
+  nav { display: grid; grid-template-columns: repeat(4, 1fr); }
+  nav button { width: 100%; }
+  nav img { height: clamp(44px, 13vw, 74px); }
+}
+@media (max-height: 510px) and (orientation: landscape) {
+  header { margin-block: 5px; }
+  main { width: min(100%, max(535px, (100svh - 150px) * 1.62)); }
+}

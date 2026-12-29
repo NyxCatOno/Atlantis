@@ -1,0 +1,36 @@
+node_modules/
+dist/
+coverage/
+*.log
+.vite/
+__pycache__/
+
+# Local settings and project tools
+.DS_Store
+.env
+.env.*
+!.env.example
+.npmrc
+.idea/
+.vscode/
+.agent-memory/
+/AGENTS.md
+graft/
+
+# Local launchers
+/*.command
+!/Atlantis.command
+
+# Keep selected stills for the README, leave the offline album local.
+/art/*
+!/art/canal/
+!/art/materials/
+/art/materials/*
+!/art/materials/frames.jpg
+!/art/materials/poseidon.jpg
+!/art/materials/fleet.jpg
+!/art/materials/voyage.jpg
+*.mp4
+
+# Optional indexer for the offline photo collection
+/scripts/album.mjs

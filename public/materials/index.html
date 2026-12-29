@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ἀτλαντὶς · Compare views</title>
+  <link rel="icon" href="../mark.svg">
+  <link rel="stylesheet" href="./gallery.css">
+  <script type="module" src="./gallery.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1 lang="grc"><img src="../mark.svg" alt="" width="38" height="38">Ἀτλαντὶς</h1>
+      <a href="../" id="open">Explore this view <span aria-hidden="true">↗</span></a>
+    </header>
+    <section aria-label="Compare views">
+      <figure id="frame" aria-busy="true">
+        <div id="pair"></div>
+        <div class="tags" aria-hidden="true"><span>Before</span><span>After</span></div>
+        <i aria-hidden="true"><b>‹︎ ›︎</b></i>
+        <input type="range" id="split" min="0" max="100" value="50"
+          aria-label="Reveal the previous view" aria-valuetext="50% before, 50% after">
+      </figure>
+      <div class="details">
+        <button id="prev" aria-label="Previous view"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+        <div class="caption" aria-live="polite" aria-atomic="true">
+          <h2 lang="grc" id="name"></h2>
+          <p id="english"></p>
+        </div>
+        <button id="next" aria-label="Next view"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+        <p id="count"></p>
+      </div>
+      <nav id="strip" aria-label="Choose a view"></nav>
+    </section>
+  </main>
+</body>
+</html>

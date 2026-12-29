@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title lang="grc">Ἑκατὸν Νηρῇδες · Ἀτλαντὶς</title>
+  <link rel="icon" href="../mark.svg">
+  <style>
+    * { box-sizing: border-box; }
+    body { background:#0b191c; color:#f7ecda; font:14px/1.5 system-ui,sans-serif; margin:0; }
+    header, main { margin:auto; width:min(1420px,94%); }
+    header { display:flex; align-items:center; justify-content:space-between; padding:21px 0; border-bottom:1px solid #e6be713b; }
+    a { color:inherit; text-decoration:none; display:flex; align-items:center; gap:14px; }
+    a:hover, a:focus-visible { color:#ffd486; }
+    a:focus-visible { outline:2px solid #ffd486; outline-offset:3px; }
+    header a:last-child { padding:11px 16px; border-radius:26px; border:1px solid #fae6c552; }
+    header img { width:46px; }
+    b { font:25px/1.2 Georgia,serif; letter-spacing:.03em; }
+    small { display:block; font:500 11px/1.6 system-ui,sans-serif; letter-spacing:.22em; text-transform:uppercase; color:#e5c28c; text-align:center; }
+    h1 { font:normal clamp(33px,5vw,59px)/1.2 Georgia,serif; text-align:center; margin:48px 0 0; }
+    h1 small { font-size:13px; margin-top:9px; }
+    p { text-align:center; margin:18px auto 35px; color:#c6cec9; max-width:34em; text-wrap:balance; }
+    section { display:grid; gap:clamp(9px,1.35vw,23px); grid-template-columns:repeat(5,1fr); margin-bottom:60px; }
+    section a { display:block; position:relative; overflow:hidden; background:#142427; border:1px solid #d9ae642d; }
+    section img { width:100%; display:block; height:auto; }
+    section span { font:17px/1 Georgia,serif; font-variant-numeric:lining-nums; letter-spacing:.09em; position:absolute; inset:auto 0 0; background:linear-gradient(transparent,#041310ec); color:#ffdb97; padding:36px 14px 13px; }
+    section span::after { content:"↗"; float:right; opacity:.77; }
+    section a:hover { border-color:#ffcf80; }
+    @media (max-width:900px) { section { grid-template-columns:repeat(3,1fr); } }
+    @media (max-width:580px) { section { grid-template-columns:repeat(2,1fr); } h1 { margin-top:32px; } header img { width:35px; } b { font-size:20px; } header a:last-child { font-size:12px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="../"><img alt="" src="../trident.svg"><b lang="grc">Ἀτλαντὶς<small lang="en">Atlantis</small></b></a>
+    <a href="../?view=37">Enter the gallery ↗</a>
+  </header>
+  <main>
+    <h1 lang="grc">Ἑκατὸν Νηρῇδες<small lang="en">One Hundred Nereids</small></h1>
+    <p>Select a portrait to visit the statue in the temple. Use the bracket keys to move between statues.</p>
+    <section aria-label="Choose a statue"></section>
+  </main>
+  <script type="module">
+    const wall = document.querySelector('section');
+    for (let number = 1; number <= 100; number += 1) {
+      const card = document.createElement('a');
+      card.href = '../?statue=' + number;
+      card.setAttribute('aria-label', 'Visit statue ' + number);
+      const picture = new Image(535, 615);
+      picture.alt = '';
+      picture.loading = 'lazy';
+      picture.src = './heads/' + number + '.webp';
+      const serial = document.createElement('span');
+      serial.textContent = String(number).padStart(3, '0');
+      card.append(picture, serial);
+      wall.appendChild(card);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,189 @@
+import { landscapeHeight } from './flight.js';
+import { shafts } from './caustics.js';
+import draught from './draught.js';
+import * as THREE from 'three';
+
+// 以折射率 1.333 計算光線穿過平水面的位置。求出水上水平距離後，
+// 將同一個魚身或石樁頂點投影到視線上。只改相機投影，光照和陰影仍用真實位置。
+const projection = `
+  #include <project_vertex>
+  if (fromAbove) {
+    vec3 world = cameraPosition + mvPosition.xyz * mat3(viewMatrix);
+    submergedPoint = world;
+    float height = max(.10,cameraPosition.y);
+    float depth = max(.001,-world.y);
+    float span = length(world.xz-cameraPosition.xz);
+    float eta = .7502;
+    float k = 1.-eta*eta;
+    float x = span*height/(height+eta*depth);
+    for (int j=0;j<4;j++) {
+      float invD = inversesqrt(height*height+k*x*x);
+      float slope = 1.+eta*depth*height*height*invD*invD*invD;
+      x -= (x+depth*x*eta*invD-span)/slope;
+    }
+    float ratio = eta*inversesqrt(height*height+k*x*x);
+    opticalPath = depth*sqrt(1.+x*x*ratio*ratio);
+    // 鏡頭穿過水線時，讓水下物體的視深連續回到實際深度。
+    float lens = smoothstep(.16,.83,height);
+    world.y += max(0.,-world.y)*(1.-height*ratio)*lens;
+    opticalPath = mix(distance(cameraPosition,submergedPoint),opticalPath,lens);
+    gl_Position = projectionMatrix * (viewMatrix*vec4(world,1.));
+  } else {
+    submergedPoint = vec3(0.);
+    opticalPath = 0.;
+  }
+`;
+
+function bend(material, fromAbove, light, hull = false) {
+  const compile = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  material.defines = { ...material.defines, SUBMERGED_RECEIVER: 1 };
+  material.customProgramCacheKey = () => `${key}/subsurface/${hull}`;
+  material.onBeforeCompile = (shader, renderer) => {
+    compile.call(material, shader, renderer);
+    shader.uniforms.fromAbove = fromAbove;
+    Object.assign(shader.uniforms,light);
+    const uniforms = 'uniform bool fromAbove; varying float opticalPath; varying vec3 submergedPoint;\n';
+    shader.vertexShader = uniforms + shader.vertexShader.replace('#include <project_vertex>', projection);
+    shader.fragmentShader = uniforms + shafts + shader.fragmentShader.replace('#include <opaque_fragment>', `
+      ${hull ? `
+        if (submergedPoint.y > .21) discard;
+        // 水線以下是浸濕的木料。遮去天空直射的環境高光，保留偏藍的水下散射。
+        float soak = smoothstep(-.02,.69,-submergedPoint.y);
+        outgoingLight *= mix(vec3(.126,.174,.218),vec3(.029,.082,.124),soak);
+        outgoingLight += vec3(.0006,.041,.059)*soak;
+      ` : ''}
+      if (fromAbove) outgoingLight *= focusedLight(submergedPoint);
+      #include <opaque_fragment>
+      if (fromAbove) gl_FragColor.a = clamp(opticalPath/24.,.012,1.);
+    `);
+  };
+}
+
+// 在水面附近才繪製海床。這個圖層只含淹沒的物件和同一組日月光，無須再畫整座城市。
+export function transmission({ x, y, z }, night, terrain) {
+  if (y < .061 || y >= 23 || night >= .97) return 0;
+  const r = Math.hypot(x, z);
+  // 出海後沿實際岸線淡出。運河兩邊的山坡不觸發海床繪製。
+  const coast = z > 5900 && terrain ? 13 + terrain(x, z) * 1.8 : Infinity;
+  const margin = Math.min(coast, Math.max(250 - r, r - 350), Math.max(550 - r, r - 750),
+    Math.max(1050 - r, r - 1350), Math.max(Math.abs(x) - 25, 1350 - z, z - 6350));
+  const { smoothstep } = THREE.MathUtils;
+  return smoothstep(y, .061, .154) * (1 - smoothstep(y, 13, 23))
+    * (1 - smoothstep(margin, 13, 23)) * (1 - smoothstep(night, .63, .97));
+}
+
+export default function refraction(scene, mobile, uniforms, light) {
+  const layer = 5;
+  const camera = new THREE.PerspectiveCamera();
+  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  target.texture.name = 'Διάθλασις';
+  const fromAbove = { value: false };
+  const lens = { value: 0 };
+  // 額外保留四邊的取樣範圍，讓螢幕邊緣的波紋也能折射畫面以外的物件。
+  const overscan = .87;
+  uniforms.belowFrame = { value: overscan };
+  uniforms.below = { value: target.texture };
+  uniforms.clarity = lens;
+  const originals = new Map();
+  const membranes = [];
+  let previous = '';
+  let pool;
+  let terrain;
+  let showHulls;
+  function prepare() {
+    pool = scene.getObjectByName('水下世界');
+    const coast = scene.getObjectByName('coastal plain');
+    if (coast) terrain = landscapeHeight(coast.geometry);
+    const configured = new Set();
+    scene.children.forEach((o) => { if (o.isLight) o.layers.enable(layer); });
+    pool.traverse((mesh) => {
+      if (!mesh.isMesh) return;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (!materials.every((m) => m.isMeshStandardMaterial)) return;
+      mesh.layers.enable(layer);
+      originals.set(mesh, mesh.frustumCulled);
+      for (const material of materials) {
+        if (configured.has(material)) continue;
+        bend(material, fromAbove, light);
+        if (material.transparent) membranes.push({ material });
+        configured.add(material);
+      }
+    });
+    const fleet = scene.getObjectByName('環港船隊');
+    if (fleet) {
+      const timber = new THREE.MeshStandardMaterial({
+        vertexColors: true, side: THREE.DoubleSide, roughness: .71,
+      });
+      bend(timber, fromAbove, light, true);
+      showHulls = draught(fleet, pool, layer, timber);
+    }
+  }
+  function update(eye, visible) {
+    lens.value = visible ? transmission(eye.position, uniforms.nightLight.value, terrain) : 0;
+    if (lens.value <= .001) lens.value = 0;
+    pool.userData.throughSurface = lens.value > 0;
+  }
+  const color = new THREE.Color();
+  function draw(renderer, eye, time) {
+    if (!lens.value) {
+      if (previous) showHulls?.(null);
+      previous = '';
+      return;
+    }
+    const key = [eye.matrixWorld.elements.join(), eye.aspect, eye.fov, eye.userData.population, eye.userData.quality?.percent, uniforms.sunDirection.value.x,
+      Math.floor(30 * time)].join('/');
+    if (key === previous) return;
+    const size = eye.userData.quality?.refraction ?? (mobile ? 608 : 1152);
+    target.setSize(Math.round(size * Math.min(1, eye.aspect)),
+      Math.round(size / Math.max(1, eye.aspect)));
+    camera.position.copy(eye.position);
+    camera.quaternion.copy(eye.quaternion);
+    camera.projectionMatrix.copy(eye.projectionMatrix);
+    camera.projectionMatrix.elements[0] *= overscan;
+    camera.projectionMatrix.elements[5] *= overscan;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    camera.layers.set(layer);
+    const saved = renderer.getRenderTarget();
+    const pending = renderer.shadowMap.needsUpdate;
+    const { background } = scene;
+    const alpha = renderer.getClearAlpha();
+    renderer.getClearColor(color);
+    const { visible } = pool;
+    try {
+      scene.background = null;
+      renderer.shadowMap.needsUpdate = false;
+      renderer.setClearColor(0, 0);
+      renderer.setRenderTarget(target);
+      renderer.clear();
+      pool.visible = true;
+      fromAbove.value = true;
+      showHulls?.(eye.position);
+      // 折射緩衝的 alpha 是光程。不能讓透明魚鰭把遠方海床的距離混入前景。
+      for (const state of membranes) {
+        const { material } = state;
+        state.blending = material.blending;
+        state.depthWrite = material.depthWrite;
+        material.blending = THREE.NoBlending;
+        material.depthWrite = true;
+      }
+      // 水下的物體會比原來看起來淺，因此未折射的包圍球不足以剔除視域之外的魚群。
+      originals.forEach((_, mesh) => { mesh.frustumCulled = false; });
+      renderer.render(scene, camera);
+      previous = key;
+    } finally {
+      for (const { material, blending, depthWrite } of membranes) {
+        material.blending = blending;
+        material.depthWrite = depthWrite;
+      }
+      originals.forEach((culled, mesh) => { mesh.frustumCulled = culled; });
+      fromAbove.value = false;
+      pool.visible = visible;
+      renderer.setRenderTarget(saved);
+      renderer.setClearColor(color, alpha);
+      renderer.shadowMap.needsUpdate = pending;
+      scene.background = background;
+    }
+  }
+  return { update, prepare, draw };
+}

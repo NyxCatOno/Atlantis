@@ -1,0 +1,285 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
+import shoots from './shoots.js';
+import { leafIrradiance } from './botany.js';
+
+const tau = Math.PI * 2;
+const colors = {
+  cypress: 0x4d6b3f,
+  olive: 0x74875f,
+  grove: 0x526c37,
+};
+
+// 透明像素也保留當地樹種的底色，縮小或斜視葉緣時不會滲入黑邊。
+export function sprayMap(pen, size, species) {
+  const { data } = pen.getImageData(0, 0, size, size);
+  const rgb = colors[species];
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3]) continue;
+    data[i] = rgb >> 16;
+    data[i + 1] = (rgb >> 8) & 255;
+    data[i + 2] = rgb & 255;
+  }
+  const map = new THREE.DataTexture(data, size, size);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.generateMipmaps = true;
+  map.flipY = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = species === 'grove' ? 8 : 4;
+  map.needsUpdate = true;
+  return map;
+}
+
+// 以同一份冠幅輪廓填入細枝之間的陰影。柏樹沿主幹收尖，橄欖與庭園樹則沿分叉外展。
+// 最內層只在葉片已小於像素時顯現，近看可透過葉隙看到實際枝條。
+function volume(species, seed) {
+  const pencil = species === 'cypress';
+  const verts = [];
+  const norms = [];
+  const tint = [];
+  const uv = [];
+  const indices = [];
+  const size = pencil ? 6 : 9;
+  const path = pencil
+    ? [[0.088, 0.004], [0.229, 0.083], [0.526, 0.084], [0.769, 0.057], [0.994, 0.004]]
+    : [[0.344, 0.032], [0.536, 0.329], [0.704, 0.411], [0.894, 0.293], [1.044, 0.061]];
+  path.forEach(([y, r], layer) => {
+    for (let j = 0; j < size; j += 1) {
+      const a = tau * (j + 0.23 * layer) / size;
+      const wave = Math.sin(j * 7.7 + seed + layer * 1.62);
+      const lobe = Math.sin(a * 3 + seed);
+      const width = r * (pencil ? 0.64 : 0.58) * (1 + wave * 0.14 + lobe * 0.084);
+      const x = Math.sin(a);
+      const z = Math.cos(a);
+      const drift = y * y * (pencil ? 0.008 : 0.054);
+      const h = pencil ? y * 0.829 + 0.081 : y * 0.551 + 0.289;
+      const px = width * x + drift * Math.sin(seed);
+      const pz = width * z + drift * Math.cos(seed);
+      verts.push(px, h + wave * (pencil ? 0.027 : 0.061), pz);
+      const ny = (layer - 1) * (pencil ? 0.19 : 0.52);
+      const n = new THREE.Vector3(x + 0.23 * wave, ny, z - 0.18 * wave).normalize();
+      norms.push(...n.toArray());
+      const k = (0.42 + 0.63 * y) * (0.83 + 0.27 * wave);
+      tint.push(k, k, k);
+      uv.push(0.51, 0.45);
+      if (layer === 0) continue;
+      const v = layer * size + j;
+      const next = layer * size + (j + 1) % size;
+      indices.push(v - size, next - size, v, v, next - size, next);
+    }
+  });
+  for (let i = 1; i < size - 1; i += 1) {
+    const offset = (path.length - 1) * size;
+    indices.push(0, i + 1, i, offset, offset + i, offset + i + 1);
+  }
+  const mesh = new THREE.BufferGeometry();
+  mesh.setIndex(indices);
+  mesh.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  mesh.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3));
+  mesh.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  mesh.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+  return mesh;
+}
+
+// 樹形只生成一次。在每個頂點向上方取樣附近葉簇，烘入葉隙及分枝間的遮蔽。
+function skyExposure(sprays, species) {
+  const radius = species === 'cypress' ? .126 : .224;
+  const centers = sprays.map(({ attributes }) => (
+    new THREE.Vector3().fromBufferAttribute(attributes.position, 4)
+  ));
+  const p = new THREE.Vector3();
+  sprays.forEach(({ attributes: { position, color } }, k) => {
+    for (let i = 0; i < position.count; i += 1) {
+      p.fromBufferAttribute(position, i);
+      let shade = 0;
+      for (let j = 0; j < centers.length; j += 1) {
+        const c = centers[j];
+        const height = (c.y - p.y) / radius;
+        if (j === k || height < -.51 || height > 1) continue;
+        const gap = 1 - c.distanceToSquared(p) / (radius * radius);
+        if (gap > 0) shade += gap * gap * (.65 + height);
+      }
+      const open = 1 / (1 + shade * .32);
+      color.setXYZ(i, color.getX(i) * (.32 + .82 * open), color.getY(i) * (.38 + .72 * open),
+        color.getZ(i) * (.54 + .53 * open));
+    }
+  });
+}
+
+// 高空保留每個方位的代表枝葉。低精度枝葉仍使用原來的法線與姿態。
+export function canopy(sprays, species) {
+  skyExposure(sprays, species);
+  const seed = Math.abs(Math.sin(sprays[0].attributes.position.getY(0) * 27)) * tau;
+  const body = volume(species, seed);
+  const layers = [...sprays, body];
+  if (species !== 'cypress') layers.push(shoots(sprays, species === 'olive'));
+  const near = mergeGeometries(layers);
+  const distant = [];
+  const isGrove = species === 'grove';
+  const skip = 2;
+  for (let i = 0; i < sprays.length; i += skip) {
+    const spray = sprays[i + (isGrove && i % 4 === 0 ? 1 : 0)];
+    const { position, normal, color } = spray.attributes;
+    const card = new THREE.PlaneGeometry();
+    const center = 4;
+    const corners = [0, 2, 6, 8];
+    corners.forEach((index, j) => {
+      const scale = isGrove ? 1.17 : 1.15;
+      const p = new THREE.Vector3().fromBufferAttribute(position, index);
+      const mid = new THREE.Vector3().fromBufferAttribute(position, center);
+      p.sub(mid).multiplyScalar(scale).add(mid);
+      if (isGrove) {
+        const n = new THREE.Vector3().fromBufferAttribute(normal, center);
+        p.addScaledVector(n, 0.057);
+      }
+      card.attributes.position.setXYZ(j, p.x, p.y, p.z);
+      card.attributes.normal.copyAt(j, normal, index);
+    });
+    const col = new THREE.Float32BufferAttribute(new Float32Array(12), 3);
+    corners.forEach((index, j) => {
+      const a = .74;
+      col.setXYZ(j, a * color.getX(index) + (1 - a) * color.getX(center),
+        a * color.getY(index) + (1 - a) * color.getY(center),
+        a * color.getZ(index) + (1 - a) * color.getZ(center));
+    });
+    card.setAttribute('color', col);
+    distant.push(card);
+  }
+  near.userData.distant = mergeGeometries([...distant, body]);
+  return near;
+}
+
+// 世界座標枝葉疏密圖。三個頻段分別對應枝簇、葉片及較大範圍的色澤起伏。
+function leafNoise() {
+  const n = 128;
+  const data = new Uint8Array(n * n * 4);
+  const noise = new ImprovedNoise();
+  for (let i = 0; i < n * n; i += 1) {
+    const x = (i % n) / n;
+    const y = Math.floor(i / n) / n;
+    [13, 44, 5].forEach((s, j) => {
+      const sample = (a, b) => noise.noise(a * s, b * s, 3.48 + j * 11);
+      const top = sample(x, y) * (1 - x) + sample(x - 1, y) * x;
+      const bottom = sample(x, y - 1) * (1 - x) + sample(x - 1, y - 1) * x;
+      data[i * 4 + j] = THREE.MathUtils.clamp(128 + 204 * (top * (1 - y) + bottom * y), 0, 255);
+    });
+    data[i * 4 + 3] = 255;
+  }
+  const map = new THREE.DataTexture(data, n, n);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.minFilter = THREE.LinearMipMapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
+}
+
+const noise = leafNoise();
+const varyings = `
+varying vec4 vCrown;
+varying vec3 vLeaf;
+`;
+
+export function leafLight(mat) {
+  const species = mat.name;
+  const cypress = species === 'cypress';
+  mat.customProgramCacheKey = () => cypress ? 'needles' : 'broadleaf';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.grain = { value: noise };
+    shader.uniforms.leafBase = { value: new THREE.Color(colors[species]) };
+    const vertex = `
+      vec3 origin = instanceMatrix[3].xyz;
+      float age = fract(sin(dot(origin.xz, vec2(.427, .655))) * 512.7);
+      float size = length(instanceMatrix[1].xyz);
+      float distanceScale = (length(cameraPosition - origin) / max(1.,size));
+      float core = float(all(lessThan(abs(uv - vec2(.51,.45)),vec2(.0001))));
+      float sprout = float(abs(uv.x - .501) < .0001) * (uv.y > .502 ? 2. : 1.);
+      // 遠處樹梢受風面不同，分枝處保留原位。近處與投影共用同一輪廓。
+      float lean = smoothstep(4.,15.,distanceScale) * position.y * position.y;
+      transformed.xz += lean * (age - .5) * vec2(.067,-.031);
+      transformed.y += lean * .024 * sin(position.x * 11. + position.z * 17. + age * 6.);
+      vCrown = vec4(age, position.y, distanceScale, core - sprout);
+      vLeaf = (instanceMatrix * vec4(transformed, 1.)).xyz;
+    `;
+    const fragment = `
+      float farLeaf = smoothstep(2.8, 16., vCrown.z);
+      vec2 groveUV = (vLeaf.xz + vLeaf.yy * vec2(.451,.698)) * .112;
+      vec3 fleck = texture2D(grain, groveUV).rgb - .5;
+      vec4 needles = texture2D(map, vMapUv, -.42);
+      float density = fleck.r * .94 + fleck.g * .72 + fleck.b * .48;
+      ${cypress ? `
+        // 讓靠近樹梢的嫩枝與枝叢內部在逆光時有不同的透射率。
+        vec3 tips = texture2D(grain,groveUV*4.71).rgb - .5;
+        density += dot(tips, vec3(.68,.53,.51));
+        needles.a *= .89 + dot(tips, vec3(.79,.74,.84));
+        needles.rgb *= vec3(.88, .94, .89) + (.24 + tips.r) * vec3(.71,.47,.36);
+      ` : ''}
+      vec3 shade = mix(vec3(.70,.81,1.05),vec3(1.14,1.05,.84),vCrown.x);
+      if (vCrown.w < -.5) {
+        diffuseColor.rgb *= vCrown.w < -1.5 ? .78 : 1.04;
+      } else if (vCrown.w > .5) {
+        if (farLeaf < .006) discard;
+        float grainAlpha = farLeaf * .84 + density * .94;
+        if (grainAlpha < .298) discard;
+        diffuseColor.rgb *= leafBase * (.59 + density * .45);
+      } else {
+        float covered = smoothstep(.05,.49,needles.a);
+        diffuseColor.rgb *= mix(leafBase, needles.rgb, covered * .86);
+        diffuseColor.a *= needles.a + farLeaf * (.145 + density * .14);
+      }
+      diffuseColor.rgb *= shade * max(.49, 1. + density * .61);
+    `;
+    const normals = `
+      normal *= faceDirection;
+      // 葉面兩側折射方向隨中脈改變，逆光時每片葉子各自發亮。
+      vec3 dye = needles.rgb - leafBase;
+      float width = (1. - farLeaf) * max(0.,1.-abs(vCrown.w));
+      vec3 veins = vec3(dye.g - dye.r, dye.b, dye.r - dye.b) * vec3(3.1,1.6,-2.8);
+      normal = normalize(normal + mat3(viewMatrix) * (fleck * (.81 + .44 * farLeaf)
+        + clamp(veins,vec3(-.47),vec3(.47)) * width));
+    `;
+    const light = `
+      float openSky = smoothstep(.24, .94, vCrown.y);
+      ${cypress ? `
+        float gap = smoothstep(.032,.74,needles.a);
+        vec3 tint = mix(vec3(1.23,1.18,.81),vec3(.88,.97,1.04),gap);
+        outgoingLight *= tint;
+      ` : ''}
+      outgoingLight *= .89 + openSky * .10;
+      #if NUM_DIR_LIGHTS > 0
+        ${leafIrradiance}
+        vec3 incidence = directionalLights[0].direction;
+        vec3 eye = normalize(vViewPosition);
+        float halo = max(0., -dot(incidence,eye));
+        float side = dot(normal,incidence);
+        // 逆光只穿過薄葉；木枝和樹芯不透光。葉表蠟質反射隨太陽強度與遮蔽衰減。
+        float membrane = float(abs(vCrown.w + .5) < 1.);
+        float transmit = (.18 + .59 * halo * halo) * max(0., -side);
+        float scatter = (.054 + .038 * openSky + transmit) * membrane;
+        ${cypress ? `
+          float edge = (.28 + .72 * (1. - gap)) * (.72 + density * .47);
+          scatter += edge * (.21 + .48 * halo * halo) * membrane;
+        ` : ''}
+        outgoingLight += diffuseColor.rgb * vec3(1.13,1.08,.68) * scatter * leafLight;
+        // 下層枝葉亦接收冠內多次散射的日光；依葉隙與高度調整，避免平塗綠色。
+        vec3 interior = mix(leafBase, diffuseColor.rgb, .37) * vec3(1.14,1.02,.98);
+        float bounce = (.154 - .118 * openSky) * (.97 + density * .41);
+        outgoingLight += interior * bounce * leafLight * membrane;
+        vec3 halfRay = normalize(incidence + eye);
+        float wax = pow(max(0.,dot(normal,halfRay)), 29.) * (.26 + .17 * halo);
+        outgoingLight += reflectedLight.directDiffuse * wax * membrane * (1. - farLeaf);
+      #endif
+    `;
+    shader.vertexShader = varyings + shader.vertexShader.replace(
+      '#include <project_vertex>', vertex + '\n#include <project_vertex>',
+    );
+    shader.fragmentShader = varyings + 'uniform sampler2D grain; uniform vec3 leafBase;\n'
+      + shader.fragmentShader.replace('#include <map_fragment>', fragment)
+        .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n' + normals)
+        .replace('#include <opaque_fragment>', light + '\n#include <opaque_fragment>');
+  };
+  return mat;
+}

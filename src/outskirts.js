@@ -1,0 +1,316 @@
+import * as THREE from 'three';
+import { tileShader } from './ceramic.js';
+import { interior } from './windowInterior.js';
+
+// 里坊各棟落地的位置在地圖上累加遮蔽，保留開闊的街巷、柱廊前庭與樹下草地。
+// 紅色為屋腳接觸陰影，綠色低值標示農圃、高值為樹蔭，藍色為較寬的環境光衰減。
+export function groundPlan() {
+  const n = 2048;
+  const image = new Uint8Array(n * n * 4).fill(255);
+  for (let i = 1; i < image.length; i += 2) image[i] = 0;
+  const tex = new THREE.DataTexture(image, n, n);
+  tex.generateMipmaps = true;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.needsUpdate = true;
+  const scale = n / 12800;
+  const mark = (x, z, size, green = false, crop = false) => {
+    const u = .5 * n + scale * x;
+    const v = .5 * n + scale * z;
+    const r = .74 + scale * size;
+    const inverse = 1 / (r * r);
+    const lastX = Math.min(n - 1, u + r);
+    const lastZ = Math.min(n - 1, v + r);
+    for (let j = Math.max(0, Math.ceil(v - r)); j <= lastZ; j += 1) {
+      const line = (j - v) ** 2;
+      for (let i = Math.max(0, Math.ceil(u - r)); i <= lastX; i += 1) {
+        const d = (line + (i - u) ** 2) * inverse;
+        if (d >= 1) continue;
+        const k = (j * n + i) * 4;
+        if (crop) {
+          image[k + 1] = Math.max(image[k + 1], Math.min(92, 172 * (1 - d)));
+          continue;
+        }
+        image[k] = Math.min(image[k], d * 341);
+        if (green) image[k + 1] = Math.max(image[k + 1], 254 * (1 - d));
+        image[k + 2] *= .48 + .52 * d;
+      }
+    }
+  };
+  // 留下屋頂相對地面的高度，在即時陰影範圍之外，仍能依日照方向推算街道上的投影。
+  function height(x, z, w, d, yaw, h) {
+    const x0 = .5 * n + x * scale;
+    const z0 = .5 * n + z * scale;
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const a = .5 * w * scale;
+    const b = .5 * d * scale;
+    const du = Math.abs(a * c) + Math.abs(b * s);
+    const dv = Math.abs(a * s) + Math.abs(b * c);
+    const y = Math.min(255, 5 * h);
+    for (let j = Math.ceil(z0 - dv); j <= z0 + dv; j += 1) {
+      for (let i = Math.ceil(x0 - du); i <= x0 + du; i += 1) {
+        if (Math.abs((i - x0) * c - (j - z0) * s) > a
+          || Math.abs((i - x0) * s + (j - z0) * c) > b) continue;
+        const k = (j * n + i) * 4 + 3;
+        image[k] = Math.max(image[k], y);
+      }
+    }
+  }
+  const field = (x, z, size) => mark(x, z, size, false, true);
+  return { mark, height, tex, field };
+}
+
+// 只依宅地尺度調整屋體。沿坡面排瓦，牆面分成門廊、窗洞、過樑及紅色矮牆。
+export function streetside(mats) {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  mat.onBeforeCompile = (shader) => {
+    const vary = 'varying vec3 vHouse; varying vec4 vWall, vBlock; varying float vDistrict;\n';
+    shader.uniforms.chipped = { value: mats?.plaster?.map ?? null };
+    shader.uniforms.chisel = { value: mats?.ashlar?.map ?? null };
+    shader.uniforms.shutters = { value: mats?.wood?.map ?? null };
+    shader.uniforms.limeNormal = { value: mats?.plaster?.normalMap ?? null };
+    shader.vertexShader = vary + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vHouse = position;
+      vDistrict = 1.-smoothstep(1750.,2400.,length(instanceMatrix[3].xz));
+      float ix = length(instanceMatrix[0].xyz);
+      float iz = length(instanceMatrix[2].xyz);
+      bool sideWall = normal.y < .01 && abs(normal.x) > abs(normal.z);
+      float width = sideWall ? iz : ix;
+      float depth = sideWall ? ix : iz;
+      vWall = vec4(normal.y, width, length(instanceMatrix[1].xyz), depth);
+      vBlock.xy = fract(instanceMatrix[3].xz * vec2(.361,.812));
+      vBlock.z = abs(normal.z) > abs(normal.x) ? position.x*sign(normal.z) : -position.z*sign(normal.x);
+      // 正面才能有入口，女兒牆後的頂層僅留窗與通氣口。
+      vBlock.w = step(0.,instanceColor.r)*(1.+step(.99,normal.z));
+      vColor.rgb = abs(vColor.rgb);
+    `);
+    shader.fragmentShader = vary + 'uniform sampler2D chipped, limeNormal, chisel, shutters;\n'
+      + interior + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      vec2 surfaceSlope = vec2(0.);
+      vec2 seed = vBlock.xy;
+      float hue = fract(dot(seed,vec2(2.49,1.72)));
+      float edge = min(.5-abs(vHouse.z),.5-abs(vHouse.x));
+      if (vWall.x < .01) {
+        vec2 dims = vWall.yz;
+        vec2 metric = vec2(vBlock.z,vHouse.y)*dims;
+        float family = fract(dot(seed,vec2(18.07,7.51)));
+        vec2 cells = max(vec2(1.),floor(dims/vec2(3.34+seed.y*2.68,4.96+hue*1.51)+.58));
+        float sunk = min(1.21,.22*dims.y)*step(.5,vBlock.w);
+        float storeys = max(.001,metric.y-sunk)/(.84*dims.y-sunk);
+        vec2 plane = vec2(vBlock.z+.5, storeys) * cells;
+        vec2 uv = fract(plane);
+        vec2 hole = abs(uv-.5);
+        float w = min(.23,max(.0016,fwidth(plane.x)*.61));
+        float h = min(.23,max(.0016,fwidth(plane.y)*.61));
+        float entry = floor(cells.x*(.23+family*.54));
+        float door = step(1.5,vBlock.w)*(1.-step(.6,abs(floor(plane.x)-entry)+floor(plane.y)));
+        float bay = fract(dot(floor(plane),vec2(.317,.743)) + seed.x);
+        float store = step(plane.y,1.)*(1.-door)*step(.5,vBlock.w);
+        float slitWindow = store*step(.4,family);
+        float radius = mix(.108+.076*seed.x,.073,slitWindow);
+        radius = mix(radius,clamp(cells.x*.98/dims.x,.147,.231),door);
+        float top = mix(.133+.096*seed.y,.087,slitWindow)+.024*door;
+        float span = 1.-smoothstep(radius+.047,radius+.052+w,hole.x);
+        float occupied = max(door,step(.08+.17*store,bay));
+        uv.y -= slitWindow*.082;
+        hole.y = abs(uv.y-.5);
+        float lip = hole.y*(1.-door*step(uv.y,.5));
+        float aperture = occupied*(1.-smoothstep(radius-w,radius+w,hole.x))*(1.-smoothstep(top-h,top+h,lip));
+        float close = 1.-smoothstep(80.,232.,length(vViewPosition));
+        vec2 shift = vec2(0.);
+        float gap = 0.;
+        float board = 0.;
+        float bar = 0.;
+        float shut = max(door,step(.64,bay));
+        // hearth 的窗光邊緣隨窗洞收斂，百葉閉合時僅讓板縫漏出燈光。
+        float pane = aperture;
+        vec3 inside = vec3(.019,.012,.008);
+        float lintel = occupied*(1.-smoothstep(.12,.46,length(hole*vec2(1.21,.98))));
+        if (close>.001) {
+          vec3 eye = normalize(vViewPosition);
+          vec2 sight = vec2(dot(eye,vTileAxis),dot(eye,cross(vNormal,vTileAxis)));
+          shift = .195*sight/max(.22,dot(eye,vNormal));
+          vec2 cellSize = vec2(dims.x,.84*dims.y-sunk)/cells;
+          vec2 cut = uv-.5-shift/cellSize;
+          gap = min(radius-abs(cut.x),top-mix(abs(cut.y),cut.y,door));
+          board = 1.-smoothstep(.0,.067+w*4.,abs(fract(cut.x*13.+.5)-.5));
+          bar = 1.-smoothstep(.009,.014+h,abs(abs(cut.y)-.132));
+          float slit = (.028+.49*board*board)*(1.-bar*.8);
+          float flame = (.41+.58*smoothstep(.01,.167,gap))*(1.-.21*cut.y);
+          pane *= mix(1.,mix(flame,slit,shut)*smoothstep(-w,w,gap),close);
+          lintel *= 1.-close*shut*.85;
+          float nearEye = 1.-smoothstep(32.,94.,length(vViewPosition));
+          if (shut<.5 && aperture>.001 && gap>-w && nearEye>.001 && slitWindow<.5) {
+            float familyRoom = fract(bay*.723+family*.42+seed.y*.517);
+            float pixel = max(w*cellSize.x,h*cellSize.y);
+            vec4 chamber = throughWall((uv-.5)*cellSize,-shift/.195,cellSize,
+              vec2(radius,top)*cellSize,familyRoom,pixel);
+            inside = mix(inside,chamber.rgb,nearEye);
+            pane *= mix(1.,chamber.a,nearEye);
+          }
+        }
+        float grain = texture2D(chipped,metric*.21+seed).r;
+        float mortar = texture2D(chipped,metric*vec2(.087,.32)+seed.yx).g;
+        float trails = texture2D(chipped,metric*vec2(1.1,.237)+seed).r;
+        float splash = smoothstep(.12,.55,mortar+trails*.52);
+        float roofGap = max(.0,(.84-vHouse.y)*dims.y);
+        float sill = 1.-smoothstep(.015,.018+h,abs(uv.y-(.482-top)));
+        float jambs = (1.-smoothstep(radius+.014,radius+.021+w,hole.x))
+          * (1.-smoothstep(top+.013,top+.022+h,lip));
+        vec3 stone = mix(vec3(.72,.637,.508),vec3(.45,.337,.234),seed.x);
+        if (hue>.85) stone *= vec3(.76,.45,.32);
+        if (hue<.17) stone *= vec3(.89,.97,1.09);
+        vec3 pigment = mix(vec3(.49,.193,.115),vec3(.48,.414,.34),step(.56,family));
+        float trim = 1.-smoothstep(.014,.019+h, abs(fract(plane.y)-.058));
+        float beam = 1.-smoothstep(.017,.022+h, abs(uv.y-(.524+top)));
+        float shop = fract(dot(seed,vec2(5.61,2.95)));
+        vec3 ochre = mix(vec3(1.06,.89,.75),vec3(.91,.974,1.08),shop);
+        stone *= mix(ochre,vec3(.96,.64,.48),smoothstep(.80,.95,family)*.81);
+        stone *= clamp(.157+1.78*grain+.8*mortar+.62*trails,.34,1.49);
+        float paint = 1.-smoothstep(.89,.93,plane.y+.079*trails);
+        stone *= mix(vec3(1.),pigment,paint*step(.58,hue)*step(1.5,cells.y)*.92);
+        stone *= mix(vec3(.71,.55,.43),vec3(1.),smoothstep(.07,1.65,metric.y+splash*.69));
+        stone *= 1.-.64*close*jambs*occupied;
+        stone += vec3(.25,.195,.146)*close*sill*span*(1.-door)*occupied;
+        stone *= 1.-(.59-.23*trails)*(1.-smoothstep(.04,1.35,roofGap));
+        stone *= mix(vec3(1.),pigment,trim*(.15+.85*step(.72,seed.y)));
+        stone *= (1.-.72*beam*span*occupied)*(1.-.68*smoothstep(.75,.84,vHouse.y));
+        stone *= .31+.69*smoothstep(.02,.32,vHouse.y);
+        vec3 opening = mix(vec3(.021,.012,.008),vec3(.17,.092,.043),shut);
+        if (close>.001) {
+          float base = 1.-smoothstep(.04,.14,metric.y-min(2.32,dims.y*.173));
+          vec3 exposed = texture2D(chisel,metric/4.3+seed).rgb;
+          // 鹽霧使臨海屋舍底部、牆角和窗臺下方的石灰層先剝落。
+          float above = max(.0,metric.y-sunk);
+          float corner = 1.-smoothstep(.01,.87, (.477-abs(vBlock.z))*dims.x);
+          float leaks = texture2D(chipped,metric*vec2(.58,.053)+seed).r;
+          float streaks = texture2D(shutters,metric.yx*vec2(.19,.87)+seed).g;
+          float lime = grain*.41 + mortar*.33 + trails*.17 + leaks*.09;
+          float damp = 1.-smoothstep(.48,2.89,above-.68*splash);
+          float erosion = smoothstep(.047,.142,.245-lime+.043*corner+.071*damp);
+          float wet = smoothstep(.27,.47,leaks*.47+streaks*.62+trails*.26);
+          float rim = (1.-smoothstep(.022,.12,abs(hole.x-radius)))*occupied;
+          float drip = rim * smoothstep(.13,.45,lip)*(1.-step(.5,uv.y));
+          float age = max(.26, .89-.87*family);
+          stone *= mix(vec3(1.),vec3(.41,.33,.28),age*wet*(.64*damp+.48*drip+.37*corner));
+          stone *= 1.-(.36*drip+.17*damp)*wet;
+          stone = mix(stone,stone*exposed*vec3(1.34,1.24,1.06),
+            close*max(base,erosion*(.42*age+.51*damp+.16*corner)));
+          stone *= .76+.24*smoothstep(.03,.84,above);
+          // 門楣的窄陰影和受水洗的灰泥邊，落在窗洞外。
+          float apron = smoothstep(.032,.152, .5-top-uv.y);
+          float deposit = smoothstep(.16,.4,leaks*.47 + mortar*.39 + trails*.31);
+          stone *= 1.-close*occupied*span*apron*(1.-door)*(.073+.127*deposit);
+          stone *= 1.-.16*close*occupied*span*(1.-smoothstep(.01,.145,abs(uv.y-.49-top)));
+          surfaceSlope = (texture2D(limeNormal,metric*.21+seed).rg*2.-1.) * (.88*close*(1.-aperture));
+          float depth = smoothstep(-w,w,gap);
+          vec3 boards = texture2D(shutters,(metric.yx-shift.yx)*.51+seed).rgb;
+          vec3 timber = boards*vec3(.96,.58,.37)*(1.-.51*board)*(1.-.43*bar);
+          vec3 room = mix(inside,timber,shut);
+          vec3 reveal = stone*(.43+.58*smoothstep(.0,.09,-gap));
+          room *= .38+.62*smoothstep(0.,.059,gap);
+          opening = mix(opening,mix(reveal,room,depth),close);
+          // 打開的木板靠在窗洞兩側，保留上、下橫拉條。
+          float panel = smoothstep(radius+.007,radius+.022+w,hole.x)
+            *(1.-smoothstep(radius*1.87-w,radius*1.87+w,hole.x));
+          panel *= occupied*(1.-shut)*(1.-slitWindow)*step(.25,bay)
+            *(1.-smoothstep(top-h,top+h,lip))*close;
+          vec3 faded = mix(vec3(.95,.52,.26),vec3(.38,.61,.59),step(.71,family));
+          stone = mix(stone,boards*faded*(1.-.65*bar)*(1.-.33*board),panel);
+        }
+        diffuseColor.rgb = mix(stone,opening,aperture)*(.734+.367*seed.y);
+        if (edge < .016 && vHouse.y > .799) {
+          float line = smoothstep(.82,.824,vHouse.y);
+          float ends = smoothstep(.28,.38,abs(fract(metric.x*1.72)-.5));
+          diffuseColor.rgb = mix(vec3(.082,.036,.017)*(.6+.76*ends),vec3(.51,.413,.302),line)
+            *(.53+1.65*grain);
+        }
+      } else {
+        vec2 metric = vHouse.xz * vWall.yw;
+        float weather = texture2D(chipped,metric*.068+seed).g;
+        float tarnish = texture2D(chipped,metric*.354+seed).r;
+        diffuseColor.rgb *= clamp(.59+1.06*weather+.68*tarnish,.53,1.61);
+        if (vWall.x < .9999) {
+          vec4 tile = texture2D(claySheet,vTileUv);
+          surfaceSlope = (tile.ba*2.-1.)*.82;
+          diffuseColor.rgb *= firedClay(tile) * mix(vec3(.84,.72,.69),vec3(1.16,1.33,1.24),hue);
+          // 頂脊和斜脊的覆瓦高於板瓦，沿兩側收口。按像素投影寬度淡出細縫。
+          float ridge = min(vRidge.x,min(vRidge.y,vRidge.z));
+          float filterSize = fwidth(ridge);
+          float band = (1.-smoothstep(.19,.42,filterSize));
+          float roll = (1.-smoothstep(.057,.144+filterSize,ridge))*band;
+          float seam = (1.-smoothstep(.026,.084+filterSize,abs(ridge-.149)))*band;
+          vec2 slope = vRidge.z<min(vRidge.x,vRidge.y) ? vec2(0.,-.88)
+            : vec2(vRidge.x<vRidge.y ? .68 : -.68,-.53);
+          surfaceSlope = mix(surfaceSlope,slope*smoothstep(.012,.118,ridge),roll);
+          float joints = abs(fract((metric.x + .83*metric.y)*2.13)-.5);
+          diffuseColor.rgb *= 1.-.39*seam-.34*roll*(1.-smoothstep(.016,.082,joints));
+          float runs = texture2D(chipped,vec2(vTileUv.x*.63,vTileUv.y*.12)+seed).r;
+          float drip = 1.-smoothstep(.842,.879,vHouse.y+.022*(tarnish-.2));
+          diffuseColor.rgb *= (.81+.29*smoothstep(.84,.99,vHouse.y))*
+            clamp(.72+1.21*runs+.39*weather,.53,1.43)*(1.-.32*drip);
+        } else {
+          vec2 slab = metric*vec2(.94,1.42)+seed;
+          slab.x += .5*mod(floor(slab.y+.5),2.);
+          vec2 joints = abs(fract(slab)-.5);
+          float joint = 1.-smoothstep(.004,.014+min(.09,fwidth(metric.x)+fwidth(metric.y)),min(joints.x,joints.y));
+          float detail = 1.-smoothstep(60.,158.,length(vViewPosition));
+          diffuseColor.rgb *= 1.-.57*(1.-smoothstep(.014,.119,edge));
+          diffuseColor.rgb *= (.86+.18*smoothstep(.0,.25,edge))*(1.-.24*joint*detail);
+          if (vHouse.y > .864) diffuseColor.rgb = vec3(.71,.61,.46)*(.71+.94*tarnish);
+        }
+        float neutral = dot(diffuseColor.rgb,vec3(.34,.51,.15));
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(neutral),.18);
+      }
+      if (vWall.x > .8) {
+        float wash = texture2D(chipped,vHouse.xz * 4. + seed).g;
+        float patina = texture2D(chipped,vHouse.xz * 1.1 + seed).g;
+        vec3 kiln = diffuseColor.rgb * vec3(.67,.72,.65);
+        if (vWall.x < .9999) kiln *= vec3(.91,.95,.91);
+        diffuseColor.rgb = mix(diffuseColor.rgb,kiln*clamp(.34 + 2.06*wash + 1.29*patina,.62,1.45),vDistrict);
+      }
+      diffuseColor.rgb *= 1.09 + vDistrict * .07;
+    `).replace('#include <opaque_fragment>', `
+      outgoingLight += vDistrict * diffuseColor.rgb * vec3(.112,.092,.065);
+      #include <opaque_fragment>
+    `);
+    tileShader(shader, mats, .84);
+  };
+  return mat;
+}
+
+// 城牆和柱廊依每個面的公尺尺寸對齊砂岩，同一石作面的色圖與法線共用座標。
+export function masonry(mats) {
+  const stone = mats?.ashlar;
+  const rock = new THREE.MeshLambertMaterial({
+    map: stone?.map ?? null, normalMap: stone?.normalMap ?? null,
+    normalScale: new THREE.Vector2(.84, .84),
+  });
+  if (!rock.map) return rock;
+  rock.onBeforeCompile = (shader) => {
+    const vary = 'varying vec2 vStoneEnd;\n';
+    shader.vertexShader = vary + shader.vertexShader.replace('#include <uv_vertex>', `
+      #include <uv_vertex>
+      vec3 span = vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+      vec2 faceSize = abs(normal.x)>.5 ? span.zy : abs(normal.y)>.5 ? span.xz : span.xy;
+      vec2 offset = fract(instanceMatrix[3].xz*vec2(.158,.307));
+      vMapUv = uv*faceSize/4.3 + offset;
+      #ifdef USE_NORMALMAP
+        vNormalMapUv = vMapUv;
+      #endif
+      vStoneEnd = abs(normal.y)>.5 ? vec2(2.) : span.y*vec2(uv.y,1.-uv.y);
+    `);
+    shader.fragmentShader = vary + shader.fragmentShader.replace('#include <map_fragment>', `
+      vec3 stoneSample = texture2D(map,vMapUv).rgb * 2.35;
+      float pore = dot(stoneSample,vec3(.3,.54,.16));
+      float lower = smoothstep(.07,1.88,vStoneEnd.x+.36*pore);
+      float upper = smoothstep(.045,.215,vStoneEnd.y);
+      diffuseColor.rgb *= clamp(mix(vec3(pore),stoneSample,.31),.08,2.);
+      diffuseColor.rgb *= mix(vec3(.47,.38,.28),vec3(1.),lower) * (.75+.25*upper);
+    `);
+  };
+  return rock;
+}

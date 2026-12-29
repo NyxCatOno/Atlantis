@@ -1,0 +1,272 @@
+import * as THREE from 'three';
+import { onAxis } from './processionLight.js';
+import movingDepth from './movingDepth.js';
+
+const capacity = 6;
+const near = .17;
+const far = 20.5;
+const focal = .928;
+const faces = [
+  [1, 0, 0, 0, 1, 0], [-1, 0, 0, 0, 1, 0],
+  [0, 1, 0, 0, 0, 1], [0, -1, 0, 0, 0, -1],
+  [0, 0, 1, 0, 1, 0], [0, 0, -1, 0, 1, 0],
+];
+
+// 六面各向外多拍一圈。模糊邊緣時取樣不會跨進隔壁那盞燈。
+export function fireCameras() {
+  return faces.map(([x, y, z, a, b, c]) => {
+    const camera = new THREE.PerspectiveCamera(360 * Math.atan(1 / focal) / Math.PI, 1, near, far);
+    camera.up.set(a, b, c);
+    camera.lookAt(x, y, z);
+    return camera;
+  });
+}
+
+export function lampCenter(p) {
+  const axis = onAxis(p);
+  const offset = axis && p.holder ? Math.sign(p.z % 100 - 50) * -.62 : 0;
+  return new THREE.Vector3(p.x, p.y + (axis ? .43 : .39) * p.size, p.z + offset);
+}
+
+// 與火舌的陣風共用兩組相位。以火焰下半截的亮度重心當作移動光源。
+export function flameDrift(lamp, t, target) {
+  const phase = lamp.x * 73.14 + lamp.z * 19.77;
+  const pulse = 9.42 * t + phase;
+  const draft = .083 * Math.sin(pulse) + .051 * Math.sin(1.724 * pulse);
+  const seed = phase * .19317 - Math.floor(phase * .19317);
+  const speed = t * (.95 + seed * .29);
+  return target.set(.29 * draft, .019 * Math.sin(pulse * .71),
+    .014 * Math.cos(6 * speed + phase)).multiplyScalar(lamp.size);
+}
+
+// 相機移動時保留原有圖格。第七盞與第六盞接近等距時先把兩者都淡回遠景。
+export function nearestFires(points, eye, limit) {
+  const samples = [];
+  for (const point of points) {
+    const distance = eye.distanceToSquared(point);
+    if (distance < 48 ** 2) samples.push({ point, distance });
+  }
+  samples.sort((a, b) => a.distance - b.distance);
+  const edge = samples[limit]?.distance ?? 48 ** 2;
+  samples.length = Math.min(samples.length, limit);
+  for (const entry of samples) {
+    entry.gain = 1 - THREE.MathUtils.smoothstep(entry.distance, edge * .78, edge);
+  }
+  return samples;
+}
+
+// 只在更換燈時收集一次靜物。建築批次橫跨整座城，需在個別實例層級裁剪，
+// 否則兩側街屋、千根柱子與所有屋瓦都會被每一盞燈重畫六遍。
+function architecture(batches, origin, material) {
+  const casters = [];
+  const matrix = new THREE.Matrix4();
+  const bounds = new THREE.Sphere();
+  for (const batch of batches) {
+    if (!batch.visible || !batch.castShadow || !batch.count
+      || batch.boundingSphere.distanceToPoint(origin) > far) continue;
+    const geometry = batch.geometry.userData.distant || batch.geometry;
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    const hits = [];
+    for (let i = 0; i < batch.count; i += 1) {
+      batch.getMatrixAt(i, matrix);
+      bounds.copy(geometry.boundingSphere).applyMatrix4(matrix);
+      if (bounds.radius < .102 || bounds.distanceToPoint(origin) > far) continue;
+      // 盆沿只擋住部分燃料。改用下方的柔和遮光錐處理，避免單點投出一個死黑圓盤。
+      if (bounds.radius < 1.4 && bounds.center.distanceToSquared(origin) < 1.55 ** 2) continue;
+      hits.push(i);
+    }
+    if (!hits.length) continue;
+    const mesh = new THREE.InstancedMesh(geometry, material, hits.length);
+    hits.forEach((i, j) => {
+      batch.getMatrixAt(i, matrix);
+      mesh.setMatrixAt(j, matrix);
+    });
+    mesh.computeBoundingSphere();
+    casters.push(mesh);
+  }
+  return casters;
+}
+
+export default function fireShadows(renderer, scene, batches, lamps, mobile) {
+  const limit = mobile ? 3 : capacity;
+  const size = mobile ? 160 : 288;
+  const points = lamps.map(lampCenter);
+  const emitters = new Map(points.map((point, i) => [point, lamps[i]]));
+  const slots = Array.from({ length: limit }, () => ({}));
+  const lights = Array.from({ length: capacity }, () => new THREE.Vector4(0, 0, 0, 0));
+  const drift = lights.map(() => new THREE.Vector3());
+  const cameras = fireCameras();
+  const w = size * 6;
+  const h = size * limit * 2;
+  const depth = new THREE.DepthTexture(w, h);
+  depth.compareFunction = THREE.LessEqualCompare;
+  depth.magFilter = THREE.LinearFilter;
+  depth.minFilter = THREE.LinearFilter;
+  const atlas = new THREE.WebGLRenderTarget(w, h, {
+    format: THREE.RedFormat, depthTexture: depth,
+  });
+  atlas.scissorTest = true;
+  const layer = new THREE.Scene();
+  layer.matrixWorldAutoUpdate = false;
+  const masonry = new THREE.MeshDepthMaterial({
+    side: THREE.BackSide, colorWrite: false,
+  });
+  const mobileObjects = movingDepth();
+  const frustum = new THREE.Frustum();
+  const clip = new THREE.Matrix4();
+  const silhouettes = new WeakMap();
+  const movingOrigin = new THREE.Vector3();
+  // 晴天或高空沒有近燈時也要綁定有效的深度比較紋理。WebGL 會在執行
+  // 著色器分支前驗證 sampler2DShadow，此時夜間圖集還沒分配。
+  const unlit = new THREE.DepthTexture(1, 1);
+  unlit.compareFunction = THREE.LessEqualCompare;
+  unlit.needsUpdate = true;
+  const uniforms = {
+    flameAtlas: { value: unlit },
+    flameLayout: { value: new THREE.Vector2(1 / size, .5 / limit) },
+    flameSources: { value: lights },
+    flameDrift: { value: drift },
+    activeFires: { value: 0 },
+  };
+
+  function drawRow(row, point, meshes) {
+    layer.overrideMaterial = row < limit ? masonry : mobileObjects;
+    atlas.scissor.set(0, row * size, w, size);
+    renderer.setRenderTarget(atlas);
+    renderer.clearDepth();
+    cameras.forEach((camera, face) => {
+      camera.position.copy(point);
+      if (row < limit) {
+        layer.children = meshes;
+      } else {
+        // 近景骨架在一般相機中關閉了裁剪。以保留擺臂空間的包圍球分派到各個
+        // 面，免得每盞燈都把完整人物重畫六次。跨過面接縫時兩面都要畫。
+        camera.updateMatrixWorld();
+        frustum.setFromProjectionMatrix(clip.multiplyMatrices(
+          camera.projectionMatrix, camera.matrixWorldInverse,
+        ));
+        layer.children = meshes.filter((mesh) => frustum.intersectsSphere(silhouettes.get(mesh)));
+        if (!layer.children.length) return;
+      }
+      atlas.viewport.set(face * size, row * size, size, size);
+      renderer.setRenderTarget(atlas);
+      renderer.render(layer, camera);
+    });
+    layer.children = [];
+  }
+
+  function update(camera, cycle, seconds) {
+    uniforms.activeFires.value = 0;
+    if (cycle.night < .001 || camera.position.y < 0 || camera.position.y > 122) return;
+    const selected = nearestFires(points, camera.position, limit);
+    if (!selected.length) return;
+    const actors = scene.userData.movingCasters ?? [];
+    for (const mesh of actors) {
+      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+      if (!silhouettes.has(mesh)) silhouettes.set(mesh, new THREE.Sphere());
+      const bounds = silhouettes.get(mesh);
+      bounds.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
+      bounds.radius += mesh.isSkinnedMesh ? .46 : .21;
+    }
+    const previous = renderer.getRenderTarget();
+    const clear = renderer.autoClear;
+    const refresh = renderer.shadowMap.needsUpdate;
+    renderer.autoClear = false;
+    renderer.shadowMap.needsUpdate = false;
+    try {
+      // 上半部只保留固定結構，下半部按當下骨架重繪。動態層空白時不讀舊影。
+      for (const slot of slots) {
+        if (!selected.some(({ point }) => point === slot.point)) slot.point = null;
+      }
+      lights.forEach((light) => { light.w = 0; });
+      for (const { point, gain } of selected) {
+        if (gain < .001) continue;
+        let i = slots.findIndex((slot) => slot.point === point);
+        if (i === -1) {
+          i = slots.findIndex((slot) => !slot.point);
+          const walls = architecture(batches, point, masonry);
+          drawRow(i, point, walls);
+          walls.forEach((mesh) => mesh.dispose());
+          slots[i].point = point;
+        }
+        const moving = actors.filter((mesh) => silhouettes.get(mesh).distanceToPoint(point) < far);
+        if (moving.length) {
+          flameDrift(emitters.get(point), seconds, drift[i]);
+          drawRow(i + limit, movingOrigin.addVectors(point, drift[i]), moving);
+        }
+        lights[i].set(point.x, point.y, point.z, moving.length ? gain : -gain);
+      }
+      uniforms.flameAtlas.value = depth;
+      uniforms.activeFires.value = limit;
+    } finally {
+      renderer.setRenderTarget(previous);
+      renderer.shadowMap.needsUpdate = refresh;
+      renderer.autoClear = clear;
+    }
+  }
+  return { uniforms, update };
+}
+
+// 只衰減該盞火焰的直射光。月光、另一側的火焰和間接反照仍可照到陰影區。
+export const fireVisibility = `
+  #ifndef LOCAL_FIRE_SHADOWS
+  #define LOCAL_FIRE_SHADOWS
+  uniform highp sampler2DShadow flameAtlas;
+  uniform vec4 flameSources[${capacity}];
+  uniform vec3 flameDrift[${capacity}];
+  uniform int activeFires;
+  uniform vec2 flameLayout;
+  float lampRange(float d) {
+    return (${far}/(${far}-${near}))*(1.-${near}/d);
+  }
+  float fireDepth(vec3 ray, float row) {
+    vec3 a = abs(ray);
+    float d = max(max(a.x,a.y),a.z);
+    if (d<.21 || d>20.) return 1.;
+    float face;
+    vec2 span;
+    if (d==a.x) {
+      face = ray.x>0. ? 0. : 1.;
+      span = vec2(ray.z*sign(ray.x),ray.y);
+    } else if (d==a.y) {
+      face = ray.y>0. ? 2. : 3.;
+      span = vec2(ray.x,ray.z*sign(ray.y));
+    } else {
+      face = ray.z>0. ? 4. : 5.;
+      span = vec2(-ray.x*sign(ray.z),ray.y);
+    }
+    vec2 grid = vec2(1./6.,flameLayout.y);
+    vec2 uv = (vec2(face,0.)+.5+span*(${focal}*.5/d))*grid + vec2(0.,row);
+    float compare = lampRange(d-.006-d*.0014);
+    // 在光線中途再檢查遮擋。貼地處維持清楚的輪廓，拉長的遠端影子逐漸擴散。
+    float gap = 1. - texture(flameAtlas,vec3(uv,lampRange(.77*d)));
+    float spread = min(.03,.94*flameLayout.x + (.003+.011*gap)*smoothstep(.55,4.1,d));
+    vec2 width = grid*spread;
+    vec2 a1 = width*vec2(.96,.28);
+    vec2 a2 = width*vec2(-.28,.96);
+    vec2 b1 = width*vec2(.35,.61);
+    vec2 b2 = width*vec2(-.61,.35);
+    return .16*texture(flameAtlas,vec3(uv,compare))
+      + .085*(texture(flameAtlas,vec3(uv+a1,compare))+texture(flameAtlas,vec3(uv-a1,compare))
+        + texture(flameAtlas,vec3(uv+a2,compare))+texture(flameAtlas,vec3(uv-a2,compare)))
+      + .125*(texture(flameAtlas,vec3(uv+b1,compare))+texture(flameAtlas,vec3(uv-b1,compare))
+        + texture(flameAtlas,vec3(uv+b2,compare))+texture(flameAtlas,vec3(uv-b2,compare)));
+  }
+  float flameReach(vec3 lamp, vec3 p, vec3 n, float fallback) {
+    if (activeFires==0) return fallback;
+    for (int i=0; i<${capacity}; ++i) {
+      if (i>=activeFires) break;
+      vec4 selected = flameSources[i];
+      vec3 diff = lamp-selected.xyz;
+      if (selected.w==0. || dot(diff,diff)>.008) continue;
+      vec3 ray = p-selected.xyz;
+      ray += n*(.009+.83*flameLayout.x*length(ray));
+      float row = float(i)*flameLayout.y;
+      float access = fireDepth(ray,row);
+      if (selected.w>0. && access>.001) access = min(access,fireDepth(ray-flameDrift[i],row+.5));
+      return mix(fallback,access,abs(selected.w));
+    }
+    return fallback;
+  }
+  #endif
+`;
