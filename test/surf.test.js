@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { lagoon, littoral, seaEdge } from '../src/tide.js';
-import { nearSpray, spray, sprayFlight, sprayGeometry, updateSpray } from '../src/surf.js';
+import { seaEdge } from '../src/tide.js';
+import {
+  dropPhysics, nearSpray, spray, sprayFlight, sprayGeometry, updateSpray, waveSurface,
+} from '../src/surf.js';
 import { breakwater } from '../src/breakwater.js';
 import { breakwaterDistance } from '../src/navigation.js';
 import { harbourWorks } from '../src/seaDefences.js';
@@ -73,17 +75,27 @@ test('Adjacent splash sections share one edge and contain their release anchors'
   }
 });
 
-test('Surface returns and airborne spray share the launch phase, impulse and flight time', () => {
+test('Airborne drops have reproducible per-parcel seeds and a moving water surface', () => {
   const group = spray({});
+  const second = spray({});
   for (const bank of group.children) {
     const [, drops] = bank.children;
-    assert.ok(drops.material.vertexShader.includes(sprayFlight));
-    assert.match(drops.material.vertexShader, /age\*\(vertical-4\.905\*age\)/);
+    const twin = second.children.find((node) => node.userData.side === bank.userData.side).children[1];
+    const { launch, origin } = drops.geometry.attributes;
+    assert.deepEqual(origin.array, twin.geometry.attributes.origin.array);
+    assert.deepEqual(launch.array, twin.geometry.attributes.launch.array);
+    const seeds = new Set();
+    for (let i = 0; i < launch.count; i += 1) {
+      const seed = launch.getW(i);
+      assert.ok(seed >= 0 && seed < 1);
+      seeds.add(seed);
+    }
+    assert.ok(seeds.size > launch.count * .999);
+    const { vertexShader } = drops.material;
+    assert.ok(vertexShader.includes(sprayFlight));
+    assert.ok(vertexShader.includes(waveSurface));
+    assert.ok(vertexShader.includes(dropPhysics));
   }
-  assert.ok(littoral.includes(sprayFlight));
-  assert.match(littoral, /2\.\*sprayLift\(force,seed\.z\)\/9\.81/);
-  assert.match(lagoon, /if \(sprayActive && masonry>.*[\s\S]*?reentry\(/);
-  assert.ok(lagoon.indexOf('slope += landing.xy') < lagoon.indexOf('reflect(-v,N)'));
 });
 
 test('Spray only draws in a nearby surface view on medium quality or higher', () => {
@@ -131,6 +143,7 @@ test('Only the nearer jetty submits its sheet and velocity-stretched spray', () 
     const [sheet, drops] = visible;
     assert.equal(sheet.material.uniforms.normalSampler, normalSampler);
     assert.equal(sheet.material.uniforms.distantSky, distantSky);
+    assert.equal(drops.material.uniforms.distantSky, distantSky);
     assert.ok(sheet.material.forceSinglePass);
     assert.ok(sheet.geometry.index.count > 100);
     assert.ok(sheet.geometry.instanceCount < 200);

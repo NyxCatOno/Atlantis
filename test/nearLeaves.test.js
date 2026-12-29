@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { frondPattern, hasPattern, unfold } from '../src/frondPattern.js';
-import { leafRange, nearLeaves, registerCards } from '../src/nearLeaves.js';
+import { leafBackup, leafRange, nearLeaves, registerCards } from '../src/nearLeaves.js';
 import createTrees from '../src/trees.js';
 
 function card() {
@@ -90,9 +90,9 @@ function sampleMap(species = 'olive') {
   return map;
 }
 
-function orchard(matrices) {
+function orchard(matrices, map = sampleMap()) {
   const fan = card();
-  const material = new THREE.MeshLambertMaterial({ map: sampleMap() });
+  const material = new THREE.MeshLambertMaterial({ map });
   const source = new THREE.InstancedMesh(fan, material, matrices.length);
   matrices.forEach((matrix, i) => source.setMatrixAt(i, matrix));
   source.computeBoundingSphere();
@@ -101,7 +101,7 @@ function orchard(matrices) {
   scene.add(source);
   const update = nearLeaves(scene);
   const visible = () => scene.children.filter((m) => m !== source && m.visible);
-  return { source, scene, visible, update, range: leafRange(material) };
+  return { source, scene, visible, update, range: leafRange(material), backup: leafBackup(material) };
 }
 
 test('Stems and blades follow the species-specific direction from the central attachment', () => {
@@ -145,11 +145,11 @@ test('A rotated, stretched card is reached at its edge and restores the exact in
 });
 
 test('Quality changes take effect at a fixed eye and the first omitted card stays opaque', () => {
-  const placements = Array.from({ length: 16 }, (_, i) => new THREE.Matrix4()
-    .makeTranslation(0, 0, (16 - i) / 10));
+  const placements = Array.from({ length: 30 }, (_, i) => new THREE.Matrix4()
+    .makeTranslation(0, 0, (30 - i) / 10));
   const { update, visible, range } = orchard(placements);
   const eye = new THREE.Vector3();
-  for (const [quality, count] of [[25, 0], [50, 8], [100, 14], [0, 0], [50, 8]]) {
+  for (const [quality, count] of [[25, 0], [50, 16], [100, 22], [0, 0], [50, 16]]) {
     update(eye, quality);
     assert.equal(visible().length, count);
     if (!count) assert.equal(range.value, 0);
@@ -163,16 +163,78 @@ test('Quality changes take effect at a fixed eye and the first omitted card stay
   }
 });
 
-test('An overfull cluster at the eye keeps its cards until all of them fit', () => {
-  const { update, range, visible } = orchard(Array.from({ length: 9 }, () => new THREE.Matrix4()));
+test('More than eight overlapping branches retain real leaves and share their local patch', () => {
+  const { update, range, visible, backup } = orchard(Array.from({ length: 18 }, () => new THREE.Matrix4()));
+  const eye = new THREE.Vector3();
+  for (const quality of [50, 100, 50]) {
+    update(eye, quality);
+    assert.ok(range.value > 1.5);
+    assert.equal(visible().length, 18);
+    assert.equal(backup.value, false);
+    assert.equal(new Set(visible().map((mesh) => mesh.geometry)).size, 1);
+  }
+});
+
+test('Unusually dense overlap still draws nearby leaves without punching holes in omitted layers', () => {
+  const { update, range, visible, backup, scene } = orchard(Array.from({ length: 80 }, () => new THREE.Matrix4()));
+  const eye = new THREE.Vector3();
+  for (const [quality, capacity] of [[50, 24], [100, 36], [50, 24]]) {
+    update(eye, quality);
+    assert.ok(range.value > .5);
+    assert.equal(visible().length, capacity);
+    assert.equal(backup.value, true);
+    assert.ok(scene.children.length <= 37);
+  }
+  update(eye.set(0, 700, 0), 100);
+  assert.equal(visible().length, 0);
+  assert.equal(backup.value, false);
+});
+
+test('Looking behind without translation changes selected branches and a short step reuses the mesh', () => {
+  const { update, visible } = orchard([-1, 1].map((z) => new THREE.Matrix4().makeTranslation(0, 0, z)));
+  const camera = new THREE.PerspectiveCamera(60, 1.6, .05, 500);
+  const eye = camera.position;
+  update(eye, 50, camera);
+  assert.equal(visible().length, 1);
+  assert.equal(visible()[0].instanceMatrix.array[14], -1);
+  const { geometry } = visible()[0];
+  update(eye.set(.27, 0, 0), 50, camera);
+  assert.equal(visible()[0].geometry, geometry);
+  camera.rotateY(Math.PI);
+  update(eye, 50, camera);
+  assert.equal(visible().length, 1);
+  assert.equal(visible()[0].instanceMatrix.array[14], 1);
+});
+
+test('Minimum quality releases cached leaf geometry and can rebuild it without moving the eye', () => {
+  const { update, visible } = orchard([new THREE.Matrix4()]);
   const eye = new THREE.Vector3();
   update(eye, 50);
-  assert.equal(range.value, 0);
+  const { geometry } = visible()[0];
+  let disposed = 0;
+  geometry.addEventListener('dispose', () => { disposed += 1; });
+  update(eye, 0);
   assert.equal(visible().length, 0);
-  update(eye, 100);
-  assert.ok(range.value > 0);
-  assert.equal(visible().length, 9);
+  assert.equal(disposed, 1);
   update(eye, 50);
-  assert.equal(range.value, 0);
-  assert.equal(visible().length, 0);
+  assert.notEqual(visible()[0].geometry, geometry);
+  assert.deepEqual(visible()[0].geometry.attributes.position.array, geometry.attributes.position.array);
+});
+
+test('Triangle budget applies even when every overlapping leaf lies in front of the eye', () => {
+  const map = new THREE.Texture();
+  const pen = {
+    fillStyle: '#749254',
+    getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 192, f: 192 }),
+  };
+  const pattern = frondPattern(pen, 384);
+  for (let i = 0; i < 480; i += 1) pattern.blade(2, -14, i * .078);
+  pattern.attach(map);
+  const { update, visible, backup } = orchard(Array.from({ length: 36 }, () => new THREE.Matrix4()), map);
+  for (const [quality, budget] of [[50, 192000], [100, 336000]]) {
+    update(new THREE.Vector3(), quality);
+    const triangles = visible().reduce((sum, layer) => sum + layer.geometry.index.count / 3, 0);
+    assert.ok(triangles > 0 && triangles <= budget);
+    assert.equal(backup.value, true);
+  }
 });

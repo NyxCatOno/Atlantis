@@ -75,8 +75,8 @@ function select(batch, x, z, limit, skip = 0) {
   object.instanceColor.needsUpdate = true;
 }
 
-export default function visibility(scene) {
-  const unfold = nearLeaves(scene);
+export default function visibility(scene, wind) {
+  const unfold = nearLeaves(scene, wind);
   const crowns = scene.children.filter((o) => o.isInstancedMesh)
     .map((o) => detailLayer(scene, o)).filter(Boolean);
   const batches = scene.children.filter((o) => o.isInstancedMesh && !o.userData.suburb)
@@ -93,7 +93,7 @@ export default function visibility(scene) {
     };
   });
   let previous = '';
-  return (eye, fov, quality = 100) => {
+  return (eye, fov, quality = 100, camera) => {
     const detail = Math.min(1, .56 + .007 * quality);
     const x = Math.round(eye.x / 24) * 24;
     const z = Math.round(eye.z / 24) * 24;
@@ -103,7 +103,7 @@ export default function visibility(scene) {
     const closeZ = Math.round(eye.z / 3) * 3;
     const key = [closeX, closeZ, x, z, Math.min(level, 30), lod, quality].join('/');
     if (key === previous) {
-      unfold(eye, quality);
+      unfold(eye, quality, camera);
       return;
     }
     previous = key;
@@ -149,6 +149,6 @@ export default function visibility(scene) {
       object.visible = object.count !== 0;
     });
     for (const update of crowns) update(eye, quality);
-    unfold(eye, quality);
+    unfold(eye, quality, camera);
   };
 }

@@ -21,31 +21,31 @@ float packet(vec2 point, float seconds) {
 // sea. The sheet compiler discards the unused horizontal offset and slope.
 export const waveSurface = `
 // Deep water dispersion, with horizontal compression on the leading face.
-void roll(vec2 p, vec2 dir, float k, float height, float phase, inout vec3 offset, inout vec2 gradient){
-  float w = dot(p,dir)*k - time*sqrt(9.81*k) + phase;
+void roll(float seconds, vec2 p, vec2 dir, float k, float height, float phase, inout vec3 offset, inout vec2 gradient){
+  float w = dot(p,dir)*k - seconds*sqrt(9.81*k) + phase;
   float crest = sin(w);
   float rise = cos(w);
   offset.xz += .67*dir*height*rise;
   offset.y += height*crest;
   gradient -= dir*(k*height*rise)*(1.+crest*.24);
 }
-void waveSurface(vec2 p, out vec3 offset, out vec2 gradient) {
+void waveAt(vec2 p, float seconds, out vec3 offset, out vec2 gradient) {
   offset = vec3(0.);
   gradient = vec2(0.);
   float reach = length(p-cameraPosition.xz);
   float nearWave = 1. - smoothstep(12.,37.,reach);
   float broad = 1. - smoothstep(29.,92.,reach);
-  roll(p,vec2(.89,-.456),.58,.115*broad,.1,offset,gradient);
-  roll(p,vec2(.69,.724),.917,.063*broad,.75,offset,gradient);
-  roll(p,vec2(-.452,.892),1.609,.031*broad,1.82,offset,gradient);
-  roll(p,vec2(.962,-.273),2.894,.022*nearWave,2.42,offset,gradient);
-  roll(p,vec2(.308,-.951),4.5,.012*nearWave,.59,offset,gradient);
-  roll(p,vec2(-.866,-.5),7.91,.006*nearWave,1.41,offset,gradient);
+  roll(seconds,p,vec2(.89,-.456),.58,.115*broad,.1,offset,gradient);
+  roll(seconds,p,vec2(.69,.724),.917,.063*broad,.75,offset,gradient);
+  roll(seconds,p,vec2(-.452,.892),1.609,.031*broad,1.82,offset,gradient);
+  roll(seconds,p,vec2(.962,-.273),2.894,.022*nearWave,2.42,offset,gradient);
+  roll(seconds,p,vec2(.308,-.951),4.5,.012*nearWave,.59,offset,gradient);
+  roll(seconds,p,vec2(-.866,-.5),7.91,.006*nearWave,1.41,offset,gradient);
   if (p.y > 6060. && broad > .0) {
     float lee = smoothstep(6060.,6300.,p.y)
       * max(smoothstep(6420.,6505.,p.y),smoothstep(140.,166.,abs(p.x)));
-    float phase = incoming(p,time);
-    float amp = broad*lee*(.087+.192*packet(p,time));
+    float phase = incoming(p,seconds);
+    float amp = broad*lee*(.087+.192*packet(p,seconds));
     float ridge = cos(phase);
     offset.y += amp*(ridge+.16*(2.*ridge*ridge-1.));
     gradient += vec2(.116,.359)*amp*sin(phase)*(1.+.64*ridge);
@@ -69,9 +69,13 @@ void waveSurface(vec2 p, out vec3 offset, out vec2 gradient) {
   }
   // 防止波峰越過鏡頭和近裁切面。只在鏡頭真的接近水線時逐漸壓低眼前的起伏。
   float windowRadius = smoothstep(.47,2.5,reach);
-  float crestScale = mix(windowRadius,1.,smoothstep(.225,.61,cameraPosition.y));
+  // The reflection pass mirrors the camera below sea level.
+  float crestScale = mix(windowRadius,1.,smoothstep(.225,.61,abs(cameraPosition.y)));
   offset *= crestScale;
   gradient *= crestScale;
+}
+void waveSurface(vec2 p, out vec3 offset, out vec2 gradient) {
+  waveAt(p,time,offset,gradient);
 }
 `;
 
@@ -149,6 +153,143 @@ export const sprayFlight = `
   }
 `;
 
+const brim = `
+  // Match the facing stones of the drum and the projecting timbers that
+  // carry the mooring rings along the quay. Avoid firing from inside them.
+  float rockLip(vec2 point, bool drum) {
+    if (drum) return .237;
+    float post = abs(mod(point.y-6364.+2.5,5.)-2.5);
+    return .142+.14*(1.-smoothstep(.31,.56,post));
+  }
+`;
+
+// The impact atlas and the visible spray evaluate identical, absolute-time
+// trajectories. No particle history to invalidate on a time warp or view jump.
+export const dropPhysics = `
+  ${brim}
+  struct Parcel {
+    vec3 start;
+    vec3 speed;
+    vec3 drift;
+    float drag;
+    float age;
+    float force;
+    float diameter;
+    float grain;
+    float scatter;
+  };
+
+  // Invert the horizontal Gerstner displacement, then use the residual
+  // (negative surface gradient) for a first-order height correction.
+  float sprayWater(vec2 p, float seconds) {
+    vec3 offset;
+    vec2 gradient;
+    waveAt(p,seconds,offset,gradient);
+    vec2 residual = -offset.xz;
+    waveAt(p+residual,seconds,offset,gradient);
+    return offset.y+dot(gradient,residual+offset.xz);
+  }
+
+  bool releaseParcel(out Parcel parcel) {
+    vec2 p = origin.xz;
+    vec3 scatter = fract(launch.w*vec3(71.23,189.47,541.7));
+    float phase = incoming(p,time);
+    float age = sprayAge(phase,vec3(launch.z,scatter.x,launch.w));
+    if (age>2.47) return false;
+    // The swell speed includes an oscillating term. Invert it so samples
+    // several frames apart recover the same birth instant for this crest.
+    float target = phase-1.927*age;
+    vec2 local = p-vec2(0.,${breakwater.headZ.toFixed(1)});
+    float angle = .081*local.x-.041*local.y;
+    for (int i=0;i<2;++i) {
+      float release = time-age;
+      age += (incoming(p,release)-target)/(1.927+.2346*cos(angle+.34*release));
+    }
+    float release = time-age;
+    float force = sprayForce(p,release,launch.z);
+    float kick = launch.w;
+    float grain = fract(kick*1161.78);
+    float diameter = .0021+(.007+.012*(1.-kick))*grain*grain;
+    float lip = rockLip(p,abs(launch.y)>.0001);
+    vec2 base = p+launch.xy*(lip-.045);
+    vec2 tangent = vec2(launch.y,-launch.x);
+    float gust = sin(1.372*release+.131*local.y+.18*local.x);
+    vec2 wind = vec2(.48+.26*gust,-.17+.18*cos(1.4*release));
+    vec2 ejection = launch.xy*(.26+1.53*scatter.y+.24*launch.z)
+      + tangent*((.5-scatter.z)*1.92+.21*gust);
+    float lift = sprayLift(force,kick);
+    parcel.start = vec3(base.x,sprayWater(base,release)+.034+.061*force,base.y);
+    parcel.speed = vec3(ejection.x,lift,ejection.y);
+    // Linearized air resistance. Smaller beads relax faster to the wind.
+    parcel.drag = .155+.0032/diameter;
+    parcel.drift = vec3(wind.x,-9.81/parcel.drag,wind.y);
+    parcel.age = max(0.,age);
+    parcel.force = force;
+    parcel.diameter = diameter;
+    parcel.grain = grain;
+    parcel.scatter = scatter.z;
+    return true;
+  }
+
+  // Exact constant-wind solution of dv/dt = gravity - k (v - wind).
+  vec3 flightAt(Parcel parcel, float seconds, out vec3 velocity) {
+    float decay = exp(-seconds*parcel.drag);
+    vec3 delta = parcel.speed-parcel.drift;
+    velocity = parcel.drift+delta*decay;
+    return parcel.start+parcel.drift*seconds+delta*((1.-decay)/parcel.drag);
+  }
+
+  float apexTime(Parcel parcel) {
+    return log(1.+parcel.drag*parcel.speed.y/9.81)/parcel.drag;
+  }
+
+  // The water moves appreciably during a jump. Use the flat-water return
+  // only as an initial guess. A safeguarded secant iteration resolves the
+  // descending intersection with the wave train, including wall rebound.
+  float touchdown(Parcel parcel, float apex) {
+    float lo = 0.;
+    float hi = 1.72;
+    float guess = apex*(2.+.31*apex*parcel.drag)+.019;
+    float prior = 0.;
+    float gap = 0.;
+    for (int i=0;i<5;++i) {
+      vec3 velocity;
+      vec3 at = flightAt(parcel,guess,velocity);
+      float error = at.y-sprayWater(at.xz,time-parcel.age+guess);
+      if (abs(error)<.0009) break;
+      if (error>.0) lo = guess;
+      else hi = guess;
+      float derivative = velocity.y;
+      if (i>0 && abs(guess-prior)>.0001) derivative = (error-gap)/(guess-prior);
+      float next = guess-error/min(-.38,derivative);
+      prior = guess;
+      gap = error;
+      guess = next<=lo || next>=hi ? .5*(lo+hi) : next;
+    }
+    return guess;
+  }
+
+  float impactEnergy(Parcel parcel, vec3 velocity) {
+    float size = clamp(parcel.diameter*82.,0.,1.);
+    return clamp(size*size*max(.0,-velocity.y)*.37,.0,1.);
+  }
+
+  bool dropContact(out vec2 point, out float elapsed, out float energy, out vec2 velocity) {
+    Parcel parcel;
+    if (!releaseParcel(parcel)) return false;
+    float apex = apexTime(parcel);
+    if (parcel.age<apex || parcel.age>2.22) return false;
+    float landed = touchdown(parcel,apex);
+    elapsed = parcel.age-landed;
+    if (elapsed<.0 || elapsed>.50) return false;
+    vec3 speed;
+    point = flightAt(parcel,landed,speed).xz;
+    velocity = speed.xz;
+    energy = impactEnergy(parcel,speed);
+    return true;
+  }
+`;
+
 const impact = `
   uniform float time;
   uniform vec3 sunDirection;
@@ -158,13 +299,6 @@ const impact = `
   ${swellPhase}
   float illumination() {
     return smoothstep(-.36,.17,dot(launch.xy,sunDirection.xz));
-  }
-  // Match the facing stones of the drum and the projecting timbers that
-  // carry the mooring rings along the quay. Avoid firing from inside them.
-  float rockLip(vec2 point, bool drum) {
-    if (drum) return .237;
-    float post = abs(mod(point.y-6364.+2.5,5.)-2.5);
-    return .142+.14*(1.-smoothstep(.31,.56,post));
   }
   float aboveSurface() {
     // The mirrored camera lies the same distance below the mean level.
@@ -189,66 +323,76 @@ const dropVertex = `
   ${impact}
   ${sprayFlight}
   ${waveSurface}
+  ${dropPhysics}
   uniform float imageHeight;
   varying vec2 uvDrop;
+  varying vec3 incident;
+  varying vec2 screenAxis;
   varying vec4 tumble;
   varying vec4 optics;
   void main() {
-    vec2 p = origin.xz;
     vec3 delta = cameraPosition-origin;
     float range2 = dot(delta,delta);
     gl_Position = vec4(2.,2.,2.,1.);
     if (range2>11025.) return;
-    vec3 scatter = fract(launch.w*vec3(71.23,189.47,541.7));
-    float age = sprayAge(incoming(p,time),vec3(launch.z,scatter.x,launch.w));
-    if (age>1.41) return;
-    float force = sprayForce(p,time-age,launch.z);
+    Parcel parcel;
+    if (!releaseParcel(parcel) || parcel.age>1.91) return;
+    float age = parcel.age;
+    float force = parcel.force;
+    float grain = parcel.grain;
     float kick = launch.w;
-    float vertical = sprayLift(force,kick);
-    float rise = age*(vertical-4.905*age);
-    if (rise<-.04) return;
-    float grain = fract(launch.w*1161.78);
-    float size = .0032 + (.006+.013*(1.-kick))*grain*grain;
-    vec2 tangent = vec2(launch.y,-launch.x);
-    vec2 ejection = launch.xy*(.18+1.67*scatter.y+.28*launch.z)
-      + tangent*(.5-scatter.z)*1.98;
-    // Fine spray is carried downwind as the heavier slugs fall back.
-    float drag = .44+1.43*(1.-grain);
-    vec2 wind = vec2(.46,-.19);
-    float decay = exp(-age*drag);
-    float lip = rockLip(p,abs(launch.y)>.0001);
-    p += launch.xy*(lip-.045)+wind*age+(ejection-wind)*((1.-decay)/drag);
-    vec3 displacement;
-    vec2 slope;
-    waveSurface(p,displacement,slope);
-    // Jetlets detach above the lip and return to a moving surface. Only
-    // the entrained part near contact is pulled along with the sea.
-    float adhesion = 1.-smoothstep(.085,.59,rise);
-    float height = rise + mix(.13,displacement.y,adhesion);
-    vec2 current = wind+(ejection-wind)*decay;
-    vec3 velocity = mat3(viewMatrix)*vec3(current.x,vertical-9.81*age,current.y);
-    vec4 mv = vec4(mat3(viewMatrix)*(vec3(p.x,height,p.y)-cameraPosition),1.);
+    float size = parcel.diameter;
+    float apex = apexTime(parcel);
+    vec3 speedWorld;
+    vec3 point = flightAt(parcel,age,speedWorld);
+    float life = 1.;
+    if (age>apex) {
+      float landed = touchdown(parcel,apex);
+      float since = age-landed;
+      if (since>=.0) {
+        // A larger impact kicks up a short-lived crown of entrained mist.
+        // Reuse its spent particle slot for one smaller satellite.
+        if (since>.18 || range2>256.) return;
+        vec3 impactSpeed;
+        vec3 hit = flightAt(parcel,landed,impactSpeed);
+        float energy = impactEnergy(parcel,impactSpeed);
+        if (energy<.31 || grain<.51) return;
+        vec2 side = vec2(launch.y,-launch.x)*(parcel.scatter-.5);
+        vec2 spur = impactSpeed.xz*.27+side*1.17;
+        float lift = .54+.77*energy;
+        life = 1.-smoothstep(.039,.115+.063*energy,since);
+        point = hit+vec3(spur.x,lift-4.905*since,spur.y)*since;
+        speedWorld = vec3(spur.x,lift-9.81*since,spur.y);
+        size *= .43;
+      }
+    }
+    vec3 velocity = mat3(viewMatrix)*speedWorld;
+    vec4 mv = vec4(mat3(viewMatrix)*(point-cameraPosition),1.);
     if (mv.z>-.10) return;
     float ppm = imageHeight*projectionMatrix[1][1]*.5/(-mv.z);
     vec2 screenVelocity = velocity.xy - velocity.z*mv.xy/mv.z;
     float speed = length(screenVelocity);
     vec2 along = speed>.001 ? screenVelocity/speed : vec2(0.,1.);
     vec2 right = vec2(along.y,-along.x);
+    incident = normalize(mv.xyz);
+    screenAxis = along;
     float radius = max(.66/ppm,size*.5);
     float span = radius+min(speed*.0047,3.2*radius);
     // During the initial pull, a ligament feeds the drop. Extend the
     // trailing side only so its leading end follows the ballistic path.
     float cord = (1.-smoothstep(.05,.32,age))*smoothstep(.16,.65,force);
-    float trailing = cord*(.016+.059*scatter.z)*smoothstep(.15,2.6,speed);
+    float trailing = cord*(.012+.041*parcel.scatter)*smoothstep(.15,2.6,speed);
     float behind = trailing+.56*span*grain;
     float longitudinal = position.y*span-(1.-position.y)*.5*behind;
     mv.xy += position.x*radius*right + longitudinal*along;
     gl_Position = projectionMatrix*mv;
     uvDrop = vec2(position.x,longitudinal/span);
-    tumble = vec4(sin(grain*27.+age*4.7),cos(39.*kick+age*7.1),behind/span,cord);
+    // Larger drops relax more slowly after detaching from the lip.
+    float vibration = age*mix(53.,16.,smoothstep(.002,.019,size));
+    tumble = vec4(sin(grain*27.+vibration),cos(39.*kick+vibration*1.42),behind/span,cord);
     exposed = illumination();
     float fade = aboveSurface()*smoothstep(.0,.038,age)*(1.-smoothstep(48.,105.,sqrt(range2)))
-      *smoothstep(-.02,.057,rise)*smoothstep(.16,.56,-mv.z);
+      *life*smoothstep(.16,.56,-mv.z);
     float coverage = min(1.,size*size/(4.*radius*span));
     float opacity = fade*(.23+.54*force)*min(1.,coverage*2.26);
     vec3 light = mat3(viewMatrix)*sunDirection;
@@ -258,32 +402,67 @@ const dropVertex = `
 
 const dropFragment = `
   ${colour}
+  ${skyCoordinates}
+  uniform sampler2D distantSky;
   varying vec2 uvDrop;
+  varying vec3 incident;
+  varying vec2 screenAxis;
   varying vec4 tumble;
   varying vec4 optics;
   void main() {
     vec2 q = uvDrop;
     float stretch = max(.0,-q.y)/(.95+tumble.z);
-    float wobble = .22*tumble.x*stretch+.12*tumble.y*sin(stretch*7.);
+    float wobble = .23*tumble.x*stretch+.19*tumble.y*sin(stretch*7.);
     q.x = q.x*(1.08-.19*tumble.y*clamp(q.y,-1.,1.))+wobble;
+    // Surface tension oscillates the free edge rather than the whole
+    // particle. Preserve the thin tail and suppress subpixel flicker.
+    float resolved = optics.y*(1.-smoothstep(.75,1.2,abs(q.y)));
+    vec2 lobe = vec2(q.x*q.x-q.y*q.y,2.*q.x*q.y);
+    q *= 1.+resolved*(.1+.19*dot(lobe,tumble.xy)+.13*tumble.y*q.x);
     float r2 = dot(q,q);
-    float head = 1.-smoothstep(.17+.14*optics.y,.99,r2);
+    float head = 1.-smoothstep(.13+.17*optics.y,.95,r2);
     // Pinching waves along a thread leave pearls and gaps as it snaps.
     float neck = .17+.14*sin(stretch*14.+2.3*tumble.y)+.18*tumble.w;
     float tail = (1.-smoothstep(.0,neck+.19,abs(q.x)))*smoothstep(.03,.51,stretch)
       *(1.-smoothstep(.73,.99,stretch))*smoothstep(.29,.66,tumble.z);
     float alpha = optics.x*max(head,tail*(.43+.55*tumble.w));
     vec2 focus = q-.42*optics.zw-.21*tumble.xy;
-    float glint = exp(-21.*dot(focus,focus));
+    float glint = exp(-33.*dot(focus,focus));
     // Resolved droplets transmit a darker, water-coloured core and a
     // narrow upside-down caustic. Subpixel spray integrates to diffuse light.
-    float lens = smoothstep(.14,.71,dot(-optics.zw,q))*head;
+    float lens = smoothstep(.31,.74,dot(-optics.zw,q))*head;
     float sky = smoothstep(.03,.72,dot(q,tumble.xy));
-    vec3 core = mix(vec3(.26,.42,.49),vec3(.96,.99,1.),max(sky,lens));
+    vec3 core = mix(vec3(.23,.36,.38),vec3(.96,.99,1.),max(sky,lens));
     vec3 rgb = lightSpray(.87)*mix(vec3(1.),core,optics.y);
     float spec = keyPower*(1.-nightLight)*(.08+exposed);
     rgb += sunColor*spec*(3.64*glint+.75*lens+.27*tail)*optics.y;
-    alpha *= mix(1.,.52+.35*max(sky,tail)+.65*glint,optics.y);
+    alpha *= mix(1.,.34+.42*max(sky,tail)+.74*glint,optics.y);
+    if (resolved>.25 && head>.001) {
+      // Resolve the two air/water interfaces of a round drop in its
+      // moving camera basis. The internal ray meets a second, curved
+      // surface. Its exit direction forms the inverted patch of sky.
+      vec3 side = normalize(cross(incident,vec3(screenAxis,.0)));
+      vec3 up = cross(side,incident);
+      float z = sqrt(max(.0,1.-r2));
+      vec3 face = side*q.x+up*q.y-incident*z;
+      vec3 inside = refract(incident,face,1./1.333);
+      vec3 exitFace = face-2.*inside*dot(face,inside);
+      mat3 toWorld = transpose(mat3(viewMatrix));
+      vec3 through = toWorld*refract(inside,-exitFace,1.333);
+      vec3 reflected = toWorld*reflect(incident,face);
+      float mip = 4.3-2.4*resolved;
+      vec3 sea = lightSpray(.65)*vec3(.086,.229,.265);
+      vec3 transmitted = mix(sea,textureLod(distantSky,skyUV(through),mip).rgb,
+        smoothstep(-.17,.19,through.y));
+      vec3 mirror = mix(sea,textureLod(distantSky,skyUV(reflected),mip).rgb,
+        smoothstep(-.08,.11,reflected.y));
+      float fresnel = .0204+.9796*pow(1.-z,5.);
+      vec3 glass = mix(transmitted,mirror,2.*fresnel/(1.+fresnel));
+      float weight = smoothstep(.25,.94,resolved);
+      rgb = mix(rgb,glass,weight*.74);
+      rgb += weight*sunColor*spec*(2.7*glint+.72*lens);
+      alpha = mix(alpha,optics.x*head*(.61+.32*fresnel+.46*glint),weight);
+    }
     gl_FragColor = vec4(rgb,min(.96,alpha));
   }
 `;
@@ -293,6 +472,7 @@ const dropFragment = `
 // The station is arc length at the beacon, axial Z along the outer wall.
 const sheetVertex = `
   ${impact}
+  ${brim}
   ${waveSurface}
   varying vec3 fromEye;
   varying vec4 flow;
@@ -327,9 +507,13 @@ const sheetVertex = `
     float pulse = wave*(.35+.61*power)*(.32+.68*focus);
     // The lower film rises nearly vertically. Ejected lips turn seaward
     // and disperse as the pressure drops. No lateral folding across cells.
-    float lip = .12 + pulse*(.68+rough+.07*max(.0,needles));
+    // Neighbouring fingers leave the lip at different velocities. Sweep
+    // the ripples up the sheet and break its edge into narrow tongues.
+    float finger = sin(25.7*local+1.7*needles-5.43*time+2.1*v);
+    float rim = (.062*finger+.034*cos(41.*local+2.6*time))*v*v;
+    float lip = .12 + pulse*(.68+rough+.07*max(.0,needles)+rim);
     float reach = pulse*(.26+.18*rough+.38*smoothstep(-.8,.75,sin(strike)));
-    float bend = reach*v*v*(.83+.17*cos(local*6.5+v*4.6));
+    float bend = reach*v*v*(.83+.17*cos(local*6.5+v*4.6)+.73*rim);
     float apron = .21*(1.-v)*(1.-v)*(.72+rough);
     vec2 p = point + outward*(relief+bend+apron+.022*sin(local*5.71+time+v*3.));
     vec3 displacement;
@@ -360,13 +544,18 @@ const sheetFragment = `
     float v = flow.z;
     float t = flow.w;
     vec2 q = flow.xy + vec2(.073,-.36)*t;
+    // The rising sheet loses vertical speed near its rim. On the way
+    // down, the fingers separate and stretch with the retreating front.
+    q.y += flow.y*(.34*v+.27*flux.w);
+    q.x += v*v*(.023*sin(18.7*flow.x+3.1*flux.w)+.016*flux.w);
     vec2 fold = texture2D(normalSampler,q*vec2(.14,.17)).rg-.5;
     vec2 jets = texture2D(normalSampler,q*vec2(.63,.59)+.095*fold).rg-.5;
     vec2 pores = texture2D(normalSampler,q*vec2(3.41,2.92)+.035*jets).rg-.5;
     float beads = texture2D(normalSampler,q*vec2(7.4,5.83)+.064*fold).a;
     float lace = .32*fold.x+.46*jets.r+.39*pores.g+.34*(beads-.44);
     float ragged = v-.89*lace-.35*jets.g;
-    float torn = (1.-smoothstep(.51,.85,ragged))*(1.-smoothstep(.68,.988,v));
+    float lobe = smoothstep(-.29,.26,.55*fold.g+.31*jets.x+lace);
+    float torn = (1.-smoothstep(.44,.88,ragged))*(1.-smoothstep(.59+.19*lobe,.992,v));
     float root = smoothstep(-.04,.152,flow.y+.11*pores.x+.096*fold.x);
     float skin = smoothstep(-.21,.097,lace+.19*(.39-v));
     float aeration = smoothstep(-.19,.22,.38*pores.x+.25*jets.g+.45*(beads-.41));
@@ -375,14 +564,16 @@ const sheetFragment = `
     // A smooth view-angle term avoids exposing the two triangles of a
     // tessellated facet in silhouette. Let free droplets take over there.
     float viewFade = smoothstep(.018,.35,flux.z);
-    float opacity = flux.y*root*torn*(.09+density)*viewFade;
+    float opacity = flux.y*root*torn*(.047+density)*viewFade;
     vec3 normal = normalize(cross(dFdx(fromEye),dFdy(fromEye)));
     normal = normalize(normal+vec3(jets.x,fold.g,pores.x)*.92);
     vec3 ray = reflect(normalize(fromEye),normal);
     vec3 reflected = textureLod(distantSky,skyUV(ray),1.61).rgb;
     vec3 water = lightSpray(.85)*mix(vec3(.23,.43,.46),vec3(1.),.31+.69*aeration);
-    float gloss = .27*(1.-aeration)*smoothstep(.13,.74,abs(normal.y));
-    gl_FragColor = vec4(mix(water,reflected,gloss),opacity);
+    float gloss = .39*(1.-aeration)*smoothstep(.13,.74,abs(normal.y));
+    vec3 film = mix(water,reflected,gloss);
+    film *= (.76+.28*lobe+.19*aeration)*(.87+.13*root);
+    gl_FragColor = vec4(film,opacity);
   }
 `;
 
@@ -403,7 +594,7 @@ export function spray({ time, sunColor, sunDirection, nightLight, keyPower, norm
   });
   const imageHeight = { value: 640 };
   const beads = new THREE.ShaderMaterial({
-    uniforms: { ...uniforms, imageHeight },
+    uniforms: { ...uniforms, imageHeight, distantSky },
     vertexShader: dropVertex,
     fragmentShader: dropFragment,
     transparent: true,

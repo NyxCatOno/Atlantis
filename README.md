@@ -29,7 +29,7 @@ Board again to draw a new schedule. Rewinding preserves the current voyage, so y
 
 ## Find a view
 
-Select the place name in the lower left and search by number or name. The 183 viewpoints have Ancient Greek names and English subtitles.
+Select the place name in the lower left and search by number or name. The 185 viewpoints have Ancient Greek names and English subtitles.
 
 | View | What to look for |
 | --- | --- |
@@ -57,8 +57,12 @@ Select the place name in the lower left and search by number or name. The 183 vi
 | 181 | Slender shoots and silver leaves above the garden path |
 | 182 | Backlit olive leaves and the small veins branching from each midrib |
 | 183 | Water breaking against the quay and draining from the stone |
+| 184 | A view through the crown of a garden tree, among its twisting branches |
+| 185 | A downward view of droplets falling back into the sea beside the breakwater |
 
-At 50% texture quality or above, nearby olive, cypress and garden trees open into individual leaves. On desktop, the same setting adds airborne spray at the harbor entrance. Try 182 at 09:00, then select 183 to watch a wave break and recede.
+At 50% texture quality or above, nearby olive, cypress and garden trees open into individual leaves. Try 184 at 09:00 and move slowly between the branches. The renderer keeps the closest visible twigs in 3D and uses textured foliage for distant layers.
+
+On desktop, the same setting adds airborne spray at the harbor entrance. Play 183 to watch a wave break against the stone, then 185 to see the water settle. Droplets travel under gravity and wind drag. Their intersections with the moving surface drive a local field of overlapping ripples and bubbles. Droplets do not collide with one another.
 
 Try **City and Plain** at 16:00 and **Blossom** at 09:00. Press **C** to save a photograph without the controls. GitHub and [luckyfish.app](https://www.luckyfish.app/) are in the header on wide screens and in the controls guide on smaller ones.
 
@@ -125,6 +129,12 @@ node scripts/checkStartup.mjs
 ```
 
 The checks exercise boarding, replay, quality changes and saved preferences, read back every viewpoint on desktop and emulated mobile, and verify that the loading screen stays in place when a texture is delayed or fails.
+
+To check droplet contacts against the moving wave surface, use the development server (`npm run dev`) and the same Playwright setup. The probe reads particle positions from WebGL2, compares the main and reflected views, then verifies that the ripple field clears between crests and survives seeking and resolution changes.
+
+```sh
+node scripts/checkDrops.mjs http://127.0.0.1:5173/
+```
 
 <details>
 <summary>Reproduce the canal gallery and lighting data</summary>

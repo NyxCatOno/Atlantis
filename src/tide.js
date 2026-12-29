@@ -3,7 +3,7 @@ import { skyCoordinates } from './skyField.js';
 import * as THREE from 'three';
 import { breakwater, landings } from './breakwater.js';
 import { wake } from './wake.js';
-import { sprayFlight, swellPhase, waveSurface } from './surf.js';
+import { swellPhase, waveSurface } from './surf.js';
 
 // The central 30 metres have closely spaced vertices for the camera at water level.
 // Logarithmic spacing farther out keeps the horizon continuous without LOD seams.
@@ -212,8 +212,10 @@ void main() {
 export const littoral = `
 ${meniscus}
 ${swellPhase}
-${sprayFlight}
 uniform bool sprayActive;
+uniform bool fieldActive;
+uniform sampler2D dropField;
+uniform vec4 field;
 uniform vec4 vessels[8];
 uniform vec4 vesselForms[8];
 uniform vec4 oarLines[16];
@@ -245,52 +247,6 @@ float foamField(vec2 p) {
   vec2 h = vec2(1.,0.);
   return mix(mix(frothCell(v),frothCell(v+h),f.x),
     mix(frothCell(v+h.yx),frothCell(v+1.),f.x),f.y);
-}
-// Resolve pockets of falling spray, not every microscopic drop. Local
-// coordinates retain millimetres of precision even at the harbour mouth.
-vec4 reentry(vec2 water, float seconds, float pixel) {
-  vec2 anchor = vec2(sign(water.x)*${breakwater.centerX.toFixed(1)},${breakwater.headZ.toFixed(1)});
-  vec2 local = water-anchor;
-  vec2 base = floor(local/.38-.5);
-  vec4 result = vec4(0.);
-  // A jittered centre stays within .34 cells of its nominal location.
-  // The closest omitted centre is .66 cells away, beyond the last ripple.
-  for (int i=0;i<4;++i) {
-    vec2 id = base+vec2(i%2,i/2);
-    vec3 seed = fract(vec3(id.xyx)*vec3(.1031,.103,.0973));
-    seed += dot(seed,seed.yzx+33.33);
-    seed = fract((seed.xxy+seed.yzz)*seed.zyx);
-    vec2 centre = (id+.5+.68*(seed.xy-.5))*.38;
-    vec2 delta = local-centre;
-    float r = length(delta);
-    if (r>.24) continue;
-    vec2 q = vec2(centre.x*sign(water.x),centre.y);
-    float radial = length(q);
-    vec2 wall = vec2(${breakwater.width / 2},clamp(q.y,-92.,-9.8));
-    vec2 head = q*(${breakwater.radius.toFixed(1)}/max(radial,.001));
-    if (distance(q,head)<distance(q,wall) && head.x>-.738*${breakwater.radius.toFixed(1)}
-      && head.y>-.09*${breakwater.radius.toFixed(1)}) wall = head;
-    float reach = distance(q,wall);
-    if (reach>2.5) continue;
-    vec2 launchPoint = anchor+wall*vec2(sign(water.x),1.);
-    float age = sprayAge(incoming(launchPoint,seconds),seed);
-    float force = sprayForce(launchPoint,seconds-age,seed.x);
-    float flight = 2.*sprayLift(force,seed.z)/9.81;
-    float t = age-flight;
-    if (t<.0 || t>.56) continue;
-    float energy = (.44+.56*force)*(1.-smoothstep(.16+.86*flight,.47+1.63*flight,reach))
-      *smoothstep(.0,.024,t)*(1.-smoothstep(.09,.56,t))*(1.-smoothstep(.18,.24,r));
-    float x = r-.007-t*(.29+.19*seed.x);
-    float width = .007+.028*t+pixel;
-    float crest = exp(-abs(x)/width);
-    float slope = sin(x*155.)*(crest-.31*exp(-abs(x+.042)/width));
-    // Air entrainment lasts only at touchdown. The widening wavelet
-    // afterwards displaces the reflected sky and does not emit white light.
-    float aeration = 1.-smoothstep(.009,.091,t);
-    float pit = 1.-smoothstep(.0,.019+.032*t,r);
-    result += energy*vec4(.28*slope*delta/max(.001,r),crest*aeration,pit*aeration);
-  }
-  return result;
 }
 ${skyCoordinates}
 // 節能檔略過整城倒影時，用反射線和兩道岸牆的第一個交點估計天光遮蔽。
@@ -424,8 +380,19 @@ export const lagoon = `
   if (sprayActive && masonry>.0 && beach<3. && d<12. && pixel<.015) {
     closeSpray = masonry*(1.-smoothstep(1.6,3.,beach))*(1.-smoothstep(5.,12.,d))
       *(1.-smoothstep(.004,.015,pixel))*smoothstep(.31,.70,eye.y);
-    landing = closeSpray*reentry(p+.041*n+.025*gust+.014*chop,time,pixel);
-    slope += landing.xy;
+    if (fieldActive) {
+      // This is the displaced position on the water, in the same space
+      // as the solved intersections. Keep the contact point fixed while
+      // letting the current bend ripples as they leave the cavity.
+      vec2 local = p-field.xy;
+      float weight = (1.-smoothstep(3.18,3.72,max(abs(local.x),abs(local.y))))
+        * (1.-smoothstep(5.,9.,eye.y)) * closeSpray;
+      vec4 ripple = textureLod(dropField,.5+local*field.z,0.);
+      vec2 drift = (.011*n+.005*gust+.003*chop)*(1.-smoothstep(.0,.2,ripple.w));
+      vec2 displaced = textureLod(dropField,.5+(local+drift)*field.z,0.).xy;
+      landing = weight*vec4(displaced,ripple.zw);
+      slope += landing.xy*inversesqrt(1.+5.*dot(landing.xy,landing.xy));
+    }
   }
   vec3 N = normalize(vec3(slope.x,1.,slope.y));
   vec3 ray = reflect(-v,N);
@@ -650,7 +617,9 @@ export const lagoon = `
         +.34*dot(foamSkin.rg-.5,sunDirection.xz));
     }
   }
-  white = mix(white,1.,clamp(.12*landing.z+.24*landing.w,.0,.4));
+  // Air entrainment and a broken rim of short-lived spray are lit
+  // with the water, even where many droplets land in the same trough.
+  white = mix(white,1.,1.-exp(-.58*landing.z-.24*landing.w));
   vec3 diffuseFoam = vec3(.84,.935,.918)*(.053+.28*skyFill
     + .77*shade*keyPower*sunColor*(.62+.38*max(.0,dot(N,sunDirection))));
   rgb = mix(rgb,diffuseFoam*frothLight,white);

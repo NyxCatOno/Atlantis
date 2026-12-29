@@ -206,19 +206,23 @@ export default function createView(canvas) {
       floorMirror.prepare();
       sea.prepare();
       solar = dayShadows(renderer, scene, sun, mobile);
-      update = visibility(scene);
+      update = visibility(scene, sea.time);
     }
     const cycle = clock.advance(elapsed);
     cycle.population = camera.userData.population ?? 1;
     sea.time.value += delta;
     illuminate(cycle);
+    // The near canopy tests the current view frustum before the first draw.
+    // A jump down from the aerial view can change the near plane by 12 m.
+    const { x, y, z } = camera.position;
+    camera.near = Math.max(y < .68 ? .045 : .16, Math.min(12, (y - 85) * .04));
+    camera.updateProjectionMatrix();
     solar.advance(camera, sunDirection);
     if (scene.userData.lampTime) scene.userData.lampTime.value = sea.time.value;
-    update(camera.position, camera.fov, budget.percent);
+    update(camera.position, camera.fov, budget.percent, camera);
     sea.update(camera);
     dive.refresh(sun, solar.uniforms);
     for (const advance of motion) advance(camera, sea.time.value, cycle);
-    const { x, y, z } = camera.position;
     // 自外廊走入殿內會跨越幾級亮度，沿入口緩慢調整曝光。
     const underRoof = (1 - THREE.MathUtils.smoothstep(Math.abs(x), 13, 23))
       * (1 - THREE.MathUtils.smoothstep(Math.abs(z + 21), 32, 48))
@@ -232,8 +236,6 @@ export default function createView(canvas) {
     cover.refresh(camera.position);
     scene.fog.density = (.000151 - .000109 * THREE.MathUtils.smoothstep(y, 34, 425))
       * (1 - .127 * cycle.dusk + .35 * cycle.night);
-    camera.near = Math.max(y < .68 ? .045 : .16, Math.min(12, (y - 85) * .04));
-    camera.updateProjectionMatrix();
     scene.userData.withSilhouettes(() => {
       solar.draw(camera, sunDirection);
       scene.userData.fireShadows?.(camera, cycle);

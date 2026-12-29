@@ -237,6 +237,14 @@ export const places = [
     name: 'Προσβολὴ τῶν κυμάτων', english: 'Wave Impact', eye: [154.97, .79, 6386.76],
     aim: [153.71, .47, 6389.04], fov: 49, restart: true,
   },
+  {
+    name: 'Ἐν τοῖς φύλλοις', english: 'Inside the Canopy', eye: [42.4, 15.6, 223.24],
+    aim: [43, 15.9, 224.5], fov: 44,
+  },
+  {
+    name: 'Ῥανίδες τῆς θαλάττης', english: 'Sea Droplets', eye: [154.62, 1.39, 6387.6],
+    aim: [154.25, .12, 6388.37], fov: 44, restart: true,
+  },
 ];
 
 // The two paved towpaths connect to the inner city. The coastal square
