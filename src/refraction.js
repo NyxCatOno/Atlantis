@@ -87,7 +87,6 @@ export default function refraction(scene, mobile, uniforms, light) {
   uniforms.clarity = lens;
   const originals = new Map();
   const membranes = [];
-  let previous = '';
   let pool;
   let terrain;
   let showHulls;
@@ -125,15 +124,33 @@ export default function refraction(scene, mobile, uniforms, light) {
     pool.userData.throughSurface = lens.value > 0;
   }
   const color = new THREE.Color();
+  const prevMatrix = new Float32Array(16);
+  let hasPrev = false;
+  let prevAspect = 0;
+  let prevFov = 0;
+  let prevPop = -1;
+  let prevQuality = -1;
+  let prevSunX = NaN;
+  let prevTick = -1;
   function draw(renderer, eye, time) {
     if (!lens.value) {
-      if (previous) showHulls?.(null);
-      previous = '';
+      if (hasPrev) showHulls?.(null);
+      hasPrev = false;
       return;
     }
-    const key = [eye.matrixWorld.elements.join(), eye.aspect, eye.fov, eye.userData.population, eye.userData.quality?.percent, uniforms.sunDirection.value.x,
-      Math.floor(30 * time)].join('/');
-    if (key === previous) return;
+    const tick = Math.floor(30 * time);
+    const pop = eye.userData.population;
+    const pct = eye.userData.quality?.percent;
+    const sunX = uniforms.sunDirection.value.x;
+    const m = eye.matrixWorld.elements;
+    let same = hasPrev && eye.aspect === prevAspect && eye.fov === prevFov
+      && pop === prevPop && pct === prevQuality && sunX === prevSunX && tick === prevTick;
+    if (same) {
+      for (let i = 0; i < 16; i += 1) {
+        if (m[i] !== prevMatrix[i]) { same = false; break; }
+      }
+    }
+    if (same) return;
     const size = eye.userData.quality?.refraction ?? (mobile ? 608 : 1152);
     target.setSize(Math.round(size * Math.min(1, eye.aspect)),
       Math.round(size / Math.max(1, eye.aspect)));
@@ -170,7 +187,14 @@ export default function refraction(scene, mobile, uniforms, light) {
       // 水下的物體會比原來看起來淺，因此未折射的包圍球不足以剔除視域之外的魚群。
       originals.forEach((_, mesh) => { mesh.frustumCulled = false; });
       renderer.render(scene, camera);
-      previous = key;
+      prevMatrix.set(m);
+      prevAspect = eye.aspect;
+      prevFov = eye.fov;
+      prevPop = pop;
+      prevQuality = pct;
+      prevSunX = sunX;
+      prevTick = tick;
+      hasPrev = true;
     } finally {
       for (const { material, blending, depthWrite } of membranes) {
         material.blending = blending;

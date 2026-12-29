@@ -185,10 +185,12 @@ const compare = `
 
 function receivers(uniforms, size) {
   const patched = new WeakSet();
-  const fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(
-    'return mix( 1.0, shadow, shadowIntensity );',
-    'return mix(1.,cityShadow(shadowCoord.xyz,shadow),shadowIntensity);',
-  );
+  const fragment = THREE.ShaderChunk.shadowmap_pars_fragment
+    .replace('float shadow = 1.0;', 'if ( shadowIntensity <= 0.0 ) return 1.0;\n\t\tfloat shadow = 1.0;')
+    .replace(
+      'return mix( 1.0, shadow, shadowIntensity );',
+      'return mix(1.,cityShadow(shadowCoord.xyz,shadow),shadowIntensity);',
+    );
   function install(material, mesh) {
     if (!material?.isMaterial || patched.has(material)) return;
     patched.add(material);
@@ -269,6 +271,9 @@ export default function dayShadows(renderer, scene, sun, mobile) {
   harbor.overrideMaterial = local.overrideMaterial;
   const harborCamera = new THREE.OrthographicCamera();
   const harborSun = new THREE.Matrix4();
+  const harborView = new THREE.Frustum();
+  const vessel = new THREE.Matrix4();
+  const hull = new THREE.Sphere();
   const harborBlend = new THREE.Vector2();
   const movingSun = new THREE.Matrix4();
   const distantSun = new THREE.Matrix4();
@@ -309,6 +314,20 @@ export default function dayShadows(renderer, scene, sun, mobile) {
     renderer.render(layer, camera);
   }
 
+  // 船隊依主鏡位重排，整批關閉了 Three.js 視錐剔除。僅投影區內有船時才提交該批。
+  // 以船心為圓心，保留 fleet.js 的 14 m 桅頂範圍，另留 6 m 給帆桁與船身擺動。
+  function castsOnWater(mesh) {
+    if (!mesh.isInstancedMesh || mesh.frustumCulled) return true;
+    for (let i = 0; i < mesh.count; i += 1) {
+      mesh.getMatrixAt(i, vessel);
+      vessel.premultiply(mesh.matrixWorld);
+      hull.center.setFromMatrixPosition(vessel);
+      hull.radius = 20 * vessel.getMaxScaleOnAxis();
+      if (harborView.intersectsSphere(hull)) return true;
+    }
+    return false;
+  }
+
   // 更新光線方向在人物動作之前，讓遠景輪廓和本幀姿勢用相同的光。
   function advance(camera, direction) {
     const radius = solarRadius(camera.position.y);
@@ -347,13 +366,15 @@ export default function dayShadows(renderer, scene, sun, mobile) {
     const reach = radius * 1.62;
     local.children.length = 0;
     if (sun.intensity > .001) {
-      for (const mesh of live) {
-        location.setFromMatrixPosition(mesh.matrixWorld);
-        if (location.distanceToSquared(center) < (radius * 2.1 + 13) ** 2) local.children.push(mesh);
+      const coverage = 1 - smoothstep(2 * radius / size, .46, .82);
+      if (coverage > .001) {
+        for (const mesh of live) {
+          location.setFromMatrixPosition(mesh.matrixWorld);
+          if (location.distanceToSquared(center) < (radius * 2.1 + 13) ** 2) local.children.push(mesh);
+        }
       }
       if (radius >= 78) local.children.push(...fleet);
       // 低空能看見場邊的密集短影。影圖一格大於人身寬度時漸退，避免遠處閃爍。
-      const coverage = 1 - smoothstep(2 * radius / size, .46, .82);
       local.overrideMaterial.uniforms.crowdWeight.value = coverage;
       if (coverage > .001) {
         for (const mesh of crowds) {
@@ -404,7 +425,17 @@ export default function dayShadows(renderer, scene, sun, mobile) {
         frame(harborCamera, extent, location, direction, 412);
         harborSun.multiplyMatrices(harborCamera.projectionMatrix, harborCamera.matrixWorldInverse);
         harborBlend.y = .13 * spacing / (harborCamera.far - harborCamera.near);
-        expose(2, harbor, harborCamera, harborSize);
+        harborView.setFromProjectionMatrix(harborSun);
+        let count = 0;
+        for (const mesh of harbor.children) {
+          if (castsOnWater(mesh)) {
+            harbor.children[count] = mesh;
+            count += 1;
+          }
+        }
+        harbor.children.length = count;
+        if (count) expose(2, harbor, harborCamera, harborSize);
+        else harborBlend.x = 0;
       }
     } finally {
       renderer.setRenderTarget(previous);

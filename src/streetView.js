@@ -50,7 +50,7 @@ export default function streetView(actors, limit, walk) {
     ));
     const zoom = MathUtils.clamp(54 / camera.fov, .81, 2.6);
     const quality = camera.userData.quality?.percent ?? 100;
-    const detailed = (Math.min(184, 66 + 1.9 * quality) * zoom) ** 2;
+    const detailed = (Math.min(118, 56 + 1.05 * quality) * zoom) ** 2;
     const maxNear = Math.min(limit, Math.ceil(limit * (.34 + quality * .012)));
     const extent = zoom * MathUtils.lerp(442, 2230, MathUtils.smoothstep(eye.y, 52, 185));
     for (const { bounds, people } of cells.values()) {

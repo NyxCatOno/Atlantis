@@ -87,14 +87,17 @@ export default function caustics(mobile, source, night) {
   sheet.frustumCulled = false;
   const camera = new THREE.Camera();
   const old = new THREE.Color();
-  let previous = '';
+  let hasPrev = false;
+  let prevTime = NaN;
+  let prevX = NaN;
+  let prevY = NaN;
+  let prevZ = NaN;
   function update(renderer, time, active) {
     const { x, y, z } = source.value;
     const gain = (1-night.value) * THREE.MathUtils.smoothstep(y,.08,.47);
     uniforms.lightPower.value = active ? gain : 0;
     if (!active || gain < .001) return;
-    const key = [time, x,y,z].join('/');
-    if (previous === key) return;
+    if (hasPrev && time === prevTime && x === prevX && y === prevY && z === prevZ) return;
     const canvas = renderer.getRenderTarget();
     renderer.getClearColor(old);
     const alpha = renderer.getClearAlpha();
@@ -105,7 +108,11 @@ export default function caustics(mobile, source, night) {
       renderer.setRenderTarget(target);
       renderer.setClearColor(0,0);
       renderer.render(sheet,camera);
-      previous = key;
+      prevTime = time;
+      prevX = x;
+      prevY = y;
+      prevZ = z;
+      hasPrev = true;
     } finally {
       renderer.setClearColor(old,alpha);
       renderer.setRenderTarget(canvas);

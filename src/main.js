@@ -23,6 +23,10 @@ import footpaths from './footpaths.js';
 import prepareControls from './controls.js';
 import firstFrame from './firstFrame.js';
 import { texturesReady } from './sceneTextures.js';
+import staticCache from './staticCache.js';
+import { prepareTextures } from './textureBake.js';
+import { crownInputs } from './outerCrown.js';
+import { paintSlip } from './marketCraft.js';
 
 const canvas = document.querySelector('#world');
 const loading = document.querySelector('#status');
@@ -51,13 +55,20 @@ function fail(message) {
 }
 
 async function boot() {
-  const gl = canvas.getContext('webgl2', { powerPreference: 'default' });
+  const gl = canvas.getContext('webgl2', {
+    powerPreference: 'high-performance',
+    alpha: false,
+    antialias: false,
+    stencil: false,
+  });
   if (!gl) {
     fail('WebGL 2 is unavailable. Enable hardware acceleration in your browser.');
     return;
   }
   canvas.addEventListener('webglcontextlost', () => fail('Graphics interrupted. Reload the scene.'));
-  const view = createView(canvas);
+  const cache = typeof Worker === 'undefined' ? null : staticCache();
+  const baking = prepareTextures(crownInputs, paintSlip, cache);
+  const view = createView(canvas, gl);
   const { scene, sky } = view;
   let loaded = 0;
   progress(5, 'Loading materials and sky');
@@ -65,10 +76,11 @@ async function boot() {
     loadMaterials(view.cover.uniforms, (total) => {
       loaded += 1;
       progress(5 + loaded * 58 / total);
-    }),
+    }, view.renderer),
     sculpture(),
     drapery(),
     sky,
+    baking,
   ]);
   progress(67, 'Building the city');
   await new Promise(requestAnimationFrame);
@@ -77,7 +89,8 @@ async function boot() {
   buildPalace(b);
   buildCity(b);
   buildBridges(b);
-  buildLandscape(b);
+  buildLandscape(b, cache);
+  if (cache) cache.saved = null;
   const flowers = royalGardens(b);
   if (flowers) view.motion.push(flowers);
   poseidon(b, statue);
@@ -104,6 +117,12 @@ async function boot() {
   canvas.setAttribute('aria-busy', 'false');
   enter();
   loading.hidden = true;
+  // 初次進場和失敗重試不等待序列化或磁碟寫入。
+  if (cache?.draft) {
+    const save = () => cache.save();
+    if (window.requestIdleCallback) window.requestIdleCallback(save, { timeout: 500 });
+    else setTimeout(save, 0);
+  }
 }
 
 boot().catch((error) => {

@@ -4,6 +4,7 @@ import { seeded } from './builder.js';
 // 三個時段各拍一次內殿。反射光線與室內長方體相交後再投往探針，
 // 在櫃前平移觀察時，亮門、樑柱和對面雕像會在金屬表面移動。
 export const chamberLight = `
+  #ifndef HIPPODROME_SAND
   if (inHall > .001 && vStone.y < 69. && vStone.z < 11.) {
     float inside = inHall * (1.-smoothstep(4.,11.,vStone.z));
     vec3 nRoom = inverseTransformDirection(normal,viewMatrix);
@@ -18,6 +19,7 @@ export const chamberLight = `
     reflectedLight.indirectDiffuse *= 1.-shadeDepth;
     reflectedLight.indirectSpecular *= 1.-shadeDepth*.54;
     reflectedLight.indirectDiffuse *= mix(vec3(1.),shade+lift,inside*.65);
+    #if !defined(STREET_PAVING)
     if (metalnessFactor > .32 && vaultActive > 0.) {
       vec3 bounds = mix(vec3(-11.,50.9,-53.),vec3(11.,68.3,12.),step(vec3(0.),R));
       vec3 travel = (bounds-vStone)/mix(R,vec3(.0001),lessThan(abs(R),vec3(.0001)));
@@ -35,6 +37,7 @@ export const chamberLight = `
       reflectedLight.indirectSpecular *= 1.-metal*.38;
       reflectedLight.indirectSpecular += reflection*(.24+.61*gloss)*metal*(1.-shadeDepth*.53);
     }
+    #endif
     // 門外天光偏冷，照亮兩側塑像的輪廓與柱槽。
     float direction = max(0.,dot(nRoom,normalize(vec3(-.3*sign(vStone.x),.48,1.))));
     float glancing = 1.-max(0.,dot(nRoom,viewRay));
@@ -48,6 +51,7 @@ export const chamberLight = `
     reflectedLight.indirectSpecular += vec3(.82,.9,1.) * inside*(1.-.64*nightLight)
       * (.65*edge*lit+.13*pow(max(0., dot(R,rimLight)),31.)) * (.09+.91*metalnessFactor);
   }
+  #endif
 `;
 
 export default function sanctuary(scene, renderer, cover, clock, mobile) {

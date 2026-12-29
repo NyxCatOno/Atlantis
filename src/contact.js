@@ -41,28 +41,37 @@ vec3 localLight(vec3 point, float distanceEye, vec3 inputLight) {
   float weight = relief * (1.-smoothstep(16.,35.,distanceEye));
   // 消除前後景深度不連續處的假陰影。
   weight *= 1.-smoothstep(.11,.53,(abs(across.z)+abs(along.z))/span);
+  if (weight <= .001) return inputLight;
   vec3 light = normalize(sunInView);
   float phase = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))) + shift);
   vec2 ray = vec2(cos(6.283185*phase),sin(6.283185*phase));
   float blocks = .0;
+  vec2 invDims = 1. / dims;
+  float spanOverPixel = span / pixel;
+  float invSpan2 = 1. / (span * span);
+  float invTaps = 1. / float(TAPS);
+  vec2 pScale = vec2(projectionInv[0][0], projectionInv[1][1]);
+  vec2 pShift = vec2(projectionInv[3][0], projectionInv[3][1]);
+  float p2w = projectionInv[2].w;
+  float p3w = projectionInv[3].w;
   for (int j = 0; j < TAPS; j++) {
-    float fraction = (float(j)+.26+.57*phase)/float(TAPS);
+    float fraction = (float(j)+.26+.57*phase)*invTaps;
     ray = mat2(-.737369,.67549,-.67549,-.737369) * ray;
-    float radius = 1.38 + (span/pixel)*(.053+.89*fraction)*fraction;
-    vec2 uv = vUv + round(ray*radius)/dims;
+    float radius = 1.38 + spanOverPixel*(.053+.89*fraction)*fraction;
+    vec2 uv = vUv + round(ray*radius)*invDims;
     float z = texture2D(surfaceDepth,uv).r;
-    vec4 q = projectionInv*vec4(uv*2.-1.,z*2.-1.,1.);
-    vec3 delta = q.xyz/q.w - point;
+    float invW = 1. / (p2w*(z*2.-1.) + p3w);
+    vec3 delta = vec3((uv*2.-1.)*pScale + pShift, -1.)*invW - point;
     float square = dot(delta,delta);
     vec3 axis = delta * inversesqrt(max(.00000001,square));
     float angle = max(dot(n,axis)-.102,0.);
-    float influence = 1.-smoothstep(.016,1.,square/(span*span));
+    float influence = 1.-smoothstep(.016,1.,square*invSpan2);
     float facing = max(0.,dot(axis,light));
     float sunWeight = .88+.74*facing*facing;
     float edge = min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y));
     blocks += angle*influence*sunWeight*smoothstep(.0,.012,edge);
   }
-  float darken = clamp(blocks/float(TAPS),.0,.49) * weight;
+  float darken = clamp(blocks*invTaps,.0,.49) * weight;
   float gain = sunlight*weight*smoothstep(.08,.39,dot(n,light))
     * smoothstep(.043,.27,dot(inputLight,vec3(.21,.72,.07)));
   float sunBlock = 0.;

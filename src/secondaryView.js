@@ -4,12 +4,23 @@ export default function secondaryView(scene) {
   const people = scene.getObjectByName('行人');
   const distant = [];
   const interior = [];
+  const seaSkip = [];
   const names = new Set(['織錦', '殿內雕飾', '石嵌飾', '殿內拼石', '門檻銅板']);
-  for (const mesh of scene.children) {
-    if (!mesh.isInstancedMesh) continue;
-    const { userData } = mesh.geometry;
-    if (names.has(mesh.name)) interior.push(mesh);
-    else if (userData.distant) distant.push(mesh);
+  const seaSkipNames = new Set([
+    '御苑與港岸花草', '樹下短草', '水下世界', 'slipware', 'wicker', 'terracotta bowls',
+    'chryselephantine', 'nereid', '主殿銅燈', 'footings', 'Leaf tips',
+  ]);
+  const dynamicMirrorSkip = new Set(['Unfolded leaves', 'Mid canopy', 'Leaf tips']);
+  for (const obj of scene.children) {
+    if (seaSkipNames.has(obj.name)) {
+      seaSkip.push(obj);
+      continue;
+    }
+    if (!obj.isInstancedMesh) continue;
+    const { userData } = obj.geometry;
+    if (names.has(obj.name)) interior.push(obj);
+    else if (userData.distant) distant.push(obj);
+    if (userData.detailDistance && userData.detailDistance <= 95) seaSkip.push(obj);
   }
   scene.userData.withSilhouettes = (render, mirror) => {
     const saved = [];
@@ -32,6 +43,20 @@ export default function secondaryView(scene) {
         if (!mesh.visible) continue;
         omit.push(mesh);
         mesh.visible = false;
+      }
+      // 動態展開的近距離單片樹葉在模糊倒影中由樹冠批次完整取代，無須重複繪製。
+      for (const obj of scene.children) {
+        if (obj.visible && dynamicMirrorSkip.has(obj.name)) {
+          omit.push(obj);
+          obj.visible = false;
+        }
+      }
+      if (mirror === 'sea') {
+        for (const obj of seaSkip) {
+          if (!obj.visible) continue;
+          omit.push(obj);
+          obj.visible = false;
+        }
       }
     }
     try {

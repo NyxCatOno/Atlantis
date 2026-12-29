@@ -60,7 +60,7 @@ function skin(nx, ny, position) {
 }
 
 // 船首朝 +Z。剖面從龍骨翻至舷緣，頭尾提高；板條各有自己的色差和搭接陰影。
-export default function shipyard(type, materials, detailed, docked = false, outfitted = false) {
+export default function shipyard(type, materials, detailed, docked = false, outfitted = false, far = false) {
   const [paint] = profiles[type];
   const parts = [];
   const fixtures = new THREE.Group();
@@ -102,7 +102,7 @@ export default function shipyard(type, materials, detailed, docked = false, outf
   }
   function rod(a, b, radius, color, taper = .92, kind = finish.mast) {
     const v = point(b).sub(point(a));
-    const shape = new THREE.CylinderGeometry(radius * taper, radius, v.length(), detailed ? 10 : 5);
+    const shape = new THREE.CylinderGeometry(radius * taper, radius, v.length(), detailed ? 10 : far ? 4 : 5);
     if (kind === finish.rope) {
       const { uv } = shape.attributes;
       const length = lay(v.length(), radius);
@@ -135,7 +135,7 @@ export default function shipyard(type, materials, detailed, docked = false, outf
     fixtures.userData.oars = [-1, 1].map((s) => steeringAxis(s, half, long, support(s)));
   }
   // 補齊龍骨與左右外板之間的縫，接縫位置一致，厚薄由板面中間的微拱控制。
-  const cuts = detailed ? 50 : 17;
+  const cuts = detailed ? 50 : far ? 6 : 17;
   add(skin(cuts, 1, (u, v) => frame(u * 2 - 1, 0, v * 2 - 1)), tar);
   if (detailed) {
     if (merchant) bowBitts({ type, long, add, plank, rod, rope, binding });
@@ -148,9 +148,10 @@ export default function shipyard(type, materials, detailed, docked = false, outf
   }
   for (const s of sides) {
     // 遠距保留相同的著色舷板和瀝青縫寬，其餘十二道板合併為四段。
-    const boundaries = detailed ? Array.from({ length: 15 }, (_, j) => j) : [0, 3, 6, 9, 12, 13, 14];
+    const boundaries = detailed ? Array.from({ length: 15 }, (_, j) => j)
+      : far ? [0, 6, 12, 14] : [0, 3, 6, 9, 12, 13, 14];
     const layers = boundaries.length - 1;
-    add(skin(1, detailed ? 28 : 4, (u, v) => frame(s, v, 2 * u - 1)), tar);
+    add(skin(1, detailed ? 28 : far ? 2 : 4, (u, v) => frame(s, v, 2 * u - 1)), tar);
     for (let i = 0; i < layers; i += 1) {
       const top = i === layers - 1;
       const color = top ? paint : i === layers - 2 ? tar : boundaries[i] < 6 ? 0x463024 : 0x8b5131;
@@ -163,7 +164,7 @@ export default function shipyard(type, materials, detailed, docked = false, outf
       p[1] += y;
       return p;
     });
-    rope(line(1, 0, .015), .085, 0x502e21, detailed ? 46 : 16, 7);
+    if (!far) rope(line(1, 0, .015), .085, 0x502e21, detailed ? 46 : 16, 7);
     if (detailed) {
       for (const [t, size, color] of [[.65,.044,tar], [.812,.047,paint], [.87,.023,brass], [.99,.028,brass]]) {
         const rails = line(t, .036, 0);
@@ -197,16 +198,16 @@ export default function shipyard(type, materials, detailed, docked = false, outf
       frame(s, .83, 0), [0, 2.26, s * (long + .073)], [0, 2.63, s * (long - .31)],
       [0, 2.47, s * (long - .63)]];
     if (merchant) stem.splice(5, 0, [0, 2.484, s * (long - .512)]);
-    rope(stem, .135, paint, detailed ? 39 : 15, detailed ? 10 : 6, finish.wale);
+    rope(stem, .135, paint, detailed ? 39 : far ? 5 : 15, detailed ? 10 : far ? 4 : 6, finish.wale);
     if (detailed) {
       rope(stem.map(([, y, z]) => [.119, y, z]), .025, brass, 39);
       rope(stem.map(([, y, z]) => [-.119, y, z]), .025, brass, 39);
       if (merchant) stemCap(s, long, hasStay(s), { add, skin, rope, rod });
       else bead(stem[5], [.152,.16,.159], brass);
     }
-    steeringOar(s, half, long, support(s), detailed, { add, rod, rope, skin, plank });
+    if (!far) steeringOar(s, half, long, support(s), detailed, { add, rod, rope, skin, plank });
   }
-  add(skin(cuts, 2, (u, v) => frame(u * 2 - 1, .758, .956 * (v * 2 - 1))), 0x39251a);
+  add(skin(cuts, far ? 1 : 2, (u, v) => frame(u * 2 - 1, .758, .956 * (v * 2 - 1))), 0x39251a);
   if (detailed) {
     for (let k = -12; k <= 12; k += 1) {
       const z = k * long * .066;
@@ -346,8 +347,8 @@ export default function shipyard(type, materials, detailed, docked = false, outf
       .32 + 1.09 * loose * tension + ripple + pocket + diagonal + fan
         + top * .31 + .017 * sin(49 * PI * u + .19) * loose];
   };
-  const textile = docked ? skin(detailed ? 168 : 36, detailed ? 64 : 8, cloth)
-    : skin(detailed ? 96 : 16, detailed ? 36 : 5, cloth);
+  const textile = docked ? skin(detailed ? 168 : far ? 8 : 36, detailed ? 64 : far ? 4 : 8, cloth)
+    : skin(detailed ? 96 : far ? 5 : 16, detailed ? 36 : far ? 3 : 5, cloth);
   if (docked) {
     const { uv } = textile.attributes;
     // y 在第二格表示收帆，讓陽光深度與彩色通道都略過風壓。
@@ -360,7 +361,7 @@ export default function shipyard(type, materials, detailed, docked = false, outf
   const fabric = new THREE.Mesh(sails, materials.sail);
   fabric.receiveShadow = true;
   fixtures.add(fabric);
-  for (const s of sides) {
+  if (!far) for (const s of sides) {
     const x = (s + 1) / 2;
     const corner = cloth(x, docked ? .5 : 0);
     const knot = frame(-3.1 / long, 1, s);

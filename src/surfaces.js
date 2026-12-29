@@ -112,15 +112,21 @@ export const fragment = `
   float lip = max(0.,1. - edge / roundEdge);
   float bottom = 1.-smoothstep(.06,1.28,vStone.y - vSalt.z + dust*.4 - speck*.28);
   // 每件石材或木件有獨立的截取位置，地面維持連續的紋理。
-  if(surface.x == 0.) p += vSalt.xyx * vec3(.83,.66,.57);
+  #ifdef STREET_PAVING
   if(surface.x > 0. && w.y>.98 && closeUp>.01) p.xz = recess(p.xz,toEye/range,closeUp);
+  #else
+  p += vSalt.xyx * vec3(.83,.66,.57);
+  #endif
   bool flatCut = vStock.z>.9999;
   vec2 cutTex = vStock.xy*finish.x + vSalt.xy;
+  #ifdef STONE_CRAFT
   if (craft == 4.) cutTex *= vec2(1.27,.87);
-  bool course = bonded && flatCut && w.y<.01;
+  #endif
   vec2 uncut = cutTex;
   vec2 bedDX = dFdx(cutTex), bedDY = dFdy(cutTex);
   vec3 albedo;
+  #ifdef BONDED_ASHLAR
+  bool course = bonded && flatCut && w.y<.01;
   if (course) {
     vec3 laid = laidStone(cutTex, abs(bedDX)+abs(bedDY));
     cutTex = laid.xy;
@@ -128,6 +134,9 @@ export const fragment = `
   } else {
     albedo = flatCut ? texture2D(map,cutTex).rgb : projectStone(map,p,w);
   }
+  #else
+  albedo = flatCut ? texture2D(map,cutTex).rgb : projectStone(map,p,w);
+  #endif
   float value = dot(albedo,vec3(.30,.54,.16))*finish.y;
   vec3 stained = mix(vec3(value),albedo*finish.y,.23);
   diffuseColor.rgb *= mix(vec3(1.),clamp(stained,.065,2.24),finish.z);
@@ -144,10 +153,13 @@ export const fragment = `
   float baseDirt = max(bottom,1.-smoothstep(.03,1.9,abs(vStone.y-12.)-.35*salt));
   diffuseColor.rgb *= 1. - (1.-w.y)*baseDirt*(.21 + .34*salt);
   diffuseColor.rgb *= 1. - (.7-dust)*.27*cover;
-  float patina = smoothstep(.53,.97,flow*1.18 + bottom*.095 + dust*.61 + (1.-value)*.22);
+  float patina = 0.;
+  #if defined(METAL_CRAFT) || defined(PORTICO_SILVER)
   if (surface.z>.5) {
+    patina = smoothstep(.53,.97,flow*1.18 + bottom*.095 + dust*.61 + (1.-value)*.22);
     diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.054,.156,.122),patina*.68);
   }
+  #endif
   vec3 orm = vec3(1.,.74,0.);
   if(surface.y>.5) {
     orm = flatCut ? texture2D(cavities,cutTex).rgb : projectStone(cavities,p,w);
@@ -167,6 +179,7 @@ export const fragment = `
     pores = (grain-.4) * proximity;
     chips = clamp(vBreak * (.66 + grain * .75),0.,1.);
     erosion = smoothstep(.24,.77,coarse.r*2.16+grain*.23-.15);
+    #if !defined(METAL_CRAFT) && !defined(PORTICO_SILVER)
     float spall = substrate.x * proximity;
     if (spall>0.) {
       float cavity = (1.-smoothstep(.02,.093,fine.g)) * (.36+.64*erosion);
@@ -175,6 +188,8 @@ export const fragment = `
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.373,.286,.177)*(.67+grain),
         spall*chips*.42*mottled);
     }
+    #endif
+    #if defined(METAL_CRAFT) || defined(PORTICO_SILVER)
     if (substrate.y>0.) {
       float tarnish = smoothstep(.24,.66,2.12*coarse.g - fine.r*.55 + .29*patina);
       float oxidized = smoothstep(.62,1.18,mottled+tarnish*.19+.11*salt);
@@ -185,8 +200,10 @@ export const fragment = `
         patina = max(patina,oxide);
       }
     }
+    #endif
   }
   ${handFinish}
+  #ifdef HIPPODROME_SAND
   if(substrate.z>.5) {
     // 圓跑道的壓實車轍，沿跑道切線拉長，邊沿混入夯土與細礫。
     float radius = length(vStone.xz);
@@ -231,13 +248,17 @@ export const fragment = `
     diffuseColor.rgb *= 1.+.41*(1.-smoothstep(1.,2.,worn));
     diffuseColor.rgb *= mix(vec3(1.),vec3(.61,.70,.57),curb*smoothstep(.13,.27,bed));
   }
+  #endif
+  #ifdef STREET_PAVING
   if(surface.x>0.) {
     float h = texture2D(displacement,p.xz).r;
     float grime = smoothstep(.04,.48,.52-h);
     diffuseColor.rgb *= (.8 + .19*value + .16*salt) * (1.-.48*grime);
     diffuseColor.rgb *= mix(vec3(.82,.81,.78),vec3(1.08,1.,.93),smoothstep(.09,.24,dust));
   }
+  #endif
   ${harborFinish}
+  #ifdef STONE_CRAFT
   if (surface.z<-.5 && w.y>.9 && abs(vStone.y-51.)<.12 && abs(vStone.x)>4.99) {
     vec2 coord = vStone.xz/vec2(1.52,1.04);
     coord.x += .5 * mod(floor(coord.y),2.);
@@ -245,6 +266,7 @@ export const fragment = `
     seam = 1.-smoothstep(.001,.005+fwidth(coord.x)*.4,min(border.x,border.y));
     diffuseColor.rgb *= (1.-seam*.56)*(.81+.21*fract(dot(floor(coord),vec2(.738,.637))));
   }
+  #endif
 `;
 
 export const relief = `
@@ -271,7 +293,11 @@ export const relief = `
   float flank = 1. + chips * proximity;
   vec3 relief = bumpWorld * finish.w + detail*(.18*closeUp*min(1.,finish.w*1.8));
   normal = normalize(mat3(viewMatrix) * (bevelN + relief*flank));
+  #ifdef STREET_PAVING
   float polish = surface.x>0. ? .26*clamp(.67 + (dust-.13)*2. - cover*.37,0.,1.) : 0.;
+  #else
+  float polish = 0.;
+  #endif
   roughnessFactor = clamp(roughnessFactor + nearCraft*finishRoughness + (.98-value)*.133 - wetness*.14
     + (orm.g-.74)*.52 - polish + (salt-.54)*.18 - .14*lip + proximity*(.22*chips+.16*pores+.08*substrate.y*erosion),.11,.99);
   metalnessFactor *= 1.-clamp(patina*.88+wear*.5,0.,.88);
@@ -307,37 +333,40 @@ export const illumination = `
   ${porticoReflection}
   float bounce = inHall*(skylight*.225*(1.-.92*nightLight) + altar*.046);
   reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1.,.76,.46) * bounce;
+  #ifndef HIPPODROME_SAND
   // 內殿高處的側光與金屬屏風的反光。以實際表面法線決定鎏金的明暗。
   if (inHall>.001 && vStone.z < -15.) {
-    vec3 key = normalize(vec3(-6.8,67.6,-28.) - vStone);
-    vec3 facet = inverseTransformDirection(normal,viewMatrix);
     float ring = inHall*(1.-smoothstep(6.2,11.,abs(vStone.x)))
       *(1.-smoothstep(6.,11.,abs(vStone.z+34.)))*smoothstep(50.,55.,vStone.y);
-    vec3 vr = reflect(-normalize(toEye),facet);
-    float gloss = mix(56.,9.,roughnessFactor);
-    float glint = pow(max(0.,dot(vr,key)),gloss);
-    float rim = pow(max(0.,dot(vr,normalize(vec3(.75,.22,-.58)))),gloss*.7);
-    float nl = max(0.,dot(facet,key));
-    vec3 goldTone = material.specularColor;
-    vec3 tint = mix(vec3(1.,.87,.68),vec3(1.,.72,.46),nightLight);
-    ring *= (.39+.62*alcoveAccess);
-    vec3 entrance = normalize(vec3(2.,66.,-22.)-vStone);
-    float facing = max(0.,dot(facet,entrance));
-    float highlight = pow(max(0.,dot(vr,entrance)),18.);
-    float faceLift = smoothstep(57.,64.,vStone.y);
-    vec3 fill = vec3(1.,.85,.72)*ring*(.54+.68*faceLift);
-    reflectedLight.indirectSpecular += fill*goldTone*(.087*facing+.92*highlight);
-    reflectedLight.indirectDiffuse += fill*diffuseColor.rgb*(.023+.113*facing);
-    // 銅盾、馬額和眉弓映出對面一對高燈，金屬磨耗使光斑有不同寬窄。
-    vec3 leftLamp = normalize(vec3(-6.85,62.2,-21.)-vStone);
-    vec3 rightLamp = normalize(vec3(6.85,62.2,-21.)-vStone);
-    float gilded = mix(135.,27.,roughnessFactor);
-    float sparks = pow(max(0.,dot(vr,leftLamp)),gilded)*pendantReach.x
-      + pow(max(0.,dot(vr,rightLamp)),gilded)*pendantReach.z;
-    reflectedLight.indirectSpecular += goldTone*ring*vec3(1.,.88,.67)*sparks*(1.14+1.37*nightLight);
-    reflectedLight.indirectSpecular += goldTone*ring*tint
-      *(.009+.245*nl+3.48*glint+2.18*rim);
-    reflectedLight.indirectDiffuse += diffuseColor.rgb*ring*(.011+.181*nl);
+    if (ring > .001) {
+      vec3 key = normalize(vec3(-6.8,67.6,-28.) - vStone);
+      vec3 facet = inverseTransformDirection(normal,viewMatrix);
+      vec3 vr = reflect(-normalize(toEye),facet);
+      float gloss = mix(56.,9.,roughnessFactor);
+      float glint = pow(max(0.,dot(vr,key)),gloss);
+      float rim = pow(max(0.,dot(vr,normalize(vec3(.75,.22,-.58)))),gloss*.7);
+      float nl = max(0.,dot(facet,key));
+      vec3 goldTone = material.specularColor;
+      vec3 tint = mix(vec3(1.,.87,.68),vec3(1.,.72,.46),nightLight);
+      ring *= (.39+.62*alcoveAccess);
+      vec3 entrance = normalize(vec3(2.,66.,-22.)-vStone);
+      float facing = max(0.,dot(facet,entrance));
+      float highlight = pow(max(0.,dot(vr,entrance)),18.);
+      float faceLift = smoothstep(57.,64.,vStone.y);
+      vec3 fill = vec3(1.,.85,.72)*ring*(.54+.68*faceLift);
+      reflectedLight.indirectSpecular += fill*goldTone*(.087*facing+.92*highlight);
+      reflectedLight.indirectDiffuse += fill*diffuseColor.rgb*(.023+.113*facing);
+      // 銅盾、馬額和眉弓映出對面一對高燈，金屬磨耗使光斑有不同寬窄。
+      vec3 leftLamp = normalize(vec3(-6.85,62.2,-21.)-vStone);
+      vec3 rightLamp = normalize(vec3(6.85,62.2,-21.)-vStone);
+      float gilded = mix(135.,27.,roughnessFactor);
+      float sparks = pow(max(0.,dot(vr,leftLamp)),gilded)*pendantReach.x
+        + pow(max(0.,dot(vr,rightLamp)),gilded)*pendantReach.z;
+      reflectedLight.indirectSpecular += goldTone*ring*vec3(1.,.88,.67)*sparks*(1.14+1.37*nightLight);
+      reflectedLight.indirectSpecular += goldTone*ring*tint
+        *(.009+.245*nl+3.48*glint+2.18*rim);
+      reflectedLight.indirectDiffuse += diffuseColor.rgb*ring*(.011+.181*nl);
+    }
   }
   // 門外的白石台階形成一大片柔光源，照到向內推開的門扇與環扣。
   if (inHall>.01 && vStone.z>1.) {
@@ -353,4 +382,5 @@ export const illumination = `
     vec3 tint = mix(vec3(.034),material.specularColor,metalnessFactor);
     reflectedLight.indirectSpecular += tint*sunlight*incidence*(.19+2.95*glint);
   }
+  #endif
 `;

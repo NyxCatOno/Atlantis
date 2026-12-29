@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Texture } from 'three';
+import { Data3DTexture, DataTexture, Texture } from 'three';
 import { initialQuality, saveQuality, qualityBudget, qualityPercent } from '../src/quality.js';
-import { registerTexture, setTextureBudget } from '../src/textureBudget.js';
+import { registerTexture, releaseStaticPixels, setTextureBudget } from '../src/textureBudget.js';
 
 test('Texture quality starts at Medium, respects overrides and remembers Minimum', () => {
   const values = new Map();
@@ -70,4 +70,26 @@ test('換檔會先釋放舊紋理，再以原始影像重建，兩次往返不�
     if (level === 100) assert.equal(texture.image, source);
   }
   assert.deepEqual([disposed, resized], [6, 4]);
+});
+
+test('只在上傳後釋放指定的靜態像素，保留可換檔來源、尺寸及既有上傳回呼', () => {
+  const bytes = new Uint8Array(32);
+  for (const map of [new DataTexture(bytes, 4, 2), new Data3DTexture(bytes, 2, 2, 2)]) {
+    const { width, height, depth } = map.image;
+    releaseStaticPixels(map);
+    assert.equal(map.image.data, bytes);
+    map.onUpdate(map);
+    assert.equal(map.image.data, null);
+    assert.deepEqual([map.image.width, map.image.height, map.image.depth], [width, height, depth]);
+    assert.equal(map.onUpdate, null);
+  }
+  const source = new DataTexture(bytes, 4, 2);
+  releaseStaticPixels(source);
+  registerTexture(source);
+  source.onUpdate(source);
+  assert.equal(source.image.data, bytes);
+  const handler = () => {};
+  source.onUpdate = handler;
+  releaseStaticPixels(source);
+  assert.equal(source.onUpdate, handler);
 });

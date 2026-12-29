@@ -91,15 +91,20 @@ float skyBlock(vec3 point, vec3 n) {
   if (limit < .001 || roofGrid.z == 0.) return 0.;
   vec2 origin = .5 + (rel + n.xz*.38*roofGrid.z)*vec2(1.,-1.);
   float a = .22 * canopy(origin,point.y,0.,.38);
+  const vec2 dirs[4] = vec2[4](
+    vec2(.9460423,.3240430), vec2(-.3240430,.9460423),
+    vec2(-.9460423,-.3240430), vec2(.3240430,-.9460423)
+  );
   for (int i=0;i<4;i++) {
-    float angle = float(i)*1.5707963 + .33;
-    vec2 dir = vec2(cos(angle),sin(angle));
-    float weight = max(0.,1. + dot(n.xz,dir));
+    vec2 dir = dirs[i];
+    float weight = 1. + dot(n.xz,dir);
+    if (weight <= .001) continue;
     vec2 uv = dir * vec2(1.,-1.) * roofGrid.z;
     a += weight * (.064*canopy(origin + uv*.89,point.y,1.35,.89)
                 + .077*canopy(origin + uv*3.1,point.y,2.3,3.1)
                 + .054*canopy(origin + uv*8.4,point.y,3.8,8.4));
+    if (a >= 1.) break;
   }
-  return clamp(a,0.,1.) * limit;
+  return min(a,1.) * limit;
 }
 `;

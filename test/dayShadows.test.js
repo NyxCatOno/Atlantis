@@ -217,6 +217,21 @@ test('橋塔低空視角會逐幀重畫船影，飛高後改由全城圖接手�
   draw(40);
   assert.equal(passes.at(-1).tile, 3072);
   assert.ok(passes.at(-1).point.distanceTo(first.point) > .001);
+  // 同一批船可因航行進出水面投影區。空場不能保留上一幀的船影。
+  ship.visible = false;
+  shipBatch.frustumCulled = false;
+  const offscreen = new THREE.Matrix4().makeTranslation(0, 0, 2100);
+  for (let i = 0; i < shipBatch.count; i += 1) shipBatch.setMatrixAt(i, offscreen);
+  const before = passes.length;
+  draw(40);
+  assert.equal(passes.length, before);
+  assert.equal(shader.uniforms.harborBlend.value.x, 0);
+  shipBatch.setMatrixAt(3, new THREE.Matrix4().makeTranslation(58, 0, 294));
+  draw(40);
+  assert.equal(passes.at(-1).tile, 3072);
+  assert.equal(shader.uniforms.harborBlend.value.x, 1);
+  assert.equal(shipBatch.count, 4);
+  ship.visible = true;
   water.visible = false;
   draw(40);
   assert.equal(shader.uniforms.harborBlend.value.x, 0);

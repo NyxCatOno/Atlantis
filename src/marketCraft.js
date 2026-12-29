@@ -1,11 +1,13 @@
 import * as THREE from 'three';
-import { seeded } from './builder.js';
+import seeded from './seeded.js';
+import { weatherSlip } from './texturePixels.js';
+import { takeTexture } from './textureBake.js';
 import { burnish, earthenware, seeds, weave } from './marketFinish.js';
 
 const TAU = 2 * Math.PI;
 
 // 手繪陶衣共用一張圖集。圖樣以器身周長和陶輪高度展開，瓶口內壁另行上釉。
-function slip(stock) {
+export function paintSlip() {
   const canvas = document.createElement('canvas');
   canvas.width = 1536;
   canvas.height = 2048;
@@ -123,17 +125,16 @@ function slip(stock) {
     pen.restore();
   });
   const data = pen.getImageData(0, 0, canvas.width, canvas.height);
-  const pixels = data.data;
-  for (let y = 0; y < canvas.height; y += 1) {
-    const streak = rng() * .06 + Math.sin(y * .43) * .018;
-    for (let x = 0; x < canvas.width; x += 1) {
-      const i = 4 * (y * canvas.width + x);
-      const clay = .894 + rng() * .14 + streak + .036 * Math.sin(.031 * x + .08 * y);
-      const grit = rng() > 0.992 ? rng() * 135 - 48 : 0;
-      for (let c = 0; c < 3; c += 1) pixels[i + c] = pixels[i + c] * clay + grit;
-    }
+  return { canvas, data, seed: rng.state() };
+}
+
+function slip(stock) {
+  let canvas = takeTexture('slip');
+  if (!canvas) {
+    const brush = paintSlip();
+    canvas = brush.canvas;
+    canvas.getContext('2d').putImageData(weatherSlip(brush.data, brush.seed), 0, 0);
   }
-  pen.putImageData(data, 0, 0);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 6;
@@ -176,6 +177,21 @@ function pottery(lathe, curved, stock) {
       uv.setY(i, 1 - (row + v) / 4);
       position.setXYZ(i, Math.sin(a) * r, y + uneven * y * 0.71, Math.cos(a) * r);
     }
+    const lowProfile = [
+      [0, 0], [0.148, 0.016], belly[0], belly[2], belly[4], belly[6], belly[8],
+      [0.135, 0.986], [0.092, 1], [0.074, 0.799], [0, 0.5],
+    ];
+    const low = lathe(lowProfile, 18);
+    const lowUv = low.attributes.uv;
+    const lowPos = low.attributes.position;
+    for (let i = 0; i < lowPos.count; i += 1) {
+      const k = i % lowProfile.length;
+      const y = lowPos.getY(i);
+      const v = k > lowProfile.length - 3 ? .171 : 0.961 - y * 0.77;
+      lowUv.setY(i, 1 - (row + v) / 4);
+    }
+    body.userData.distant = low;
+    body.userData.detailDistance = 140;
     return body;
   });
   const handles = profiles.map((belly, row) => {
@@ -188,6 +204,7 @@ function pottery(lathe, curved, stock) {
       const v = row === 1 || row === 3 ? .159 : .297;
       uv.setXY(i, t * .27, 1 - (row + v + uv.getY(i) * .026) / 4);
     }
+    grip.userData.detailDistance = 42;
     return grip;
   });
   return { pots, handles, glaze };
@@ -291,8 +308,8 @@ function produce(kind) {
 }
 
 // 一疊手折織物由四塊曲面構成。前方的迴折留著織邊和捲口。
-function folded() {
-  const geo = new THREE.BoxGeometry(1, 1, 1, 18, 8, 14);
+function folded(low = false) {
+  const geo = low ? new THREE.BoxGeometry(1, 1, 1, 2, 1, 2) : new THREE.BoxGeometry(1, 1, 1, 18, 8, 14);
   const { position, normal, uv } = geo.attributes;
   for (let i = 0; i < position.count; i += 1) {
     const x = position.getX(i);
@@ -315,11 +332,15 @@ function folded() {
     }
   }
   geo.computeVertexNormals();
+  if (!low) {
+    geo.userData.distant = folded(true);
+    geo.userData.detailDistance = 120;
+  }
   return geo;
 }
 
 function flutedDish(lathe, segments = 128) {
-  const profile = [
+  const fullProfile = [
     [0,.009],[.062,.009],[.065,0],[.075,0],[.079,.002],[.081,.009],
     [.079,.014],[.071,.018],[.06,.021],[.057,.026],[.059,.031],
     [.066,.035],[.094,.045],[.122,.058],[.136,.068],[.147,.079],
@@ -328,6 +349,10 @@ function flutedDish(lathe, segments = 128) {
     [.154,.148],[.153,.145],[.151,.131],[.149,.116],[.145,.101],
     [.137,.089],[.125,.079],[.107,.069],[.084,.061],[.068,.057],
     [.047,.054],[.024,.053],[0,.053],
+  ];
+  const profile = segments > 48 ? fullProfile : [
+    [0,.009],[.075,0],[.081,.009],[.057,.026],[.094,.045],[.136,.068],
+    [.159,.109],[.167,.145],[.157,.15],[.145,.101],[.107,.069],[.047,.054],[0,.053],
   ];
   const geo = lathe(profile, segments);
   const { uv, position, normal } = geo.attributes;
@@ -352,15 +377,19 @@ function flutedDish(lathe, segments = 128) {
     normal.setXYZ(i, n.x, n.y, n.z);
     normal.setXYZ(j, n.x, n.y, n.z);
   }
-  if (segments > 48) geo.userData.distant = flutedDish(lathe, 32);
-  geo.userData.footRadius = profile[3][0];
+  if (segments > 48) {
+    geo.userData.distant = flutedDish(lathe, 20);
+    geo.userData.detailDistance = 95;
+  }
+  geo.userData.footRadius = fullProfile[3][0];
   return geo;
 }
 
 export default function craft(lathe, curved, stock) {
-  const basket = lathe([[0, 0], [0.253, 0], [0.293, 0.063], [0.352, 0.25],
+  const basketProfile = [[0, 0], [0.253, 0], [0.293, 0.063], [0.352, 0.25],
     [0.374, 0.454], [0.376, 0.529], [0.349, 0.532], [0.337, 0.468],
-    [0.321, 0.25], [0.23, 0.041], [0, 0.041]], 64);
+    [0.321, 0.25], [0.23, 0.041], [0, 0.041]];
+  const basket = lathe(basketProfile, 64);
   const { position, uv } = basket.attributes;
   basket.userData.footRadius = .253;
   for (let i = 0; i < position.count; i += 1) {
@@ -368,6 +397,12 @@ export default function craft(lathe, curved, stock) {
     uv.setY(i, position.getY(i) * 1.85 + Math.sin(4 * a) * 0.007);
     position.setY(i, position.getY(i) * (1 + 0.016 * Math.cos(3 * a)));
   }
+  const lowBasket = lathe(basketProfile, 16);
+  const lbUv = lowBasket.attributes.uv;
+  const lbPos = lowBasket.attributes.position;
+  for (let i = 0; i < lbPos.count; i += 1) lbUv.setY(i, lbPos.getY(i) * 1.85);
+  basket.userData.distant = lowBasket;
+  basket.userData.detailDistance = 140;
   const food = [0xe7bb78, 0xbb4e29, 0x879447, 0xda8938]
     .map((color, index) => seeds(color, index, stock));
   const grain = food.map((_, i) => produce(i));

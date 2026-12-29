@@ -1,3 +1,4 @@
+import { reprojection } from './temporal.js';
 import { groundLight, shadowField } from './groundLight.js';
 
 // At one third resolution, integrate diffuse returns from visible surfaces.
@@ -14,8 +15,9 @@ uniform float height;
 varying vec2 vUv;
 vec3 viewPoint(vec2 at) {
   float z = texture2D(surfaceDepth,at).r;
-  vec4 p = projectionInv*vec4(at*2.-1.,z*2.-1.,1.);
-  return p.xyz / p.w;
+  float invW = 1. / (projectionInv[2].w*(z*2.-1.) + projectionInv[3].w);
+  return vec3((at*2.-1.)*vec2(projectionInv[0][0],projectionInv[1][1])
+    + vec2(projectionInv[3][0],projectionInv[3][1]), -1.) * invW;
 }
 void main() {
   vec3 p = viewPoint(vUv);
@@ -36,28 +38,32 @@ void main() {
   float phase = seed*6.283185;
   vec2 dir = vec2(cos(phase),sin(phase));
   vec3 light = vec3(0.);
+  float reach2 = reach * reach;
+  float invReach2 = 1. / reach2;
   for (int i=0; i<20; ++i) {
     dir = mat2(-.737369,.67549,-.67549,-.737369)*dir;
-    float radius = (float(i)+.47+.48*seed)/20.;
+    float radius = (float(i)+.47+.48*seed)*.05;
     vec2 at = vUv + limit*dir*radius*(.38+.62*radius);
     float edge = min(min(at.x,at.y),min(1.-at.x,1.-at.y));
     if (edge <= 0.) continue;
     vec3 q = viewPoint(at);
     vec3 delta = q-p;
     float len2 = dot(delta,delta);
-    float facing = dot(normal,delta)*inversesqrt(max(.00001,len2));
-    if (facing <= .048 || len2 > reach*reach) continue;
+    if (len2 > reach2) continue;
+    float invLen = inversesqrt(max(.00001,len2));
+    float facing = dot(normal,delta)*invLen;
+    if (facing <= .048) continue;
     // Estimate the emitter's facing in the plane containing both camera
     // rays. The underside of a lintel must not be lit by its own upper face.
     vec3 inward = viewPoint(at - dir*stepUV*1.65) - q;
     vec3 sourceN = cross(cross(inward,q),inward);
     sourceN *= -inversesqrt(max(1.e-21,dot(sourceN,sourceN)));
-    float emit = max(0.,dot(sourceN,-delta)*inversesqrt(max(.00001,len2)));
-    float weight = (facing-.048)*(.19+.81*emit)*(1.-smoothstep(.018,1.,len2/(reach*reach)));
+    float emit = max(0.,dot(sourceN,-delta)*invLen);
+    float weight = (facing-.048)*(.19+.81*emit)*(1.-smoothstep(.018,1.,len2*invReach2));
     // Reject a point hidden by the nearer edge of a door, pillar or pot.
     float mid = viewPoint((vUv+at)*.5).z;
     float intercept = mid - 2.*p.z*q.z/(p.z+q.z);
-    weight *= 1.-smoothstep(.044,.17,intercept/(.42+sqrt(len2)));
+    weight *= 1.-smoothstep(.044,.17,intercept/(.42+len2*invLen));
     vec3 source = max(texture2D(image,at).rgb,vec3(0.));
     // Limit highlights with one scalar, keeping the hue of a hot oil lamp.
     float peak = max(source.r,max(source.g,source.b));
@@ -70,15 +76,19 @@ void main() {
 
 // The first gather stores *incoming* radiance and distance along the ray.
 // Reflect it once at the source, then integrate over the receiver. Keep both
-// bounces in the current frame so light cannot trail a moving camera.
+// bounces in the current frame before validating the previous irradiance.
 export const interreflection = `
+${reprojection}
+uniform sampler2D priorLight;
+uniform mat4 eyeToWorld;
 uniform sampler2D firstLight;
 uniform sampler2D image;
 uniform mat4 projectionInv;
 uniform float shift;
 varying vec2 vUv;
 vec3 pointOnRay(vec2 uv, float d) {
-  return normalize((projectionInv*vec4(uv*2.-1.,0.,1.)).xyz)*d;
+  return normalize(vec3((uv*2.-1.)*vec2(projectionInv[0][0],projectionInv[1][1])
+    + vec2(projectionInv[3][0],projectionInv[3][1]), -1.))*d;
 }
 void main() {
   ivec2 here = ivec2(gl_FragCoord.xy);
@@ -131,6 +141,26 @@ void main() {
     sum += incoming.rgb*pigment*weight;
   }
   gl_FragColor.rgb += sum*(fade/12.);
+  // 用同距離的鄰域限制上一幀的間接光。留住本幀的小尺度二次反射。
+  vec2 at;
+  if (reuseFrame && (eyeToWorld*vec4(p,1.)).y > 1.2 && oldSurface(p,vUv,at)) {
+    vec3 history = textureLod(priorLight,at,0.).rgb;
+    vec3 lo = first.rgb;
+    vec3 hi = first.rgb;
+    for (int j=-1; j<=1; ++j) {
+      for (int i=-1; i<=1; ++i) {
+        ivec2 cell = clamp(here+ivec2(i,j),ivec2(0),ivec2(size)-1);
+        vec4 incoming = texelFetch(firstLight,cell,0);
+        if (abs(incoming.a-first.a) < .02*first.a) {
+          lo = min(lo,incoming.rgb);
+          hi = max(hi,incoming.rgb);
+        }
+      }
+    }
+    vec3 delta = clamp(history-gl_FragColor.rgb,lo-first.rgb,hi-first.rgb);
+    float trust = 1.-smoothstep(.016,.09,length(history-gl_FragColor.rgb));
+    gl_FragColor.rgb += .68*trust*delta;
+  }
 }
 `;
 

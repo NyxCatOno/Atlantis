@@ -20,6 +20,13 @@ import { surfaceGrid } from '../src/tide.js';
       if (i % side) assert.ok(position.getX(i) > position.getX(i - 1));
       if (i >= side) assert.ok(position.getY(i) > position.getY(i - side));
     }
+    for (const attr of [grid.index, position, normal]) {
+      const { count } = attr;
+      attr.onUploadCallback();
+      assert.equal(attr.array, null);
+      assert.equal(attr.count, count);
+    }
+    assert.ok(grid.boundingBox && grid.boundingSphere);
     grid.dispose();
   });
 });

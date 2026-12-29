@@ -1,3 +1,4 @@
+import { releaseStaticPixels } from './textureBudget.js';
 import { meniscus } from './meniscus.js';
 import { skyCoordinates } from './skyField.js';
 import * as THREE from 'three';
@@ -25,6 +26,15 @@ export function surfaceGrid(mobile) {
   grid.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3));
   grid.setIndex(faces);
   grid.computeVertexNormals();
+  // 這張規則網格只由頂點著色器變形，與碰撞、海床高度、飛沫資料各自獨立。
+  grid.computeBoundingSphere();
+  grid.computeBoundingBox();
+  function uploaded() {
+    this.array = null;
+  }
+  grid.attributes.position.onUpload(uploaded);
+  grid.attributes.normal.onUpload(uploaded);
+  grid.index.onUpload(uploaded);
   return grid;
 }
 
@@ -144,6 +154,7 @@ export function seaEdge(terrain) {
   const edge = new THREE.DataTexture(pixels, size, 1 + coastRows, THREE.RGFormat);
   edge.magFilter = THREE.LinearFilter;
   edge.minFilter = THREE.LinearFilter;
+  releaseStaticPixels(edge);
   edge.needsUpdate = true;
   return edge;
 }

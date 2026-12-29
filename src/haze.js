@@ -25,11 +25,18 @@ uniform float night;
 uniform float shift;
 varying vec2 vUv;
 void main() {
-  float sceneZ = texture2D(surfaceDepth,vUv).r;
-  vec4 vp = projectionInv * vec4(vUv*2.-1.,sceneZ*2.-1.,1.);
-  vec3 ray = (mat3(viewToWorld)*vp.xyz)/vp.w;
   vec3 eye = viewToWorld[3].xyz;
-  float lengthToSurface = length(ray);
+  bool sacred = abs(eye.z+21.)<57. && abs(eye.x)<33. && eye.y>49. && eye.y<71.;
+  float sceneZ = texture2D(surfaceDepth,vUv).r;
+  float invW = 1. / (projectionInv[2].w*(sceneZ*2.-1.) + projectionInv[3].w);
+  vec3 viewRay = vec3((vUv*2.-1.)*vec2(projectionInv[0][0],projectionInv[1][1])
+    + vec2(projectionInv[3][0],projectionInv[3][1]), -1.) * invW;
+  float lengthToSurface = length(viewRay);
+  if (sunlight<=.001 && !sacred) {
+    gl_FragColor = vec4(0., min(lengthToSurface,200.),0.,0.);
+    return;
+  }
+  vec3 ray = mat3(viewToWorld)*viewRay;
   float span = min(118.,lengthToSurface);
   vec3 dir = ray/lengthToSurface;
   float scatterAngle = clamp(dot(dir,sunDir),0.,1.);
@@ -40,11 +47,6 @@ void main() {
   float sum = 0.;
   float lamps = 0.;
   float entrance = 0.;
-  bool sacred = abs(eye.z+21.)<57. && abs(eye.x)<33. && eye.y>49. && eye.y<71.;
-  if (sunlight<=.001 && !sacred) {
-    gl_FragColor = vec4(0., min(lengthToSurface,200.),0.,0.);
-    return;
-  }
   float transmission = textureLod(skyLightField,skyUV(sunDir),1.8).a;
   float beam = mix(.38,1.,transmission);
   for(int i=0;i<24;i++) {
@@ -89,31 +91,36 @@ uniform vec2 texel;
 uniform mat4 projectionInv;
 uniform float density;
 uniform float airMix;
+uniform float hasBeams;
 uniform mat4 viewToWorld;
 uniform sampler2D skyLightField;
 ${skyCoordinates}
 varying vec2 vUv;
 ${detail}
 void main() {
-  vec3 base = texture2D(image,vUv).rgb;
+  vec3 orig = texture2D(image,vUv).rgb;
   float z = texture2D(surfaceDepth,vUv).r;
-  vec4 position = projectionInv * vec4(vUv*2.-1.,z*2.-1.,1.);
-  float dist = min(200.,length(position.xyz/position.w));
-  base = localLight(position.xyz/position.w,dist,base);
+  float invW = 1. / (projectionInv[2].w*(z*2.-1.) + projectionInv[3].w);
+  vec3 viewPos = vec3((vUv*2.-1.)*vec2(projectionInv[0][0],projectionInv[1][1])
+    + vec2(projectionInv[3][0],projectionInv[3][1]), -1.) * invW;
+  float dist = min(200.,length(viewPos));
+  vec3 base = localLight(viewPos,dist,orig);
   float light = 0.;
   float w = .0001;
   vec2 sacred = vec2(0.);
-  for(int j=0;j<4;j++){
-    vec2 offset = (vec2(j%2,j/2)-.5)*texel;
-    vec4 layer = texture2D(mist,vUv+offset);
-    float weight = 1./(1. + abs(dist-layer.g)*.65);
-    light += layer.r*weight;
-    w += weight;
-    sacred += layer.ba*weight;
+  if (hasBeams > .5) {
+    for(int j=0;j<4;j++){
+      vec2 offset = (vec2(j%2,j/2)-.5)*texel;
+      vec4 layer = texture2D(mist,vUv+offset);
+      float weight = 1./(1. + abs(dist-layer.g)*.65);
+      light += layer.r*weight;
+      w += weight;
+      sacred += layer.ba*weight;
+    }
   }
   ${resolve}
   float integral = min(light/w,dist*2.);
-  vec3 dir = mat3(viewToWorld)*normalize(position.xyz);
+  vec3 dir = mat3(viewToWorld)*normalize(viewPos);
   float longPath = smoothstep(7.,93.,dist);
   // Cool skylight in shade, warm forward scatter in rising or setting sun.
   // The sky itself already contains the long atmospheric path.
@@ -127,7 +134,7 @@ void main() {
   sacred /= w;
   color = mix(color, vec3(.79,.74,.66), min(.106,sacred.x*.00255));
   color += vec3(.189,.071,.012)*sacred.y;
-  gl_FragColor = vec4(mix(texture2D(image,vUv).rgb,color,airMix),1.);
+  gl_FragColor = vec4(mix(orig,color,airMix),1.);
 }
 `;
 
@@ -164,6 +171,7 @@ export default class Haze extends Pass {
       vertexShader, fragmentShader: interreflection,
       uniforms: {
         projectionInv: shared.projectionInv, shift, image, firstLight: { value: this.gi.texture },
+        eyeToWorld: shared.viewToWorld, priorLight: { value: null },
       },
       depthWrite: false, depthTest: false,
     }));
@@ -190,12 +198,19 @@ export default class Haze extends Pass {
         texel: { value: new THREE.Vector2() },
         density: { value: 0 },
         airMix: { value: 1 },
+        hasBeams: { value: 1 },
       },
       depthWrite: false, depthTest: false,
     }));
   }
 
+  setHistory(uniforms) {
+    Object.assign(this.indirect.material.uniforms, uniforms);
+  }
+
   setSize(width, height) {
+    this.priorLight?.dispose();
+    this.priorLight = null;
     const x = Math.ceil(width / 3);
     const y = Math.ceil(height / 3);
     this.layer.setSize(x, y);
@@ -210,16 +225,28 @@ export default class Haze extends Pass {
     rays.sunDepth.value = this.sun.shadow.map?.texture || null;
     rays.sunlight.value = rays.sunDepth.value ? this.lightStrength : 0;
     rays.shift.value = (rays.shift.value + .618034) % 1;
+    const eye = this.eye.position;
+    const sacred = Math.abs(eye.z + 21) < 57 && Math.abs(eye.x) < 33 && eye.y > 49 && eye.y < 71;
+    const needBeams = rays.sunlight.value > .001 || sacred;
     renderer.setRenderTarget(this.layer);
     this.beams.render(renderer);
-    this.bounce.material.uniforms.height.value = this.eye.position.y;
+    this.bounce.material.uniforms.height.value = eye.y;
     this.bounce.material.uniforms.image.value = input.texture;
     renderer.setRenderTarget(this.gi);
     this.bounce.render(renderer);
     const mix = this.mix.material.uniforms;
+    mix.hasBeams.value = Number(needBeams);
     // Above the rooftops the gather has already faded out at this distance.
     mix.irradiance.value = this.gi.texture;
     if (this.eye.position.y < 114) {
+      const indirect = this.indirect.material.uniforms;
+      indirect.priorLight.value = null;
+      if (indirect.reuseFrame?.value) {
+        const last = this.returnLight;
+        this.returnLight = this.priorLight ?? last.clone();
+        this.priorLight = last;
+        indirect.priorLight.value = last.texture;
+      }
       renderer.setRenderTarget(this.returnLight);
       this.indirect.render(renderer);
       mix.irradiance.value = this.returnLight.texture;

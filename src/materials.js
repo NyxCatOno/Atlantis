@@ -1,4 +1,6 @@
 import { registerTexture } from './textureBudget.js';
+import loadKtxMaps from './ktxMaps.js';
+import approved from './ktxManifest.js';
 import { craft } from './workshop.js';
 import { resetRelief, streetWear } from './streetWear.js';
 import { votiveFunctions, votiveLighting } from './votiveLights.js';
@@ -66,8 +68,9 @@ export const palette = {
   foundation: [0x7c6854, 'block', 6.8, .96, 1],
 };
 
-export async function loadMaterials(cover, progress) {
+export async function loadMaterials(cover, progress, renderer) {
   const loader = new THREE.TextureLoader();
+  const compressed = loadKtxMaps(renderer);
   const textures = {};
   const total = Object.values(stoneSets).reduce((count, entry) => count + entry.length, 2);
   const portico = loader.loadAsync('./light/portico.png').then((map) => {
@@ -85,11 +88,14 @@ export async function loadMaterials(cover, progress) {
   });
   await Promise.all([portico, workshop, ...Object.entries(stoneSets).map(async ([key, [id, , ...aux]]) => {
     const get = async (type) => {
-      const tex = await loader.loadAsync(`./textures/${id}_${type}.jpg`);
+      const name = `${id}_${type}`;
+      // 原圖及資料圖集與 KTX2 平行載入。無支援或個別轉碼失敗時再取該張原圖。
+      const native = approved.includes(name) && (await compressed).get(name);
+      const tex = native || await loader.loadAsync(`./textures/${name}.jpg`);
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
       tex.anisotropy = type === 'diff' ? 4 : type === 'nor_gl' ? 2 : 1;
-      if (type === 'diff') tex.colorSpace = THREE.SRGBColorSpace;
+      tex.colorSpace = type === 'diff' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       progress(total);
       return registerTexture(tex);
     };
@@ -103,7 +109,15 @@ export async function loadMaterials(cover, progress) {
     const wear = { paint: .26, teal: .31, red: .26, plaster: .33, wood: .11, roof: .19 };
     const m = new THREE.MeshStandardMaterial({ color, map, normalMap, roughness, metalness });
     m.name = name;
+    m.userData.zPrepass = true;
     if (height) m.defines.STREET_PAVING = 1;
+    else if (name === 'sand') m.defines.HIPPODROME_SAND = 1;
+    else if (name === 'argent') m.defines.PORTICO_SILVER = 1;
+    else if (craft[name] === 5 || craft[name] === 6) m.defines.METAL_CRAFT = 1;
+    else {
+      m.defines.STONE_CRAFT = 1;
+      if (name === 'ashlar') m.defines.BONDED_ASHLAR = 1;
+    }
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, cover);
       shader.uniforms.stoneGrain = { value: m.userData.harbor || textures.dressed[1] };
@@ -141,6 +155,7 @@ export async function loadMaterials(cover, progress) {
     mats[name] = m;
   });
   mats.shadow = new THREE.MeshStandardMaterial({ color: 0x19130f, roughness: 1 });
+  mats.shadow.userData.zPrepass = true;
   mats.pool = springWater(cover);
   return mats;
 }

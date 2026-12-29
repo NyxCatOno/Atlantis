@@ -135,7 +135,7 @@ function tuft(seed) {
   return shape;
 }
 
-function scatter(m, k, geometry, eye, add) {
+function scatter(m, k, geometry, eye, add, planes, pt) {
   const { type, userData } = geometry;
   const cx = m[k + 12];
   const cz = m[k + 14];
@@ -146,7 +146,14 @@ function scatter(m, k, geometry, eye, add) {
   const dz = Math.hypot(m[k + 8], m[k + 10]);
   const w = pot ? dx * (circle ? .89 : 1) : dx / 2;
   const d = pot ? w : dz / 2;
-  if ((cx - eye.x) ** 2 + (cz - eye.z) ** 2 + (y - eye.y) ** 2 > (33 + w + d) ** 2) return;
+  const radius = w + d;
+  if ((cx - eye.x) ** 2 + (cz - eye.z) ** 2 + (y - eye.y) ** 2 > (33 + radius) ** 2) return;
+  if (planes) {
+    pt.set(cx, y, cz);
+    const guard = -(radius + 5);
+    if (planes[0].distanceToPoint(pt) < guard || planes[1].distanceToPoint(pt) < guard
+      || planes[4].distanceToPoint(pt) < guard) return;
+  }
   const rng = seeded(Math.round(cx * 13077 + cz * 57491));
   const count = Math.ceil(4 * w * d * 5.3);
   for (let i = 0; i < count; i += 1) {
@@ -168,6 +175,12 @@ function scatter(m, k, geometry, eye, add) {
     const range = 15 + 17 * rng();
     const dist = (eye.x - x) ** 2 + (eye.y - y) ** 2 + (eye.z - z) ** 2;
     if (dist >= range * range) continue;
+    if (planes && dist > 25) {
+      pt.set(x, y, z);
+      if (planes[0].distanceToPoint(pt) < -1.2 || planes[1].distanceToPoint(pt) < -1.2
+        || planes[2].distanceToPoint(pt) < -1.2 || planes[3].distanceToPoint(pt) < -1.2
+        || planes[4].distanceToPoint(pt) < -1.2) continue;
+    }
     const fade = 1 - smoothstep(dist, range * range * .56, range * range);
     add(i % 2, x, y, z, yaw, width, high * fade, shade, moisture);
   }
@@ -205,18 +218,38 @@ export default function groundCover(b) {
     mesh.count += 1;
   };
   const last = new THREE.Vector3(0, -500, 0);
+  const facing = new THREE.Vector3();
+  const prevFacing = new THREE.Vector3(0, 0, -1);
+  const frustum = new THREE.Frustum();
+  const projView = new THREE.Matrix4();
+  const pt = new THREE.Vector3();
+  let lastSealed = false;
   let beds;
-  return ({ position }) => {
-    if (last.distanceToSquared(position) < .27) return;
+  return (camera) => {
+    const { position } = camera;
+    const hasCamera = Boolean(camera.projectionMatrix && camera.matrixWorldInverse);
+    const sealed = Boolean(camera.userData?.templeSealed);
+    if (hasCamera) camera.getWorldDirection(facing);
+    if (last.distanceToSquared(position) < .27 && sealed === lastSealed
+      && (!hasCamera || prevFacing.dot(facing) > .99)) return;
     last.copy(position);
-    root.visible = position.y > 0 && position.y < 84;
+    lastSealed = sealed;
+    if (hasCamera) prevFacing.copy(facing);
+    root.visible = !sealed && position.y > 0 && position.y < 84;
     if (!root.visible) return;
+    let planes = null;
+    if (hasCamera) {
+      camera.updateMatrixWorld();
+      projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(projView);
+      planes = frustum.planes;
+    }
     if (!beds) beds = b.batches.filter((mesh) => mesh.material === b.mats.grass);
     draws.forEach((mesh) => { mesh.count = 0; });
     for (const bed of beds) {
       if (!bed.visible) continue;
       for (let i = 0; i < bed.count; i += 1) {
-        scatter(bed.instanceMatrix.array, i * 16, bed.geometry, position, add);
+        scatter(bed.instanceMatrix.array, i * 16, bed.geometry, position, add, planes, pt);
       }
     }
     for (const mesh of draws) {

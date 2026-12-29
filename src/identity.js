@@ -128,6 +128,7 @@ export const silhouette = `
 
 export function characterMaterial(source, person) {
   const mat = source.clone();
+  mat.userData.zPrepass = false;
   mat.onBeforeCompile = (shader, renderer) => {
     source.onBeforeCompile(shader, renderer);
     const attributes = {

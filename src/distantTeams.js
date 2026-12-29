@@ -246,8 +246,17 @@ export default function distantTeams(root, roadCount, raceCount, direction) {
     groups.forEach(({ mesh, extra, dyes }) => {
       mesh.visible = mesh.count > 0;
       if (!mesh.visible) return;
+      const n = mesh.count;
+      extra.clearUpdateRanges();
+      extra.addUpdateRange(0, n * extra.itemSize);
       extra.needsUpdate = true;
-      if (dyes) dyes.needsUpdate = true;
+      if (dyes) {
+        dyes.clearUpdateRanges();
+        dyes.addUpdateRange(0, n * dyes.itemSize);
+        dyes.needsUpdate = true;
+      }
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, n * 16);
       mesh.instanceMatrix.needsUpdate = true;
     });
   }

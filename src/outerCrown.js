@@ -1,131 +1,31 @@
+import { releaseStaticPixels } from './textureBudget.js';
 import * as THREE from 'three';
 import { airPerspective } from './countryside.js';
 import { ridgeLight } from './ridgeLight.js';
 import { leafIrradiance } from './botany.js';
 import { treeBlend, stipple, trunks, leafMap } from './outerBranches.js';
+import { foliageAtlas } from './texturePixels.js';
+import { takeTexture } from './textureBake.js';
 
-// 用實際枝葉網格從四個方位及上方烘焙，輸出樹冠法線、葉片受光與覆蓋率。
-// 相鄰方向可以混合，旋轉視角時，露出的枝條跟隨樹木本身的朝向。
-function foliageAtlas() {
-  const side = 128;
-  const width = side * 8;
-  const image = new Uint8Array(width * side * 5 * 4);
-  const zBuffer = new Float32Array(side * side);
-  const { width: n, data: leaf } = leafMap.image;
-  // Estimate how much of the sky around each visible leaf is blocked by
-  // neighbouring branches. Keep these short- and long-range gradients in
-  // the atlas itself so distant hills need no additional sampler or draw.
-  function shelter(base, overhead, narrow) {
-    const reach = overhead ? 13 : 6;
-    const lift = narrow && !overhead ? 2 : 1;
-    for (let y = 1; y < side - 1; y += 1) {
-      for (let x = 1; x < side - 1; x += 1) {
-        const q = (base + y * width + x) * 4;
-        if (image[q + 2] <= 12) continue;
-        const k = y * side + x;
-        const depth = zBuffer[k];
-        let occlusion = 0;
-        let dx = 0;
-        let dy = 0;
-        for (let step = 3; step <= 9; step += 6) {
-          const scale = reach * (step === 3 ? 1 : .51);
-          const left = x < step ? 0 : THREE.MathUtils.clamp((zBuffer[k - step] - depth) * scale, 0, 1);
-          const right = x + step >= side ? 0 : THREE.MathUtils.clamp((zBuffer[k + step] - depth) * scale, 0, 1);
-          const row = step * side;
-          const down = y < step ? 0 : THREE.MathUtils.clamp((zBuffer[k - row] - depth) * scale / lift, 0, 1);
-          const up = y + step >= side ? 0 : THREE.MathUtils.clamp((zBuffer[k + row] - depth) * scale / lift, 0, 1);
-          dx += left - right;
-          dy += down - up;
-          occlusion += left + right + down + up;
-        }
-        image[q] = THREE.MathUtils.clamp(image[q] + dx * 21, 2, 253);
-        image[q + 1] = THREE.MathUtils.clamp(image[q + 1] + dy * 21, 2, 253);
-        image[q + 2] = THREE.MathUtils.clamp(image[q + 2] * (1.13 - .079 * occlusion), 42, 255);
-      }
-    }
-  }
+// 樹枝和葉片還要供中距離樹冠使用，僅複製必要的輸入，不能移交原始緩衝區。
+export function crownInputs() {
+  const trees = trunks.map(({ attributes, index }) => ({
+    posArr: attributes.position.array,
+    normArr: attributes.normal.array,
+    lightArr: attributes.light.array,
+    uvArr: attributes.uv.array,
+    faces: index.array,
+  }));
+  return { trees, leaves: leafMap.image };
+}
 
-  function project(geometry, kind, view) {
-    const { position, normal, light, uv } = geometry.attributes;
-    const { array: faces } = geometry.index;
-    const overhead = view === 4;
-    const angle = view * Math.PI / 2;
-    const c = Math.cos(angle);
-    const s = Math.sin(angle);
-    const narrow = kind >= 5;
-    const base = kind * side + view * width * side;
-    zBuffer.fill(-Infinity);
-    const vertex = (i) => {
-      const x = position.getX(i);
-      const y = position.getY(i);
-      const z = position.getZ(i);
-      const nx = normal.getX(i);
-      const ny = normal.getY(i) * (narrow ? .15 : .44);
-      const nz = normal.getZ(i);
-      const len = 1 / Math.hypot(nx, ny, nz);
-      return {
-        u: uv.getX(i), v: uv.getY(i),
-        x: (x * c - z * s + 1) * side / 2,
-        y: (overhead ? .5 - z * .5 : y) * side,
-        depth: overhead ? y : x * s + z * c,
-        nx: (nx * c - nz * s) * len,
-        ny: (overhead ? -nz : ny) * len,
-        light: light.getX(i),
-      };
-    };
-    const vertices = Array.from({ length: position.count }, (_, i) => vertex(i));
-    for (let k = 0; k < faces.length; k += 3) {
-      const a = vertices[faces[k]];
-      const b = vertices[faces[k + 1]];
-      const d = vertices[faces[k + 2]];
-      const ex = b.x - a.x;
-      const ey = b.y - a.y;
-      const fx = d.x - a.x;
-      const fy = d.y - a.y;
-      const area = ex * fy - ey * fx;
-      if (Math.abs(area) < .01) continue;
-      const x0 = Math.max(1, Math.floor(Math.min(a.x, b.x, d.x)));
-      const x1 = Math.min(side - 2, Math.ceil(Math.max(a.x, b.x, d.x)));
-      const y0 = Math.max(1, Math.floor(Math.min(a.y, b.y, d.y)));
-      const y1 = Math.min(side - 2, Math.ceil(Math.max(a.y, b.y, d.y)));
-      for (let j = y0; j <= y1; j += 1) {
-        const y = j + .5 - a.y;
-        for (let i = x0; i <= x1; i += 1) {
-          const x = i + .5 - a.x;
-          const u = (x * fy - y * fx) / area;
-          const v = (ex * y - ey * x) / area;
-          const w = 1 - u - v;
-          if (u < 0 || v < 0 || w < 0) continue;
-          const z = a.depth * w + b.depth * u + d.depth * v;
-          const k0 = j * side + i;
-          if (z <= zBuffer[k0]) continue;
-          const px = Math.floor((w * a.u + u * b.u + v * d.u) * n);
-          const py = Math.floor((w * a.v + u * b.v + v * d.v) * n);
-          const r = 4 * (py * n + px);
-          const wood = a.light < 0;
-          if (!wood && !leaf[r + 3]) continue;
-          zBuffer[k0] = z;
-          const q = (base + j * width + i) * 4;
-          const occ = overhead ? .54 + z * .61 : .713 + .313 * z + .071 * (j / side);
-          const nx = a.nx * w + b.nx * u + d.nx * v;
-          const ny = a.ny * w + b.ny * u + d.ny * v;
-          image[q] = THREE.MathUtils.clamp(128 + nx * 105 + (leaf[r] - 128) * .36, 2, 253);
-          image[q + 1] = THREE.MathUtils.clamp(128 + ny * 105 + (leaf[r + 1] - 128) * .36, 2, 253);
-          const lightAtLeaf = a.light * w + b.light * u + d.light * v;
-          image[q + 2] = wood ? 12 : THREE.MathUtils.clamp(leaf[r + 2] * occ * lightAtLeaf, 43, 255);
-          image[q + 3] = 255;
-        }
-      }
-    }
-    shelter(base, overhead, narrow);
-  }
-  trunks.forEach((geometry, kind) => {
-    for (let j = 0; j < 5; j += 1) project(geometry, kind, j);
-  });
-  const map = new THREE.DataTexture(image, width, 5 * side);
+function crownTexture() {
+  const { data, width, height } = takeTexture('foliage') ?? foliageAtlas(crownInputs());
+  const map = new THREE.DataTexture(data, width, height);
   map.magFilter = THREE.LinearFilter;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.generateMipmaps = true;
+  releaseStaticPixels(map);
   map.needsUpdate = true;
   return map;
 }
@@ -194,7 +94,7 @@ function project(shader, shadow = false) {
 }
 
 export default function canopy(streets) {
-  const map = foliageAtlas();
+  const map = crownTexture();
   const material = new THREE.MeshLambertMaterial({ map, alphaTest: .385 });
   const depth = new THREE.MeshDepthMaterial({ map, alphaTest: .42, depthPacking: THREE.RGBADepthPacking });
   depth.onBeforeCompile = (shader) => {

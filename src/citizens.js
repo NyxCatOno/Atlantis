@@ -10,7 +10,7 @@ import footfall from './footfall.js';
 import { plant } from './footContact.js';
 import { dissolve } from './activity.js';
 
-const limit = 158;
+const limit = 112;
 let wardrobe;
 
 // Three.js 即使在群組隱藏時，仍會遞迴更新每一根骨骼的世界矩陣。
@@ -64,7 +64,7 @@ export async function citizens(scene, actors, walk) {
     group.visible = crowd.near.length > 0;
     let visible = 0;
     const perspective = THREE.MathUtils.clamp(54 / camera.fov, 0.81, 2.6);
-    const near = (16.6 * perspective) ** 2;
+    const near = (11.8 * perspective) ** 2;
     for (const actor of crowd.near) {
       const { x, y, z } = actor.position;
       const d = actor.distance;

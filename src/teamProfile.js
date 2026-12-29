@@ -145,6 +145,7 @@ export function transition(group) {
     const { material } = object;
     if (!copies.has(material)) {
       const copy = material.clone();
+      copy.userData.zPrepass = false;
       copy.customProgramCacheKey = () => material.customProgramCacheKey() + '-team';
       copy.onBeforeCompile = (shader, renderer) => {
         material.onBeforeCompile(shader, renderer);

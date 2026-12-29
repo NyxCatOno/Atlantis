@@ -1,3 +1,4 @@
+import { releaseStaticPixels } from './textureBudget.js';
 import { ashlarCourses, sillWash } from './ashlar.js';
 import { exposure, limework } from './limework.js';
 import * as THREE from 'three';
@@ -6,17 +7,22 @@ import { interior } from './windowInterior.js';
 
 // 里坊各棟落地的位置在地圖上累加遮蔽，保留開闊的街巷、柱廊前庭與樹下草地。
 // 紅色為屋腳接觸陰影，綠色低值標示農圃、高值為樹蔭，藍色為較寬的環境光衰減。
-export function groundPlan() {
+export function groundPlan(saved) {
   const n = 2048;
-  const image = new Uint8Array(n * n * 4).fill(255);
-  for (let i = 1; i < image.length; i += 2) image[i] = 0;
-  const tex = new THREE.DataTexture(image, n, n);
+  const pixels = saved ?? new Uint8Array(n * n * 4).fill(255);
+  if (!saved) {
+    for (let i = 1; i < pixels.length; i += 2) pixels[i] = 0;
+  }
+  const tex = new THREE.DataTexture(pixels, n, n);
   tex.generateMipmaps = true;
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
+  releaseStaticPixels(tex);
   tex.needsUpdate = true;
+  if (saved) return { tex, mark() {}, height() {}, field() {} };
   const scale = n / 12800;
   const mark = (x, z, size, green = false, crop = false) => {
+    const { data: image } = tex.image;
     const u = .5 * n + scale * x;
     const v = .5 * n + scale * z;
     const r = .74 + scale * size;
@@ -41,6 +47,7 @@ export function groundPlan() {
   };
   // 留下屋頂相對地面的高度，在即時陰影範圍之外，仍能依日照方向推算街道上的投影。
   function height(x, z, w, d, yaw, h) {
+    const { data: image } = tex.image;
     const x0 = .5 * n + x * scale;
     const z0 = .5 * n + z * scale;
     const c = Math.cos(yaw);

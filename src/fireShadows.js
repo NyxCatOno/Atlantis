@@ -95,6 +95,7 @@ export default function fireShadows(renderer, scene, batches, lamps, mobile) {
   const slots = Array.from({ length: limit }, () => ({}));
   const lights = Array.from({ length: capacity }, () => new THREE.Vector4(0, 0, 0, 0));
   const drift = lights.map(() => new THREE.Vector3());
+  const actorTop = new Float32Array(capacity);
   const cameras = fireCameras();
   const w = size * 6;
   const h = size * limit * 2;
@@ -126,6 +127,7 @@ export default function fireShadows(renderer, scene, batches, lamps, mobile) {
     flameLayout: { value: new THREE.Vector2(1 / size, .5 / limit) },
     flameSources: { value: lights },
     flameDrift: { value: drift },
+    flameActorTop: { value: actorTop },
     activeFires: { value: 0 },
   };
 
@@ -190,10 +192,17 @@ export default function fireShadows(renderer, scene, batches, lamps, mobile) {
           slots[i].point = point;
         }
         const moving = actors.filter((mesh) => silhouettes.get(mesh).distanceToPoint(point) < far);
+        let maxY = -1e4;
         if (moving.length) {
+          for (let m = 0; m < moving.length; m += 1) {
+            const s = silhouettes.get(moving[m]);
+            const top = s.center.y + s.radius;
+            if (top > maxY) maxY = top;
+          }
           flameDrift(emitters.get(point), seconds, drift[i]);
           drawRow(i + limit, movingOrigin.addVectors(point, drift[i]), moving);
         }
+        actorTop[i] = maxY;
         lights[i].set(point.x, point.y, point.z, moving.length ? gain : -gain);
       }
       uniforms.flameAtlas.value = depth;
@@ -214,6 +223,7 @@ export const fireVisibility = `
   uniform highp sampler2DShadow flameAtlas;
   uniform vec4 flameSources[${capacity}];
   uniform vec3 flameDrift[${capacity}];
+  uniform float flameActorTop[${capacity}];
   uniform int activeFires;
   uniform vec2 flameLayout;
   float lampRange(float d) {
@@ -238,19 +248,14 @@ export const fireVisibility = `
     vec2 grid = vec2(1./6.,flameLayout.y);
     vec2 uv = (vec2(face,0.)+.5+span*(${focal}*.5/d))*grid + vec2(0.,row);
     float compare = lampRange(d-.006-d*.0014);
-    // 在光線中途再檢查遮擋。貼地處維持清楚的輪廓，拉長的遠端影子逐漸擴散。
-    float gap = 1. - texture(flameAtlas,vec3(uv,lampRange(.77*d)));
-    float spread = min(.03,.94*flameLayout.x + (.003+.011*gap)*smoothstep(.55,4.1,d));
+    // 搭配硬體 2×2 雙線性深度比較，5 次旋轉樣本即可重現柔和半影並減半紋理頻寬。
+    float spread = min(.026,.94*flameLayout.x + .0085*smoothstep(.55,4.1,d));
     vec2 width = grid*spread;
-    vec2 a1 = width*vec2(.96,.28);
-    vec2 a2 = width*vec2(-.28,.96);
-    vec2 b1 = width*vec2(.35,.61);
-    vec2 b2 = width*vec2(-.61,.35);
-    return .16*texture(flameAtlas,vec3(uv,compare))
-      + .085*(texture(flameAtlas,vec3(uv+a1,compare))+texture(flameAtlas,vec3(uv-a1,compare))
-        + texture(flameAtlas,vec3(uv+a2,compare))+texture(flameAtlas,vec3(uv-a2,compare)))
-      + .125*(texture(flameAtlas,vec3(uv+b1,compare))+texture(flameAtlas,vec3(uv-b1,compare))
-        + texture(flameAtlas,vec3(uv+b2,compare))+texture(flameAtlas,vec3(uv-b2,compare)));
+    vec2 a1 = width*vec2(.84,.36);
+    vec2 a2 = width*vec2(-.36,.84);
+    return .28*texture(flameAtlas,vec3(uv,compare))
+      + .18*(texture(flameAtlas,vec3(uv+a1,compare))+texture(flameAtlas,vec3(uv-a1,compare))
+        + texture(flameAtlas,vec3(uv+a2,compare))+texture(flameAtlas,vec3(uv-a2,compare)));
   }
   float flameReach(vec3 lamp, vec3 p, vec3 n, float fallback) {
     if (activeFires==0) return fallback;
@@ -260,10 +265,15 @@ export const fireVisibility = `
       vec3 diff = lamp-selected.xyz;
       if (selected.w==0. || dot(diff,diff)>.008) continue;
       vec3 ray = p-selected.xyz;
-      ray += n*(.009+.83*flameLayout.x*length(ray));
+      float r2 = dot(ray,ray);
+      if (r2>=400.) return fallback;
+      ray += n*(.009+.83*flameLayout.x*sqrt(r2));
       float row = float(i)*flameLayout.y;
       float access = fireDepth(ray,row);
-      if (selected.w>0. && access>.001) access = min(access,fireDepth(ray-flameDrift[i],row+.5));
+      // 當光源與受光點皆高於該燈附近所有活動角色頂部時，動態角色不可能遮擋此光線。
+      if (selected.w>0. && access>.001 && (selected.y<=flameActorTop[i] || p.y<=flameActorTop[i])) {
+        access = min(access,fireDepth(ray-flameDrift[i],row+.5));
+      }
       return mix(fallback,access,abs(selected.w));
     }
     return fallback;

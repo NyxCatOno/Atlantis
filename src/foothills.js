@@ -1,3 +1,4 @@
+import { releaseStaticPixels } from './textureBudget.js';
 import * as THREE from 'three';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import orchards from './oliveFields.js';
@@ -109,10 +110,16 @@ export default function foothills(geo, plant) {
     }
     plant(data);
   });
+  return forestShade(geo, shade);
+}
+
+export function forestShade(geo, shade) {
+  const nPixels = Math.sqrt(shade.length);
   const tex = new THREE.DataTexture(shade, nPixels, nPixels, THREE.RedFormat);
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
+  releaseStaticPixels(tex);
   tex.needsUpdate = true;
   tex.userData.elevation = elevation(geo);
   return tex;

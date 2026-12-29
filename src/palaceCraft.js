@@ -1,3 +1,4 @@
+import { releaseStaticPixels } from './textureBudget.js';
 import * as THREE from 'three';
 import { doorPull, rosetteAt, vasePattern } from './castings.js';
 import offerings from './offerings.js';
@@ -80,6 +81,7 @@ export function mosaicStone() {
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.anisotropy = 8;
+    releaseStaticPixels(tex);
     tex.needsUpdate = true;
     return tex;
   };

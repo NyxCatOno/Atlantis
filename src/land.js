@@ -171,9 +171,8 @@ export function buildLand(b) {
   canalBanks(b, works);
 }
 
-export function buildLandscape(b) {
+function terrainGrid(rnd) {
   const noise = new ImprovedNoise();
-  const rnd = seeded(601);
   const height = (x, z) => {
     const radius = Math.hypot(x, z);
     return radius < cityRadius ? streetHeight(x, z, radius) : highlands(x, z, radius);
@@ -218,7 +217,35 @@ export function buildLandscape(b) {
   }
   geo.setIndex(visible);
   geo.computeVertexNormals();
-  const updateCity = outerCity(b.scene, b.mats, geo);
+  return geo;
+}
+
+// 保存實際網格而非另一份近似高度圖，讓航道、碰撞和水下的查詢一致。
+function restoreGrid(grid) {
+  const geo = new THREE.BufferGeometry();
+  geo.parameters = grid.parameters;
+  for (const [name, { array, itemSize }] of Object.entries(grid.attributes)) {
+    // 長期使用的幾何獨立複製，避免其他已上傳的貼圖被整塊快取引用。
+    geo.setAttribute(name, new THREE.BufferAttribute(array.slice(), itemSize));
+  }
+  geo.setIndex(new THREE.BufferAttribute(grid.index.slice(), 1));
+  return geo;
+}
+
+export function buildLandscape(b, cache) {
+  const grid = cache?.saved?.grid;
+  const rnd = seeded(grid?.seed ?? 601);
+  const geo = grid ? restoreGrid(grid) : terrainGrid(rnd);
+  const updateCity = outerCity(b.scene, b.mats, geo, cache);
+  if (cache?.draft) {
+    const attributes = {};
+    for (const [name, { array, itemSize }] of Object.entries(geo.attributes)) {
+      attributes[name] = { array, itemSize };
+    }
+    cache.draft.grid = {
+      parameters: geo.parameters, attributes, index: geo.index.array, seed: rnd.state(),
+    };
+  }
   const terrain = new THREE.Mesh(geo, countryside(b, rnd, updateCity.streets, updateCity.woodland));
   terrain.name = 'coastal plain';
   b.scene.add(terrain);

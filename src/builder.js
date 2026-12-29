@@ -2,18 +2,16 @@ import * as THREE from 'three';
 import { stoneLibrary } from './spalling.js';
 import blockLibrary from './chamfer.js';
 import createTrees from './trees.js';
+import seeded from './seeded.js';
 
-export const seeded = (seed) => {
-  let state = seed;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-};
+export { seeded };
 
 export default function createBuilder(scene, mats) {
   const parent = new THREE.Matrix4();
+  const stack = [];
+  let depth = 0;
   const model = new THREE.Matrix4();
+  const tint = new THREE.Color();
   const rotation = new THREE.Euler(0, 0, 0, 'YXZ');
   const scale = new THREE.Vector3();
   const box = new THREE.BoxGeometry(1, 1, 1);
@@ -36,21 +34,35 @@ export default function createBuilder(scene, mats) {
     if (!mat) throw new Error(`No material: ${name}`);
     matrix(x, y, z, ry, rx, rz, sx, sy, sz);
     const key = geometry.id * 100000 + mat.id;
-    if (!buffers.has(key)) buffers.set(key, { geometry, mat, data: [] });
-    buffers.get(key).data.push(...model.elements);
+    let entry = buffers.get(key);
+    if (!entry) {
+      entry = { geometry, mat, data: [] };
+      buffers.set(key, entry);
+    }
+    const e = model.elements;
+    entry.data.push(
+      e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7],
+      e[8], e[9], e[10], e[11], e[12], e[13], e[14], e[15],
+    );
   }
 
   function group(x, y, z, ry, draw) {
-    const old = parent.clone();
+    const saved = stack[depth] || (stack[depth] = new THREE.Matrix4());
+    depth += 1;
+    saved.copy(parent);
     matrix(x, y, z, ry, 0, 0, 1, 1, 1);
     parent.copy(model);
-    draw();
-    parent.copy(old);
+    try {
+      draw();
+    } finally {
+      parent.copy(saved);
+      depth -= 1;
+    }
   }
 
   function cyl(mat, x, y, z, top, base, height, segments = 12, ry = 0, rx = 0, rz = 0) {
     const radius = Math.max(top, base, 1e-6);
-    const id = [segments, (top / radius).toFixed(3), (base / radius).toFixed(3)].join('.');
+    const id = `${segments}.${(top / radius).toFixed(3)}.${(base / radius).toFixed(3)}`;
     if (!cylinders.has(id)) {
       cylinders.set(id, new THREE.CylinderGeometry(top / radius, base / radius, 1, segments));
     }
@@ -71,11 +83,14 @@ export default function createBuilder(scene, mats) {
       cells.forEach((indices) => {
         const mesh = new THREE.InstancedMesh(geometry, mat, indices.length);
         mesh.name = mat.name || 'architecture';
-        indices.forEach((index, i) => {
-          mesh.setMatrixAt(i, model.fromArray(data, index));
+        // 先按原格子分配色調與建置碰撞索引，等 visibility 選完街廓才合併送繪。
+        mesh.userData.staticBatch = true;
+        for (let i = 0; i < indices.length; i += 1) {
+          mesh.setMatrixAt(i, model.fromArray(data, indices[i]));
           const tone = .84 + random() * .22;
-          mesh.setColorAt(i, new THREE.Color(tone, tone * (.97 + random() * .055), tone * (.95 + random() * .08)));
-        });
+          tint.setRGB(tone, tone * (.97 + random() * .055), tone * (.95 + random() * .08));
+          mesh.setColorAt(i, tint);
+        }
         mesh.castShadow = !mat.transparent && mat !== mats.shadow && mat !== mats.pool;
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;

@@ -87,20 +87,21 @@ export default function fleet(scene, sea, seed = typeof window === 'undefined' ?
     return track.outfitted ? berth + 1 + track.type : berth;
   };
   const library = [0, 1, 2, 3, 3, 0, 1, 2, 3].map((type, index) => {
-    const build = (detail) => shipyard(type, materials, detail, index >= berth, index > berth);
+    const build = (detail, far = false) => shipyard(type, materials, detail, index >= berth, index > berth, far);
     let model;
     return {
-      low: build(false),
+      low: build(false, false),
+      far: build(false, true),
       // 特寫只在靠近該型船時建立一次。
       get high() {
-        model ??= build(true);
+        model ??= build(true, false);
         return model;
       },
       size: vesselSize(type),
       paint: new Map(),
     };
   });
-  const distant = library.map(({ low }) => low.children.map(({ geometry, material }) => {
+  const makeBatch = (group) => group.children.map(({ geometry, material }) => {
     const mesh = new THREE.InstancedMesh(geometry, material, ships.length);
     const owners = new THREE.InstancedBufferAttribute(new Float32Array(ships.length), 1);
     geometry.setAttribute('owner', owners.setUsage(THREE.DynamicDrawUsage));
@@ -109,7 +110,10 @@ export default function fleet(scene, sea, seed = typeof window === 'undefined' ?
     mesh.receiveShadow = true;
     root.add(mesh);
     return mesh;
-  }));
+  });
+  const distant = library.map(({ low }) => makeBatch(low));
+  const farBatches = library.map(({ far }) => makeBatch(far));
+  const allBatches = distant.concat(farBatches);
   const obj = new THREE.Object3D();
   function outfit(index, track) {
     const { type } = track;
@@ -137,7 +141,7 @@ export default function fleet(scene, sea, seed = typeof window === 'undefined' ?
     nearest.length = 0;
     let berthDistance = 48;
     sea.berth?.set(9e4, 9e4, 0, 1);
-    for (const batch of distant) for (const mesh of batch) mesh.count = 0;
+    for (const batch of allBatches) for (const mesh of batch) mesh.count = 0;
     const populated = cycle?.population !== 0;
     // 最近的槳仍需要船身骨架計算水線，不能低於 62 公尺。
     const range = Math.min(118, 65 + (camera.userData.quality?.percent ?? 100));
@@ -189,7 +193,8 @@ export default function fleet(scene, sea, seed = typeof window === 'undefined' ?
         }
       } else {
         obj.updateMatrix();
-        for (const mesh of distant[variant(track)]) {
+        const tier = d > 260 ? farBatches : distant;
+        for (const mesh of tier[variant(track)]) {
           mesh.geometry.attributes.owner.setX(mesh.count, livery(identity) + .25 * (1 - opacity));
           mesh.setMatrixAt(mesh.count, obj.matrix);
           mesh.count += 1;
@@ -203,7 +208,7 @@ export default function fleet(scene, sea, seed = typeof window === 'undefined' ?
         detailed.splice(i, 1);
       }
     }
-    for (const batch of distant) {
+    for (const batch of allBatches) {
       for (const mesh of batch) {
         mesh.visible = mesh.count > 0;
         if (!mesh.visible) continue;

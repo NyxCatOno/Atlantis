@@ -69,10 +69,29 @@ vec3 sawnNormal(vec3 pos, vec2 coord, vec3 axis, vec2 rg) {
 export const handFinish = `
   float finishHeight = 0.;
   float finishRoughness = 0.;
+  #if defined(STREET_PAVING) || defined(HIPPODROME_SAND)
+  float nearCraft = 0.;
+  #else
   float nearCraft = 1.-smoothstep(23.,95.,range);
   if (craft > .5 && nearCraft > .001) {
     vec2 cutUV = flatCut ? vStock.xy : plane;
     vec2 detailUV = cutUV + 3.8 * vSalt.xy;
+    #ifdef PORTICO_SILVER
+      ${beatenSilver}
+    #elif defined(METAL_CRAFT)
+      // 鍛打痕與受力方向較長的磨痕。綠鏽停在銅器的凹處，磨亮的邊緣保留反射。
+      float forging = texture2D(displacement,detailUV*1.73).b;
+      vec2 abrasion = mat2(.76,.65,-.65,.76)*detailUV;
+      float tool = texture2D(displacement,abrasion*vec2(4.3,1.9)).g;
+      float scratch = 1.-smoothstep(.05,.39,tool);
+      float polish = smoothstep(.25,.79,forging+.39*lip);
+      float pit = (1.-smoothstep(.08,.3,forging)) * (.37+.63*erosion);
+      float precious = float(craft == 6.);
+      patina *= (1.-.82*polish)*(1.-.93*precious);
+      diffuseColor.rgb *= 1. + nearCraft*(.12*polish-.29*pit+.086*scratch);
+      finishHeight = .00028*(forging-.5)-.00032*pit-.00011*scratch;
+      finishRoughness = -.068*polish + .143*pit + .132*scratch + .08*patina;
+    #else
     // 石板上的礦脈與積塵尺度不同，轉角與圓柱上的脈線由體座標延續。
     if (craft == 3. || craft == 9. || craft == 15.) {
       vec2 bed = vec2(vStone.x+.68*vStone.z, vStone.y-.43*vStone.z+.23*vStone.x);
@@ -105,8 +124,6 @@ export const handFinish = `
         finishHeight += .00034*gritLight + .00079*dark;
         finishRoughness += .13*sand-.17*shine;
       }
-    } else if (craft == 14.) {
-      ${beatenSilver}
     } else if (craft == 11.) {
       // 三股麻纜。沿弧長每隔固定距離絞合，濕纖維顏色較深。
       float lay = 3.*vStock.y - vStock.x*16.45;
@@ -178,19 +195,6 @@ export const handFinish = `
         diffuseColor.rgb += vec3(.13,.114,.081)*bloom*smoothstep(.44,.76,cut.b);
         finishRoughness -= .194*tide+.085*bloom;
       }
-    } else if (craft == 5. || craft == 6.) {
-      // 鍛打痕與受力方向較長的磨痕。綠鏽停在銅器的凹處，磨亮的邊緣保留反射。
-      float forging = texture2D(displacement,detailUV*1.73).b;
-      vec2 abrasion = mat2(.76,.65,-.65,.76)*detailUV;
-      float tool = texture2D(displacement,abrasion*vec2(4.3,1.9)).g;
-      float scratch = 1.-smoothstep(.05,.39,tool);
-      float polish = smoothstep(.25,.79,forging+.39*lip);
-      float pit = (1.-smoothstep(.08,.3,forging)) * (.37+.63*erosion);
-      float precious = float(craft == 6.);
-      patina *= (1.-.82*polish)*(1.-.93*precious);
-      diffuseColor.rgb *= 1. + nearCraft*(.12*polish-.29*pit+.086*scratch);
-      finishHeight = .00028*(forging-.5)-.00032*pit-.00011*scratch;
-      finishRoughness = -.068*polish + .143*pit + .132*scratch + .08*patina;
     } else if (craft == 8.) {
       vec2 weave = detailUV * 245.;
       vec2 mask = 1.-smoothstep(vec2(.08),vec2(.55),fwidth(weave));
@@ -220,5 +224,7 @@ export const handFinish = `
       finishHeight = .0008*dye - .001*hole - .0022*damage;
       finishRoughness += .13*hole+.19*damage-.06*chalk;
     }
+    #endif
   }
+  #endif
 `;

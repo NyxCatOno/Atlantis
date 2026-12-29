@@ -98,23 +98,24 @@ export const votiveFunctions = `
     float portion = clamp(segment-index,0.,1.);
     vec3 result = vec3(0.);
     for (int i=0; i<2; i++) {
+      float fade = smoothstep(.29,1.,abs(float(i)-portion));
+      if (fade >= 1.) continue;
       vec3 lamp = origin + (index+float(i))*stepBy;
       vec3 delta = lamp-p;
       float d2 = dot(delta,delta);
-      vec3 L = delta*inversesqrt(.001+d2);
-      float incidence = max(0.,dot(n,L));
-      float spec = pow(max(0.,dot(ray,L)),spread);
-      float fade = smoothstep(.29,1.,abs(float(i)-portion));
+      if (d2 >= 400.) continue;
       // 火焰與牆面同時逐盞亮起，火焰著色器的相位採用世界座標。
       float phase = dot(lamp.xz-vec2(0.,21.),vec2(73.14,19.77));
       float seed = fract(phase*.19317);
       float lit = smoothstep(seed*.29,.66+seed*.28,nightLight);
+      if (lit <= .001) continue;
+      vec3 L = delta*inversesqrt(.001+d2);
+      float incidence = max(0.,dot(n,L));
+      float spec = pow(max(0.,dot(ray,L)),spread);
       float pulse = time*9.42+phase;
       float flux = .96+.067*sin(pulse)+.043*sin(pulse*1.724);
       float reach = mix(visibility.x,visibility.y,mod(index+float(i),2.));
-      if (d2<400. && fade<1.) {
-        reach = flameReach(lamp-vec3(0.,0.,21.),p-vec3(0.,0.,21.),n,reach);
-      }
+      reach = flameReach(lamp-vec3(0.,0.,21.),p-vec3(0.,0.,21.),n,reach);
       float energy = (.066+.934*reach)*lit*power*flux*(1.-fade)*(1.-smoothstep(144.,400.,d2))/(softening+d2);
       result += energy*(albedo*(.075+.72*incidence)+shine*(.09+1.53*spec)*incidence);
     }

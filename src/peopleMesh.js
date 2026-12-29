@@ -102,7 +102,10 @@ export class Figure {
     g.setIndex(this.indices);
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     // 半精度顏色保留大於 1 的膚色校正。最後一個有效權重取餘數，總和保持為 1。
-    const colors = Uint16Array.from(this.colors, THREE.DataUtils.toHalfFloat);
+    const colorSrc = this.colors;
+    const colors = new Uint16Array(colorSrc.length);
+    const toHalf = THREE.DataUtils.toHalfFloat;
+    for (let i = 0; i < colorSrc.length; i += 1) colors[i] = toHalf(colorSrc[i]);
     const weights = new Uint16Array(this.weights.length);
     for (let i = 0; i < weights.length; i += 4) {
       weights[i + 1] = Math.round(this.weights[i + 1] * 65535);

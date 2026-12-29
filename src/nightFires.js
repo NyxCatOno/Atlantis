@@ -185,13 +185,16 @@ const fragment = fields + `
 `;
 
 function holders(scene, lamps, bronze, gold) {
-  const group = new THREE.Group();
-  scene.add(group);
   const profile = [[0, 0], [.208, 0], [.23, .061], [.096, .129], [.084, .24], [.28, .378],
     [.325, .461], [.318, .488], [.293, .488], [.253, .419], [0, .416]];
-  const stand = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 22);
+  const vecs = profile.map(([r, y]) => new THREE.Vector2(r, y));
+  const stand = new THREE.LatheGeometry(vecs, 22);
+  stand.userData.distant = new THREE.LatheGeometry(vecs, 10);
+  stand.userData.detailDistance = 240;
   const batch = new THREE.InstancedMesh(stand, bronze, lamps.length);
   const [back, pins] = corbel();
+  back.userData.detailDistance = 120;
+  pins.userData.detailDistance = 90;
   const count = lamps.filter((lamp) => lamp.y > 50).length;
   const braces = new THREE.InstancedMesh(back, bronze, count);
   const trim = new THREE.InstancedMesh(pins, gold, count);
@@ -211,7 +214,8 @@ function holders(scene, lamps, bronze, gold) {
     mesh.name = '門樓與神殿銅盞';
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    group.add(mesh);
+    mesh.computeBoundingSphere();
+    scene.add(mesh);
   }
 }
 

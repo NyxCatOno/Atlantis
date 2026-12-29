@@ -1,3 +1,4 @@
+import { releaseStaticPixels } from './textureBudget.js';
 import * as THREE from 'three';
 import { templeAtlas } from './templeOcclusion.js';
 
@@ -35,6 +36,7 @@ function fieldTexture(...args) {
   const field = new THREE.Data3DTexture(...args);
   field.minFilter = THREE.LinearFilter;
   field.magFilter = THREE.LinearFilter;
+  releaseStaticPixels(field);
   field.needsUpdate = true;
   return { value: field };
 }
@@ -109,6 +111,7 @@ export const transport = `
 // Broad highlights from the sanctuary and the lit aisle. Use the surface
 // normal and view direction to show the sculpted ridges on each gilt casting.
 export const galleryLight = `
+  #ifdef METAL_CRAFT
   // The bronze sun is set into the dark screen behind the team. Its recessed
   // field receives less reflected light than the projecting gilt rays.
   if (craft==5. && abs(vStone.z+43.11)<.09 && length(vStone.xy-vec2(0.,61.8))<5.38) {
@@ -145,23 +148,28 @@ export const galleryLight = `
     }
     reflectedLight.indirectSpecular += glints*material.specularColor*access;
   }
+  #endif
+  #ifndef HIPPODROME_SAND
   if (inHall>.01 && vStone.y < 60. && vStone.z < -2.) {
     float side = sign(vStone.x);
     float inside = 1. - smoothstep(.61,1.25,abs(abs(vStone.x)-7.59));
     float rear = (1.-smoothstep(.4,.94,abs(vStone.z+45.4)))*(1.-smoothstep(6.15,7.1,abs(vStone.x)));
     float alcove = max(inside,rear)*smoothstep(51.1,51.87,vStone.y)
       *(1.-smoothstep(58.64,59.1,vStone.y));
-    vec3 facet = inverseTransformDirection(normal,viewMatrix);
-    vec3 ray = reflect(-normalize(toEye),facet);
-    vec3 key = normalize(mix(vec3(-side,.94,1.),vec3(.56,1.,-1.),rear));
-    vec3 rim = normalize(mix(vec3(-.12*side,.32,-1.),vec3(-1.,.6,.13),rear));
-    float lobe = pow(max(0.,dot(key,ray)),24.) + .56*pow(max(0.,dot(rim,ray)),17.);
-    float nl = max(0.,dot(key,facet));
-    vec3 warmth = mix(vec3(1.,.88,.66),vec3(1.,.68,.41),max(duskLayer,nightLight*.73));
-    float carving = abs(fract((vStone.y-51.9)/2.471)-.5);
-    alcove *= (.48+.68*alcoveAccess)*(1.-.29*smoothstep(.26,.5,carving));
-    reflectedLight.indirectDiffuse += diffuseColor.rgb*warmth*alcove*(.018+.137*nl);
-    reflectedLight.indirectSpecular *= 1.-.29*alcove*(1.-nl);
-    reflectedLight.indirectSpecular += material.specularColor*alcove*warmth*(.014+.177*nl+1.84*lobe);
+    if (alcove > .001) {
+      vec3 facet = inverseTransformDirection(normal,viewMatrix);
+      vec3 ray = reflect(-normalize(toEye),facet);
+      vec3 key = normalize(mix(vec3(-side,.94,1.),vec3(.56,1.,-1.),rear));
+      vec3 rim = normalize(mix(vec3(-.12*side,.32,-1.),vec3(-1.,.6,.13),rear));
+      float lobe = pow(max(0.,dot(key,ray)),24.) + .56*pow(max(0.,dot(rim,ray)),17.);
+      float nl = max(0.,dot(key,facet));
+      vec3 warmth = mix(vec3(1.,.88,.66),vec3(1.,.68,.41),max(duskLayer,nightLight*.73));
+      float carving = abs(fract((vStone.y-51.9)/2.471)-.5);
+      alcove *= (.48+.68*alcoveAccess)*(1.-.29*smoothstep(.26,.5,carving));
+      reflectedLight.indirectDiffuse += diffuseColor.rgb*warmth*alcove*(.018+.137*nl);
+      reflectedLight.indirectSpecular *= 1.-.29*alcove*(1.-nl);
+      reflectedLight.indirectSpecular += material.specularColor*alcove*warmth*(.014+.177*nl+1.84*lobe);
+    }
   }
+  #endif
 `;

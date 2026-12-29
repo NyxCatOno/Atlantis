@@ -102,10 +102,12 @@ function textile(base, edge, striped) {
 }
 
 // 棚布的中央由繫在橫木上的縱脊支承，兩面向簷下垂，前端有垂絛。
-function hanging(kind) {
+function hanging(kind, low = false) {
   const flag = kind === 'flag';
   const roof = kind === 'roof';
-  const geo = new THREE.PlaneGeometry(1, 1, flag ? 8 : 32, roof ? 10 : (flag ? 14 : 6));
+  const segX = low ? (flag ? 3 : 6) : (flag ? 8 : 32);
+  const segY = low ? (roof ? 3 : (flag ? 4 : 2)) : (roof ? 10 : (flag ? 14 : 6));
+  const geo = new THREE.PlaneGeometry(1, 1, segX, segY);
   const { position, uv } = geo.attributes;
   for (let i = 0; i < position.count; i += 1) {
     const u = uv.getX(i);
@@ -129,6 +131,7 @@ function hanging(kind) {
     }
   }
   geo.computeVertexNormals();
+  if (!low) geo.userData.distant = hanging(kind, true);
   return geo;
 }
 

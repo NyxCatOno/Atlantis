@@ -94,6 +94,11 @@ test('六盞近燈與三盞觸控近燈依距離淡出，地圖光源和燈焰�
   assert.ok(Math.abs(emitter.getY(1) - lampCenter(lamp).y) < .00001);
   assert.equal(source.getZ(1), 21);
   assert.equal(source.getW(1), 0);
+  emitter.onUploadCallback();
+  source.onUploadCallback();
+  assert.equal(emitter.array, null);
+  assert.equal(source.array, null);
+  assert.ok(pane.instanceMatrix.array);
   assert.ok(flameDrift(lamp, 1.8, new THREE.Vector3()).length() < .1);
 });
 

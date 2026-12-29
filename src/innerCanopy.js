@@ -314,14 +314,31 @@ export function leafLight(mat) {
       vec2 groveUV = (vLeaf.xz + vLeaf.yy * vec2(.451,.698)) * .112;
       vec3 fleck = texture2D(grain, groveUV).rgb - .5;
       bool branch = vCrown.w<-.5 && abs(abs(vMapUv.y-.5)-.11)<.001;
-      vec4 needles = texture2D(map, vMapUv, -.42);
-      if (branch && vCrown.w>-1.5) needles = texture2D(forkMap,vBlade,-.35);
       vec3 dx = dFdx(vLeaf);
       vec3 dy = dFdy(vLeaf);
       vec2 du = dFdx(vMapUv);
       vec2 dv = dFdy(vMapUv);
       float footprint = max(fwidth(vBlade.x), 1.8 * fwidth(vBlade.y));
       float distanceToLeaf = distance(vLeaf,cameraPosition);
+      // 先以各層樹冠半徑剔除已由近層實葉取代的卡片，省下後續視差與紋理取樣。
+      float shellEdge = .85+clamp(.25*fleck.r+.21*fleck.b,-.12,.10);
+      if (branch) {
+        if (distanceToLeaf > vShell.z*shellEdge+.09) discard;
+        if (distanceToLeaf < max(vShell.x,vShell.y)*shellEdge-.064) discard;
+      } else if (vCrown.w<-.5) {
+        float tag = abs(vMapUv.y-.5);
+        if (abs(tag-.06)<.001 && distanceToLeaf > leafRange*shellEdge+.045) discard;
+        if (abs(tag-.08)<.001) {
+          if (distanceToLeaf > midRange*shellEdge+.061) discard;
+          if (distanceToLeaf < vShell.x*shellEdge-.043) discard;
+        }
+      } else if (abs(vCrown.w)<.5 && distanceToLeaf < max(vShell.z,max(vShell.x,vShell.y))*shellEdge-.053) {
+        discard;
+      } else if (vCrown.w > .5 && farLeaf < .006) {
+        discard;
+      }
+      vec4 needles = texture2D(map, vMapUv, -.42);
+      if (branch && vCrown.w>-1.5) needles = texture2D(forkMap,vBlade,-.35);
       float nearLeaf = 1.-smoothstep(1.15,4.8,distanceToLeaf);
       vec3 filmNormal = cross(dx,dy);
       filmNormal *= inversesqrt(max(1.e-26,dot(filmNormal,filmNormal)));
@@ -341,23 +358,7 @@ export function leafLight(mat) {
         needles.a *= mix(1.,smoothstep(.022,.22,facing+.084*fleck.g),nearLeaf);
       }
       if (abs(vCrown.w)<.5 && farLeaf<.01 && needles.a<.025) discard;
-      // Both meshes use the same wind, offset and ragged world-space
-      // boundary. Only retire a particular fan when its successor exists.
-      float shellEdge = .85+clamp(.25*fleck.r+.21*fleck.b,-.12,.10);
-      if (branch) {
-        if (distanceToLeaf > vShell.z*shellEdge+.09) discard;
-        if (distanceToLeaf < max(vShell.x,vShell.y)*shellEdge-.064) discard;
-        if (vCrown.w>-1.5 && needles.a<.09) discard;
-      } else if (vCrown.w<-.5) {
-        float tag = abs(vMapUv.y-.5);
-        if (abs(tag-.06)<.001 && distanceToLeaf > leafRange*shellEdge+.045) discard;
-        if (abs(tag-.08)<.001) {
-          if (distanceToLeaf > midRange*shellEdge+.061) discard;
-          if (distanceToLeaf < vShell.x*shellEdge-.043) discard;
-        }
-      } else if (abs(vCrown.w)<.5 && distanceToLeaf < max(vShell.z,max(vShell.x,vShell.y))*shellEdge-.053) {
-        discard;
-      }
+      if (branch && vCrown.w>-1.5 && needles.a<.09) discard;
       float density = fleck.r * .94 + fleck.g * .72 + fleck.b * .48;
       ${cypress ? `
         // 讓靠近樹梢的嫩枝與枝叢內部在逆光時有不同的透射率。

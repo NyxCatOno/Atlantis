@@ -1,0 +1,28 @@
+// 離線轉製清單。低精度法線、木料法線及精細圖集保留原圖，避免接縫和色帶。
+export default [
+  'aerial_grass_rock_diff',
+  'grass_ground_diff',
+  // 海堤用灰泥色值決定鹽蝕孔洞的位置。壓縮漫反射圖會令近景石面細節跳動。
+  'grey_plaster_nor_gl',
+  'marble_rock_02_diff',
+  'marble_rock_02_nor_gl',
+  'monastery_stone_floor_arm',
+  'monastery_stone_floor_disp',
+  'monastery_stone_floor_diff',
+  'red_plaster_weathered_arm',
+  'red_plaster_weathered_diff',
+  'red_plaster_weathered_nor_gl',
+  'red_sandstone_pavement_arm',
+  'red_sandstone_pavement_disp',
+  'red_sandstone_pavement_diff',
+  'red_sandstone_pavement_nor_gl',
+  'red_sandstone_wall_diff',
+  'rock_wall_03_diff',
+  'rough_wood_diff',
+  'rust_coarse_01_diff',
+  'rust_coarse_01_nor_gl',
+  'sand_01_diff',
+  'sandstone_cracks_diff',
+  'white_sandstone_blocks_02_diff',
+  'white_sandstone_blocks_02_nor_gl',
+];

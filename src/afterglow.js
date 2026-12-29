@@ -30,6 +30,12 @@ export function emitters(windows, lamps) {
   geometry.instanceCount = count;
   geometry.setAttribute('emitter', new THREE.InstancedBufferAttribute(points, 3));
   geometry.setAttribute('source', new THREE.InstancedBufferAttribute(apertures, 4));
+  // 光暈只讀這兩個專用副本。原有窗格矩陣與火盆資料仍留給夜景更新。
+  function uploaded() {
+    this.array = null;
+  }
+  geometry.attributes.emitter.onUpload(uploaded);
+  geometry.attributes.source.onUpload(uploaded);
   return geometry;
 }
 

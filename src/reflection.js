@@ -38,6 +38,23 @@ export default function reflection(renderer, scene, mobile) {
     });
   }
   let pose = '';
+  const corner = new THREE.Vector3();
+  const invProj = new THREE.Matrix4();
+  const target = plane.getRenderTarget();
+  const hallW = mobile ? 384 : 768;
+  const hallH = mobile ? 256 : 512;
+  const streetW = mobile ? 256 : 384;
+  const streetH = mobile ? 176 : 256;
+  function seesFloor(camera, dy) {
+    // floorLight 在 range >= 48m 衰減為零。若視錐下緣所有射線都無法在 48.5m 內觸及地面，直接略過鏡面。
+    const threshold = -dy / 48.5;
+    invProj.copy(camera.projectionMatrix).invert();
+    for (const nx of [-1, 0, 1]) {
+      corner.set(nx, -1, 0.5).applyMatrix4(invProj).transformDirection(camera.matrixWorld);
+      if (corner.y < threshold) return true;
+    }
+    return false;
+  }
   function refresh(camera, key) {
     const { x, y, z } = camera.position;
     const upper = Math.abs(x) < 39 && Math.abs(z + 21) < 65 && y > 51.05;
@@ -51,7 +68,8 @@ export default function reflection(renderer, scene, mobile) {
       nearest = distance;
       floor = p.y;
     });
-    if (y < floor + .06 || y - floor > 13 || camera.rotation.x > .62) {
+    const dy = y - floor;
+    if (dy < .06 || dy > 13 || camera.rotation.x > .62 || !seesFloor(camera, dy)) {
       uniforms.polishedY.value = -200;
       pose = '';
       return;
@@ -62,10 +80,14 @@ export default function reflection(renderer, scene, mobile) {
     const mirrorKey = hall ? key + '/' + tick : key;
     if (pose === mirrorKey) return;
     pose = mirrorKey;
+    const w = hall ? hallW : streetW;
+    const h = hall ? hallH : streetH;
+    if (target.width !== w || target.height !== h) target.setSize(w, h);
     plane.position.y = floor;
     plane.updateMatrixWorld();
     camera.updateMatrixWorld();
     const hidden = [];
+    const maxDist = hall ? 82 : 82;
     scene.children.forEach((object) => {
       if (!object.visible || (!object.isMesh && !object.userData.dynamic)) return;
       if (hall && object.name === '行人') {
@@ -86,10 +108,33 @@ export default function reflection(renderer, scene, mobile) {
         }
         return;
       }
-      if (object.name === 'spring' || object.userData.suburb || !object.isInstancedMesh || (object.boundingSphere
-        && object.boundingSphere.distanceToPoint(camera.position) > 110)) {
+      if (object.name === 'spring' || object.userData.suburb || !object.isInstancedMesh) {
         hidden.push(object);
         object.visible = false;
+        return;
+      }
+      const sphere = object.boundingSphere;
+      if (sphere) {
+        // 完全位於鏡面水平以下的物件會被斜裁面丟棄，提早略過避免白做頂點著色。
+        if (sphere.center.y + sphere.radius <= floor + .05) {
+          hidden.push(object);
+          object.visible = false;
+          return;
+        }
+        if (sphere.distanceToPoint(camera.position) > maxDist) {
+          hidden.push(object);
+          object.visible = false;
+          return;
+        }
+        if (hall) {
+          // 殿內反射僅需神殿建築與廳內陳設，略過牆外遠處的街屋、樹幹與圍牆。
+          const { center, radius } = sphere;
+          if (Math.abs(center.x) - radius > 28 || center.z + radius < -76 || center.z - radius > 30) {
+            hidden.push(object);
+            object.visible = false;
+            return;
+          }
+        }
       }
     });
     uniforms.polishedMap.value = null;

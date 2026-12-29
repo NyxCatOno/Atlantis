@@ -1,3 +1,4 @@
+import { motionFilter, reprojection } from './temporal.js';
 import * as THREE from 'three';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 
@@ -48,6 +49,8 @@ uniform mat4 inverseProjection;
 uniform float retention;
 uniform float shutter;
 uniform float nightLight;
+${reprojection}
+${motionFilter}
 `;
 
 export const grade = `
@@ -75,9 +78,15 @@ export const grade = `
   rgb = (rgb-.5)*(1.044+.005*high)+.5;
   float depth = texture2D(viewDepth,vUv).r;
   float movingWater = 0.;
+  vec2 oldUv = vec2(-1.);
   if (depth < .99999995) {
     vec4 vp = inverseProjection*vec4(vUv*2.-1.,depth*2.-1.,1.);
     vec3 ground = (eyeToWorld*vec4(vp.xyz/vp.w,1.)).xyz;
+    vec2 prior;
+    if (reuseFrame && ground.y > 1.2 && oldSurface(vp.xyz/vp.w,vUv,prior)) {
+      // 先保存對應座標，等本幀色調與顆粒處理完成再做變異裁切。
+      oldUv = prior;
+    }
     float basin = abs(mod(ground.y-12.65+4.5,9.)-4.5);
     movingWater = max(1.-smoothstep(.35,.72,abs(ground.y)),
       (1.-smoothstep(.04,.102,basin))*smoothstep(.022,.08,rgb.b-rgb.r));
@@ -95,5 +104,8 @@ export const grade = `
   float stable = high*(1.-shutter);
   vec3 temporal = mix(rgb,memory,
     retention*(1.-max(movingWater*(.86-.46*stable),change*(1.-.67*stable))));
+  if (oldUv.x > 0. && movingWater < .01) {
+    temporal = movingAverage(tDiffuse,rgb,center,vUv,oldUv);
+  }
   gl_FragColor = vec4(mix(temporal,mix(rgb,old,retention),shutter),1.);
 `;

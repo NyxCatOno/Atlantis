@@ -6,12 +6,57 @@ import { eventSites } from './raceDistrict.js';
 import { CrowdGroup, resident } from './citizens.js';
 import { Figure } from './peopleMesh.js';
 import { costume } from './chiton.js';
-import { identity } from './identity.js';
+import { streetDye } from './identity.js';
 import { dissolve, inPopulation, presence } from './activity.js';
 
 const { sin, cos, PI } = Math;
 const wardrobes = Array.from({ length: 48 }, (_, i) => costume(i));
 const poseCount = 2;
+
+// 席位只有水平旋轉、均勻縮放與平移。先算好兩個旋轉分量，直接寫入實例緩衝區，
+// 不為每位觀眾常駐一份 Matrix4 和十六個浮點數。
+class Spectator {
+  constructor(seed, sit, tint) {
+    this.seed = seed;
+    this.sit = sit;
+    this.tint = tint;
+    this.coverage = 0;
+    this.distance = 0;
+  }
+
+  place(position, azimuth, scale) {
+    this.position = position;
+    this.scale = scale;
+    this.c = cos(azimuth) * scale;
+    this.s = sin(azimuth) * scale;
+  }
+
+  writeMatrix(array, offset = 0) {
+    const { c, s, scale, position } = this;
+    array[offset] = c;
+    array[offset + 1] = 0;
+    array[offset + 2] = -s;
+    array[offset + 3] = 0;
+    array[offset + 4] = 0;
+    array[offset + 5] = scale;
+    array[offset + 6] = 0;
+    array[offset + 7] = 0;
+    array[offset + 8] = s;
+    array[offset + 9] = 0;
+    array[offset + 10] = c;
+    array[offset + 11] = 0;
+    array[offset + 12] = position.x;
+    array[offset + 13] = position.y;
+    array[offset + 14] = position.z;
+    array[offset + 15] = 1;
+  }
+
+  get matrix() {
+    const matrix = new THREE.Matrix4();
+    this.writeMatrix(matrix.elements);
+    return matrix;
+  }
+}
 
 // 席次沿各座看台的當地座標排，不以同心圓近似直線台階。每排留出橫向通道。
 export function spectators() {
@@ -28,12 +73,16 @@ export function spectators() {
         z - u * sin(yaw) + v * cos(yaw),
       );
       const style = wardrobes[seed % wardrobes.length];
-      const { base } = identity(seed * 59 + 17, style, sit);
-      const tint = style.base.clone().multiply(new THREE.Color(base.x, base.y, base.z));
+      // 只計算衣色，保留近景人物以底色還原染料的運算順序。
+      const tint = streetDye(seed * 59 + 17, style);
+      const { base } = style;
+      tint.r = base.r * (tint.r / base.r);
+      tint.g = base.g * (tint.g / base.g);
+      tint.b = base.b * (tint.b / base.b);
       const azimuth = yaw + turn + (random() - .5) * (sit ? .34 : .91);
-      const matrix = new THREE.Matrix4().makeRotationY(azimuth);
-      matrix.scale(new THREE.Vector3(scale, scale, scale)).setPosition(position);
-      members.push({ seed, sit, position, matrix, tint });
+      const member = new Spectator(seed, sit, tint);
+      member.place(position, azimuth, scale);
+      members.push(member);
     };
   }
   for (const { r, a, w, bank, ceremonial } of seating()) {
@@ -146,8 +195,8 @@ export default function audience(scene, crowd = { total: 0, distant: [] }) {
   const sections = spectators();
   const capacity = [0, 0];
   sections.forEach(({ members }) => members.forEach((m) => { capacity[Number(m.sit)] += 1; }));
-  const stride = new THREE.Vector3();
-  const walker = { sit: false, matrix: new THREE.Matrix4() };
+  const transform = new THREE.Matrix4();
+  const walker = new Spectator(0, false, null);
   capacity[0] += crowd.total;
   const clock = { value: 0 };
   const distant = batches(group, clock, capacity, false);
@@ -163,7 +212,7 @@ export default function audience(scene, crowd = { total: 0, distant: [] }) {
     const mesh = meshes[Number(m.sit)];
     mesh.geometry.attributes.turnout.setX(mesh.count, m.coverage);
     mesh.geometry.attributes.footstep.setXY(mesh.count, m.phase ?? 0, m.stride ?? -1);
-    mesh.setMatrixAt(mesh.count, m.matrix);
+    m.writeMatrix(mesh.instanceMatrix.array, mesh.count * 16);
     mesh.setColorAt(mesh.count, m.tint);
     mesh.count += 1;
   };
@@ -200,9 +249,8 @@ export default function audience(scene, crowd = { total: 0, distant: [] }) {
       }
     }
     for (const actor of crowd.distant) {
-      const { x, y, z } = actor.position;
       walker.coverage = actor.coverage;
-      walker.matrix.makeRotationY(actor.yaw).scale(stride.setScalar(actor.scale)).setPosition(x, y, z);
+      walker.place(actor.position, actor.yaw, actor.scale);
       walker.tint = actor.tint;
       walker.phase = (actor.phase + (actor.journey?.distance ?? 0) / (1.18 * actor.scale)) * 2 * PI;
       walker.stride = actor.journey?.stride ?? 0;
@@ -228,7 +276,8 @@ export default function audience(scene, crowd = { total: 0, distant: [] }) {
       }
       person.userData.assign?.(m.seed);
       person.visible = true;
-      m.matrix.decompose(person.position, person.quaternion, person.scale);
+      m.writeMatrix(transform.elements);
+      transform.decompose(person.position, person.quaternion, person.scale);
       person.userData.animate?.(time, m.coverage);
       active.add(person);
     }

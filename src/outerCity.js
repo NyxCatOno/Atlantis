@@ -1,9 +1,9 @@
 import outerJoinery from './outerJoinery.js';
 import * as THREE from 'three';
-import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
+import landUse from './landUse.js';
 import { seeded } from './builder.js';
 import { streetHeight } from './hinterland.js';
-import foothills from './foothills.js';
+import foothills, { forestShade } from './foothills.js';
 import outerBranches from './outerBranches.js';
 import canopy from './outerCrown.js';
 import { groundPlan, masonry, streetside } from './outskirts.js';
@@ -12,46 +12,10 @@ import { shadeTrees, landing, marketLane } from './coastalMarket.js';
 import { neighbourhoodHeight, pitchedFaces, quarter, roofForms, roofType } from './outerRoofs.js';
 import { precincts } from './precincts.js';
 
+export { landUse };
 export const cityRadius = 6350;
 const tau = Math.PI * 2;
 const { smoothstep } = THREE.MathUtils;
-
-// 商路從外港向外伸展，與繞過丘陵的橫道相接。交會處保留市集前庭，
-// 港岸街市、緩坡聚落與零星的農家共用同一組地界。
-const routes = [.49, 1.26, 1.87, 2.67, 3.07, 4.01, 4.62, 5.43, 5.91]
-  .map((a) => ({ sin: Math.sin(a), cos: Math.cos(a) }));
-const villages = new ImprovedNoise();
-export function landUse(x, z) {
-  const r = Math.hypot(x, z);
-  const bank = z > 0 ? Math.abs(x) : r;
-  const quay = 1 - smoothstep(r, 1870, 2260);
-  const port = 1 - smoothstep(bank, 143, 388 + 122 * Math.sin(z * .006));
-  const bend = 111 * Math.sin(r * .0027 + x * .0012) + 22 * Math.sin(r * .0064 + z * .0021);
-  let main = Infinity;
-  for (const { sin, cos } of routes) {
-    if (x * sin + z * cos > 0) main = Math.min(main, Math.abs(x * cos - z * sin + bend));
-  }
-  const cross = Math.min(Math.abs(r - 2937 - 168 * Math.sin(x * .0024 + z * .0032)),
-    Math.abs(r - 4729 - 323 * Math.sin(x * .0018 - z * .0014) - 95 * Math.sin(x * .004)));
-  const street = Math.min(main, cross);
-  const market = Math.hypot(main, cross);
-  const gate = Math.hypot(bank, r - 6080);
-  const hub = Math.max(port, 1 - smoothstep(gate, 200, 675),
-    1 - smoothstep(market, 168, 510));
-  const slope = villages.noise(x / 827, z / 692, 1.78);
-  const gardens = villages.noise(x / 336, z / 292, .84);
-  const edge = villages.noise(x / 128, z / 144, .25);
-  const frontage = (1 - smoothstep(street, 21, 182)) * .19;
-  const value = slope + .54 * gardens + .21 * edge + frontage - .14 * smoothstep(r, 2100, 5720);
-  // 岸街從商路兩旁向外擴張，林帶和砂地在街區間延伸到港邊。
-  const landing = Math.max(1 - smoothstep(main, 55, 170),
-    smoothstep(gardens + .36 * edge + .22 * slope, -.26, .12));
-  const density = Math.max(hub, THREE.MathUtils.lerp(smoothstep(value, -.094, .216), landing, quay));
-  const plaza = market < 52 + 29 * Math.sin(.004 * x);
-  const woodland = gardens - slope * .67 + .46 * edge
-    + quay * (.36 - .72 * gardens);
-  return { density, woodland, plaza, street };
-}
 
 // 遠處仍有各自的屋面和牆身。把屋簷、暗窗、百葉、瓦脊放在同一批繪製。
 // 屋頂用頂點色指定坡度和向陽、背陽的瓦色。牆面往巷底逐漸變暗。
@@ -127,27 +91,29 @@ export function terraceRoom(x, z, width, depth, turn) {
 }
 
 // 依街廓分批裁切，外圈只給空中和外港相機看，不參與城內碰撞與室內反射。
-export default function outerCity(scene, mats, terrain) {
-  const random = seeded(32035);
+export default function outerCity(scene, mats, terrain, cache) {
+  const saved = cache?.saved?.suburbs;
+  let records = cache?.draft ? [] : null;
+  const random = seeded(saved?.random ?? 32035);
   const near = outerBranches(scene);
-  const wind = seeded(27114);
+  const wind = seeded(saved?.wind ?? 27114);
   const terrace = dwelling(null);
   const wall = streetside(mats);
   const joinery = outerJoinery(scene, mats, true);
   const ornament = new Map([[terrace, dwelling(null, true)]]);
-  const { tex, mark, height, field } = groundPlan();
+  const { tex, mark, height, field } = groundPlan(saved?.streets.slice());
   const { geometry: foliage, material: green, depth: treeDepth } = canopy(tex);
   const body = new THREE.BoxGeometry();
   const rock = masonry(mats);
   const tiles = [0x9c543c, 0x764332, 0xab6748, 0xb9714d, 0xaf6849, 0x9a5138, 0x894330, 0xb85e41];
   const plaster = [0xb3987b, 0xcbb192, 0xc3b19e, 0xa48a70, 0xd8c5a0, 0x9f7660];
-  const leaf = seeded(45793);
+  const leaf = seeded(saved?.leaf ?? 45793);
   const leaves = [0x617342, 0x536543, 0x81905a, 0x5c704b, 0x84894b, 0x8c995e, 0x626f42];
   const needles = [0x364f37, 0x43563c, 0x536339, 0x4e6743, 0x495935];
   const choose = (palette) => palette[Math.floor(random() * palette.length)];
   const meshes = [];
   const square = [];
-  const trunks = [];
+  const trunks = saved?.trunks ?? [];
   const districtTrees = [];
   const matrix = new THREE.Matrix4();
   const v = new THREE.Vector3();
@@ -159,7 +125,7 @@ export default function outerCity(scene, mats, terrain) {
     // 以色調的正負標示露臺增建層，頂點著色器讀回絕對值，保留同一批次與屋色。
     data.push(x, height, z, h, turn, w, d, color, upper ? -tone : tone);
   }
-  function flush(data, geometry, material, label, far, forest = false, windEnd = data.length) {
+  function flush(data, geometry, material, label, far, forest = false, windEnd = data.length, roof) {
     if (data.length === 0) return;
     const batch = new THREE.InstancedMesh(geometry, material, data.length / 9);
     let drawn = 0;
@@ -182,9 +148,22 @@ export default function outerCity(scene, mats, terrain) {
     }
     batch.count = drawn;
     if (!drawn) return;
+    if (records) {
+      records.push({
+        label, far, forest, roof, count: drawn,
+        matrices: batch.instanceMatrix.array,
+        colors: batch.instanceColor.array,
+      });
+    }
+    attach(batch, label, far, forest, data === square);
+  }
+
+  // 重播仍逐批註冊門窗、碰撞和枝葉，視點專用的明細和陰影判斷一律重建。
+  function attach(batch, label, far, forest, market = false) {
+    const { geometry, material } = batch;
     if (geometry === foliage) {
       batch.customDepthMaterial = treeDepth;
-      near.add(batch, data === square);
+      near.add(batch, market);
     }
     if (material === wall) joinery.register(batch, geometry === terrace);
     batch.name = label;
@@ -401,7 +380,11 @@ export default function outerCity(scene, mats, terrain) {
     }
     const windEnd = trees.length;
     precincts(houses, roofs, stone, trees, {
-      mark, height, start, end, sector, count, landUse, onCourt: joinery.onCourt,
+      mark, height, start, end, sector, count, landUse,
+      onCourt(x, z, flank) {
+        if (records) records.push({ court: [x, z, flank] });
+        joinery.onCourt(x, z, flank);
+      },
     });
     // Roof groups share the original material and transform layout. Pick a
     // profile only after placing neighbours so no random stream is consumed.
@@ -417,52 +400,91 @@ export default function outerCity(scene, mats, terrain) {
       if (!types[i].length) return;
       const shape = dwelling(profile);
       ornament.set(shape, dwelling(profile, true));
-      flush(types[i], shape, wall, '外城里坊', far);
+      flush(types[i], shape, wall, '外城里坊', far, false, types[i].length, [sector, start, i]);
     });
     flush(roofs, terrace, wall, '外城露臺', far);
     districtTrees.push({ trees, far, windEnd });
     flush(stone, body, rock, '外城柱廊', far);
   }
-  const rings = [1750, 2810, 4310, cityRadius - 36];
-  for (let i = 0; i < 20; i += 1) {
-    for (let j = 1; j < rings.length; j += 1) {
-      district(rings[j - 1], rings[j], i, 20);
+  let woodland;
+  if (saved) {
+    for (const entry of saved.records) {
+      if (entry.court) {
+        joinery.onCourt(...entry.court);
+        continue;
+      }
+      const { roof, label, matrices, colors, count, far, forest } = entry;
+      let geometry = foliage;
+      let material = green;
+      if (roof) {
+        const [sector, start, slot] = roof;
+        const profile = roofForms(sector, start / 1000)[slot];
+        geometry = dwelling(profile);
+        ornament.set(geometry, dwelling(profile, true));
+        material = wall;
+      } else if (label === '外城露臺') {
+        geometry = terrace;
+        material = wall;
+      } else if (label === '外城柱廊') {
+        geometry = body;
+        material = rock;
+      }
+      const batch = new THREE.InstancedMesh(geometry, material, matrices.length / 16);
+      batch.instanceMatrix.array.set(matrices);
+      batch.instanceColor = new THREE.InstancedBufferAttribute(colors.slice(), 3);
+      batch.count = count;
+      attach(batch, label, far, forest);
     }
-  }
-  // Houses on the opposite side of a sector boundary are now registered.
-  // Submit the foliage in its original order, consuming the same wind field.
-  for (const { trees, far, windEnd } of districtTrees) {
-    flush(trees, foliage, green, '外城樹冠', far, false, windEnd);
-  }
-  districtTrees.length = 0;
+    woodland = forestShade(terrain, saved.shade.slice());
+  } else {
+    const rings = [1750, 2810, 4310, cityRadius - 36];
+    for (let i = 0; i < 20; i += 1) {
+      for (let j = 1; j < rings.length; j += 1) {
+        district(rings[j - 1], rings[j], i, 20);
+      }
+    }
+    // Houses on the opposite side of a sector boundary are now registered.
+    // Submit the foliage in its original order, consuming the same wind field.
+    for (const { trees, far, windEnd } of districtTrees) {
+      flush(trees, foliage, green, '外城樹冠', far, false, windEnd);
+    }
+    districtTrees.length = 0;
 
-  // 堤岸上的松柏與無花果樹遮蔽日照，避開橋頭及外牆門樓。
-  for (let start = 1764; start < cityRadius - 95; start += 900) {
-    const towpath = [];
-    [-1, 1].forEach((side) => {
-      const end = Math.min(start + 900, cityRadius - 80);
-      for (let z = start; z < end; z += 9 + leaf() * 10) {
-        const avenue = Math.cos(z * .026 + side) + Math.sin(z * .012 - side);
-        if (avenue < -.84 || leaf() < .086) continue;
-        const slim = avenue > 1 || leaf() < .21;
-        const h = slim ? 15 + leaf() * 12 : 11 + leaf() * 9;
-        plant(towpath, (37.6 + leaf() * 3) * side, z, h, h * (slim ? .123 : .437), slim);
-        if (leaf() < .48) {
-          plant(towpath, 35.5 * side, z + 4.5, 7.8, 3.2, false);
-          for (let j = 0; j < 4; j += 1) {
-            const size = 1.9 + 2.7 * leaf();
-            plant(towpath, (33.6 + 3.8 * leaf()) * side, z + j * 2.5,
-              size, size * (.45 + .22 * leaf()), false);
+    // 堤岸上的松柏與無花果樹遮蔽日照，避開橋頭及外牆門樓。
+    for (let start = 1764; start < cityRadius - 95; start += 900) {
+      const towpath = [];
+      [-1, 1].forEach((side) => {
+        const end = Math.min(start + 900, cityRadius - 80);
+        for (let z = start; z < end; z += 9 + leaf() * 10) {
+          const avenue = Math.cos(z * .026 + side) + Math.sin(z * .012 - side);
+          if (avenue < -.84 || leaf() < .086) continue;
+          const slim = avenue > 1 || leaf() < .21;
+          const h = slim ? 15 + leaf() * 12 : 11 + leaf() * 9;
+          plant(towpath, (37.6 + leaf() * 3) * side, z, h, h * (slim ? .123 : .437), slim);
+          if (leaf() < .48) {
+            plant(towpath, 35.5 * side, z + 4.5, 7.8, 3.2, false);
+            for (let j = 0; j < 4; j += 1) {
+              const size = 1.9 + 2.7 * leaf();
+              plant(towpath, (33.6 + 3.8 * leaf()) * side, z + j * 2.5,
+                size, size * (.45 + .22 * leaf()), false);
+            }
           }
         }
-      }
-    });
-    flush(towpath, foliage, green, '運河林蔭', start > 2800);
-  }
+      });
+      flush(towpath, foliage, green, '運河林蔭', start > 2800);
+    }
 
-  let woodland;
-  if (terrain) {
-    woodland = foothills(terrain, (data) => flush(data, foliage, green, '山麓森林', true, true));
+    if (terrain) {
+      woodland = foothills(terrain, (data) => flush(data, foliage, green, '山麓森林', true, true));
+    }
+    if (records && woodland) {
+      // 保存城牆與市集植栽即將使用的亂數位置。地圖記錄的是最後補植完的像素。
+      cache.draft.suburbs = {
+        records, trunks: trunks.slice(), streets: tex.image.data, shade: woodland.image.data,
+        random: random.state(), wind: wind.state(), leaf: leaf.state(),
+      };
+      records = null;
+    }
   }
 
   outerDefences(cityRadius, mats, place, flush, ornament);
@@ -476,14 +498,27 @@ export default function outerCity(scene, mats, terrain) {
     joinery.indexMarket(box, round);
   };
   const eye = new THREE.Vector3();
-  const update = (position, quality = 100) => {
+  const frustum = new THREE.Frustum();
+  const projView = new THREE.Matrix4();
+  const update = (position, quality = 100, camera, sealed = false) => {
+    if (sealed) {
+      for (let i = 0; i < meshes.length; i += 1) meshes[i].visible = false;
+      return;
+    }
     const detailRange = Math.min(426, 148 + 4.4 * quality);
     near.update(position, quality);
     joinery.update(position);
     eye.set(position.x, 16, position.z);
     const reach = 420 + Math.max(0, position.y - 23) * 54;
+    let planes = null;
+    if (camera) {
+      projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(projView);
+      planes = frustum.planes;
+    }
     meshes.forEach((mesh) => {
-      const distance = mesh.boundingSphere.distanceToPoint(eye);
+      const sphere = mesh.boundingSphere;
+      const distance = sphere.distanceToPoint(eye);
       // 山麓從低處只看得到遠方的稜線。依觀察高度和距離逐漸補回整片森林。
       const { forest } = mesh.userData;
       if (forest) {
@@ -491,7 +526,19 @@ export default function outerCity(scene, mats, terrain) {
         const far = THREE.MathUtils.smoothstep(distance, 2200, 4900);
         mesh.count = Math.ceil(forest * (1 - .79 * (1 - detail) * far));
       }
-      mesh.visible = Boolean(forest) || distance < reach + (mesh.material === green ? 430 : 0);
+      let visible = Boolean(forest) || distance < reach + (mesh.material === green ? 430 : 0);
+      // 僅以左右及前後四個裁切面剔除，保留上方山嶺在水面鏡射中的完整輪廓。
+      if (visible && planes && distance > 180) {
+        const guard = -(sphere.radius + 45);
+        if (planes[0].distanceToPoint(sphere.center) < guard
+          || planes[1].distanceToPoint(sphere.center) < guard
+          || planes[4].distanceToPoint(sphere.center) < guard
+          || planes[5].distanceToPoint(sphere.center) < guard) {
+          visible = false;
+        }
+      }
+      mesh.visible = visible;
+      if (!visible) return;
       const { simple } = mesh.userData;
       if (ornament.has(simple)) {
         mesh.geometry = position.y < 290 && distance < detailRange ? ornament.get(simple) : simple;

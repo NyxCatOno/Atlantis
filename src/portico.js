@@ -48,6 +48,7 @@ export const beatenSilver = `
 // 反射光線在廊頂、地面或背牆的位置按實際柱位重新投影，
 // 沿著柱列的分量維持局部座標，避免所有柱身都只反映同一扇正門。
 export const porticoReflection = `
+  #ifdef PORTICO_SILVER
   if (craft == 14.) {
     vec3 viewDir = normalize(toEye);
     vec3 axis = inverseTransformDirection(normal,viewMatrix);
@@ -75,4 +76,5 @@ export const porticoReflection = `
     reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular,
       localLight*tint*(.91-.41*roughnessFactor),.87*(1.-.55*patina));
   }
+  #endif
 `;

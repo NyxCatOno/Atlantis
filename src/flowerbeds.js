@@ -109,10 +109,10 @@ export default function flowerbeds(herbs) {
     root.userData.dynamic = true;
     scene.add(root);
     const draws = [];
-    function batch(label, geometry, surface, count) {
+    function batch(label, geometry, surface, count, shadows = true) {
       const mesh = new THREE.InstancedMesh(geometry, surface, count);
       mesh.name = label;
-      mesh.castShadow = true;
+      mesh.castShadow = shadows;
       mesh.receiveShadow = true;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.count = 0;
@@ -121,7 +121,7 @@ export default function flowerbeds(herbs) {
       root.add(mesh);
       return mesh;
     }
-    const distantHerbs = batch('遠草', herbs.geometry, herbs.mat, 16200);
+    const distantHerbs = batch('遠草', herbs.geometry, herbs.mat, 16200, false);
     const catalog = [];
     for (let code = 0; code < 12; code += 1) {
       const kind = code % 4;
@@ -130,7 +130,7 @@ export default function flowerbeds(herbs) {
         catalog.push([
           batch('花萼與雄蕊', wildflowers(kind, type, 0), material, 90),
           batch('花叢', wildflowers(kind, type, 1), material, 250),
-          batch('遠花', wildflowers(kind, type, 2), material, 1420),
+          batch('遠花', wildflowers(kind, type, 2), material, 1420, false),
         ]);
       } else {
         catalog.push([
@@ -170,21 +170,31 @@ export default function flowerbeds(herbs) {
     const last = new THREE.Vector3(0, -900, 0);
     const facing = new THREE.Vector3();
     const previous = new THREE.Vector3();
+    const frustum = new THREE.Frustum();
+    const projView = new THREE.Matrix4();
+    const pt = new THREE.Vector3();
     let field = 0;
     let lastQuality = -1;
+    let lastSealed = false;
     return (camera) => {
       const eye = camera.position;
       const quality = camera.userData.quality?.percent ?? 50;
+      const sealed = Boolean(camera.userData.templeSealed);
       camera.getWorldDirection(facing);
       if (last.distanceToSquared(eye) < .021 && Math.abs(camera.fov - field) < 2
-        && previous.dot(facing) > .997 && quality === lastQuality) return;
+        && previous.dot(facing) > .997 && quality === lastQuality && sealed === lastSealed) return;
       lastQuality = quality;
+      lastSealed = sealed;
       last.copy(eye);
       previous.copy(facing);
       field = camera.fov;
       const zoom = THREE.MathUtils.clamp(51 / field, .94, 1.51);
-      root.visible = eye.y < 260 && eye.y > 0;
+      root.visible = !sealed && eye.y < 260 && eye.y > 0;
       if (!root.visible) return;
+      camera.updateMatrixWorld();
+      projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(projView);
+      const { planes } = frustum;
       if (!filled && eye.x * eye.x + eye.z * eye.z < 315 * 315) {
         hedges(scene, hedgeMaterial);
         clearPalms(scene, cells, catalog);
@@ -196,14 +206,29 @@ export default function flowerbeds(herbs) {
       close.length = 0;
       for (const { u, v, entries } of cells.values()) {
         if ((u - eye.x) ** 2 + (v - eye.z) ** 2 > 248 ** 2) continue;
+        // 整格位於視錐外側時直接跳過，保留鄰近相機的格以承接腳邊投影。
+        if ((u - eye.x) ** 2 + (v - eye.z) ** 2 > 24 ** 2) {
+          pt.set(u, eye.y, v);
+          if (planes[0].distanceToPoint(pt) < -18 || planes[1].distanceToPoint(pt) < -18
+            || planes[4].distanceToPoint(pt) < -18 || planes[5].distanceToPoint(pt) < -18) continue;
+        }
         for (const p of entries) {
-          const sq = (p.x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (p.z - eye.z) ** 2;
+          const dx = p.x - eye.x;
+          const dy = p.y - eye.y;
+          const dz = p.z - eye.z;
+          const sq = dx * dx + dy * dy + dz * dz;
           const flower = p.variety < 8;
           if (p.variety === 12 && sq > 24 * 24) continue;
           if (sq > (flower ? 66 : 232) ** 2) continue;
-          // 鏡頭後方的枝葉只留會在近景投影的範圍。
-          const forward = (p.x - eye.x) * facing.x + (p.y - eye.y) * facing.y + (p.z - eye.z) * facing.z;
-          if (forward < -3.5 && forward * forward > sq * .01) continue;
+          const forward = dx * facing.x + dy * facing.y + dz * facing.z;
+          // 近處保留全方位投影與腳邊花草，8 公尺外按實際視錐剔除畫面外植株。
+          if (sq > 64) {
+            pt.set(p.x, p.y, p.z);
+            const margin = -1.8;
+            if (planes[0].distanceToPoint(pt) < margin || planes[1].distanceToPoint(pt) < margin
+              || planes[2].distanceToPoint(pt) < margin || planes[3].distanceToPoint(pt) < margin
+              || planes[4].distanceToPoint(pt) < margin) continue;
+          } else if (forward < -3.5 && forward * forward > sq * .01) continue;
           const options = catalog[p.variety];
           const size = p.size * zoom;
           if (budget && sq < Math.min(2.75, 1.71 * size) ** 2 && forward > -.56) {

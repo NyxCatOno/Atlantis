@@ -2,17 +2,21 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 扇貝放射肋、捲邊與嵌珠。大小兩級共用，沒有為每個龕位另開繪製批次。
-function palmette() {
+function palmette(wSeg = 10, hSeg = 10) {
   const parts = [];
   for (let i = -5; i <= 5; i += 1) {
     const t = i / 5;
-    const petal = new THREE.SphereGeometry(1, 10, 10);
+    const petal = new THREE.SphereGeometry(1, wSeg, hSeg);
     petal.scale(.0155, .101 - .029 * t * t, .018);
     petal.translate(0,.067-.03*t*t,0);
     petal.rotateZ(t*1.26);
     parts.push(petal);
   }
   const result = mergeGeometries(parts);
+  if (wSeg > 5) {
+    result.userData.distant = palmette(5, 4);
+    result.userData.nearDistance = 6.5;
+  }
   result.userData.detailDistance = 26;
   return result;
 }

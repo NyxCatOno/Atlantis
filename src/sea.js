@@ -1,54 +1,27 @@
+import { releaseStaticPixels } from './textureBudget.js';
 import { fireVisibility } from './fireShadows.js';
 import caustics from './caustics.js';
 import refraction from './refraction.js';
 import * as THREE from 'three';
 import { surfaceGrid, shoreMap, seaEdge, swell, littoral, lagoon } from './tide.js';
 import { Water } from 'three/addons/objects/Water.js';
-import { seeded } from './builder.js';
-import spindrift from './spindrift.js';
+import { wind, windSize } from './texturePixels.js';
+import { takeTexture } from './textureBake.js';
 import { spray, updateSpray } from './surf.js';
 import impactField from './impactField.js';
 import breakerVolume from './breakerVolume.js';
 
-// Periodic wind spectrum. Each wave is an integer number of cycles across the tile.
-function wind() {
-  const size = 512;
-  const data = new Uint8Array(size * size * 4);
-  const dx = new Float32Array(size * size);
-  const dz = new Float32Array(size * size);
-  const rnd = seeded(386);
-  const sin = Array.from({ length: size }, (_, i) => Math.sin(2 * Math.PI * i / size));
-  for (let wave = 0; wave < 82; wave += 1) {
-    const waveNumber = Math.round(3 + Math.pow(rnd(), 2) * 93);
-    const phase = Math.floor(rnd() * size);
-    const direction = rnd() * 2.3 - 1.45;
-    const x = Math.round(Math.cos(direction) * waveNumber);
-    const z = Math.round(Math.sin(direction) * waveNumber);
-    const amp = (.25 + (rnd() * .75)) / Math.pow(waveNumber, .19);
-    for (let j = 0; j < size; j += 1) {
-      let s = phase + (z * j);
-      for (let i = 0; i < size; i += 1) {
-        const k = j * size + i;
-        const v = sin[s & (size - 1)] * amp;
-        dx[k] += v * x / waveNumber;
-        dz[k] += v * z / waveNumber;
-        s += x;
-      }
-    }
-  }
-  for (let i = 0; i < dx.length; i += 1) {
-    const n = 126 / Math.hypot(dx[i], dz[i], 5);
-    data[4 * i] = 128 + dx[i] * n;
-    data[4 * i + 1] = 128 + dz[i] * n;
-    data[4 * i + 2] = 128 + 5 * n;
-  }
-  spindrift(data, size, seeded(712));
-  const tex = new THREE.DataTexture(data, size, size);
+function windTexture() {
+  const tex = new THREE.DataTexture(null, windSize, windSize);
+  const pending = takeTexture('wind');
+  if (pending) tex.image = pending;
+  else tex.image.data = wind();
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipMapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
+  releaseStaticPixels(tex);
   tex.needsUpdate = true;
   return tex;
 }
@@ -56,7 +29,7 @@ function wind() {
 export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun) {
   const water = new Water(surfaceGrid(mobile), {
     textureWidth: mobile ? 640 : 1280, textureHeight: mobile ? 384 : 768,
-    waterNormals: wind(), sunDirection, fog: true,
+    waterNormals: windTexture(), sunDirection, fog: true,
   });
   water.rotation.x = -Math.PI / 2;
   water.receiveShadow = true;
@@ -87,29 +60,7 @@ export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun)
   );
   const light = caustics(mobile, { value: sunDirection }, nightLight);
   const pool = refraction(scene, mobile, mat.uniforms, light.uniforms);
-  const renderMirror = water.onBeforeRender.bind(water);
   const direction = new THREE.Vector3();
-  let previous = '';
-  // 船、行人與車馬會經過鏡面，固定視角也要更新。
-  water.onBeforeRender = (renderer, root, camera) => {
-    shore.update(camera.position);
-    const scale = camera.userData.quality?.mirror ?? 1;
-    mat.uniforms.mirrorsEnabled.value = scale > 0;
-    const mirror = mat.uniforms.mirrorSampler.value.renderTarget;
-    const width = Math.min(mobile ? 640 : 1280, 1280 * scale);
-    mirror.setSize(width || 1, width * .6 || 1);
-    if (!scale || camera.position.y >= 260) {
-      mat.uniforms.eye.value.copy(camera.position);
-      previous = '';
-      return;
-    }
-    const pose = [width, camera.userData.quality?.percent, camera.matrixWorld.elements.join(), camera.aspect, camera.fov, sunDirection.x,
-      camera.userData.population, Math.floor(15 * mat.uniforms.time.value)].join('/');
-    if (pose !== previous) {
-      root.userData.withSilhouettes(() => renderMirror(renderer, root, camera), 'sea');
-      previous = pose;
-    }
-  };
   const droplets = mobile ? null : spray(mat.uniforms);
   const contacts = impactField(droplets, mat.uniforms);
   const surge = mobile ? null : breakerVolume(scene, mat.uniforms);
@@ -118,7 +69,7 @@ export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun)
     scene.add(droplets);
   }
   scene.add(water);
-  return {
+  const sea = {
     wake, vesselForms, wakeLimit, oars, berth, time: mat.uniforms.time,
     capillaries: mat.uniforms.normalSampler,
     light: { ...light.uniforms, keyPower },
@@ -143,8 +94,9 @@ export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun)
       const { position } = camera;
       const { x, y, z } = position;
       const r = Math.hypot(x, z);
-      // 低處由港岸擋住水面時避免渲染不可見的第二座城。
-      const inland = r < 201 || (r > 402 && r < 498) || (r > 802 && r < 998);
+      // 低處由港岸與外城街區擋住水面時避免渲染不可見的第二座城。
+      const outerInland = r > 1395 && r < 6310 && (z < 1310 || Math.abs(x) > 58);
+      const inland = r < 201 || (r > 402 && r < 498) || (r > 802 && r < 998) || outerInland;
       const hall = Math.abs(x) < 19 && z > -62 && z < 22 && y < 68;
       // 進城方向由城門石基和路面遮擋。轉向水道時恢復鏡面。
       camera.getWorldDirection(direction);
@@ -159,5 +111,73 @@ export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun)
       mat.uniforms.sprayActive.value = Boolean(droplets?.visible);
       pool.update(camera, water.visible);
     },
+  };
+  water.onBeforeRender = waterMirror(water, shore, mobile, sea);
+  return sea;
+}
+
+export function waterMirror(water, shore, mobile, sea) {
+  const renderMirror = water.onBeforeRender.bind(water);
+  const { uniforms } = water.material;
+  const mirror = uniforms.mirrorSampler.value.renderTarget;
+  // 與 Three.js 相機保留相同精度，否則 Float32 捨入就會讓靜止鏡位每幀失效。
+  const pose = new THREE.Matrix4();
+  const projection = new THREE.Matrix4();
+  const light = new THREE.Vector3();
+  let lastTime = NaN;
+  let lastFrame = NaN;
+  let lastOffset;
+  let lastVessel;
+  let lastQuality;
+  let lastPopulation;
+  let lastFov;
+  let lastAspect;
+  let lastZoom;
+  return (renderer, root, camera) => {
+    shore.update(camera.position);
+    const { quality, population } = camera.userData;
+    const scale = quality?.mirror ?? 1;
+    uniforms.mirrorsEnabled.value = scale > 0;
+    const width = Math.min(mobile ? 640 : 1280, 1280 * scale) || 1;
+    if (mirror.width !== width) {
+      mirror.setSize(width, Math.max(1, width * .6));
+      lastTime = NaN;
+    }
+    if (!scale || camera.position.y >= 260) {
+      uniforms.eye.value.copy(camera.position);
+      lastTime = NaN;
+      return;
+    }
+    // 靜止取樣與 4K 快門保留每個 TAA 相位。動畫前進時沿用同一組倒影投影與貼圖，
+    // 仍以 15 Hz 更新船與燈影。日照跳時、回放或跟船快轉需立即更新。
+    const time = uniforms.time.value;
+    const sun = uniforms.sunDirection.value;
+    const { passage } = sea;
+    const sameSample = time === lastTime && projection.equals(camera.projectionMatrix);
+    // 狹窄航道的兩岸和拱門在水中形成高對比邊線，每個取樣都需要當下的投影。
+    const { x, z } = camera.position;
+    const canal = z > 1300 && z < 6391 && Math.abs(x) < 52;
+    const advancing = !canal && time > lastFrame
+      && Math.floor(15 * time) === Math.floor(15 * lastTime);
+    lastFrame = time;
+    if ((sameSample || advancing)
+      && lastOffset === passage?.offset && lastVessel === passage?.aboard
+      && lastQuality === quality?.percent && lastPopulation === population
+      && lastFov === camera.fov && lastAspect === camera.aspect && lastZoom === camera.zoom
+      && pose.equals(camera.matrixWorld)
+      && light.distanceToSquared(sun) <= (advancing ? .0018 ** 2 : 0)) return;
+    lastTime = NaN;
+    root.userData.withSilhouettes(() => renderMirror(renderer, root, camera), 'sea');
+    lastTime = time;
+    lastOffset = passage?.offset;
+    lastVessel = passage?.aboard;
+    lastQuality = quality?.percent;
+    lastPopulation = population;
+    lastFov = camera.fov;
+    lastAspect = camera.aspect;
+    lastZoom = camera.zoom;
+    pose.copy(camera.matrixWorld);
+    projection.copy(camera.projectionMatrix);
+    light.copy(sun);
   };
 }

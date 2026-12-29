@@ -60,18 +60,24 @@ export function palaceHeight(x, z) {
 }
 
 // 單一柱身網格包含柱腹曲線與連續凹槽，陰影也會沿槽線轉折。
-function shaftGeometry() {
+function shaftGeometry(samples = 7, rings = 9) {
   const geometry = new THREE.BufferGeometry();
   const points = [];
   const faces = [];
   const flutes = 24;
-  const samples = 7;
   const density = flutes * samples;
   const profile = [[0, 1]];
-  for (let drum = 1; drum < 9; drum += 1) {
-    const h = drum / 9;
-    const r = 1 - .153 * h + .038 * Math.sin(Math.PI * h);
-    profile.push([h - .0013, r], [h, r - .014], [h + .0013, r]);
+  if (samples > 3) {
+    for (let drum = 1; drum < rings; drum += 1) {
+      const h = drum / rings;
+      const r = 1 - .153 * h + .038 * Math.sin(Math.PI * h);
+      profile.push([h - .0013, r], [h, r - .014], [h + .0013, r]);
+    }
+  } else {
+    for (let step = 1; step < rings; step += 1) {
+      const h = step / rings;
+      profile.push([h, 1 - .153 * h + .038 * Math.sin(Math.PI * h)]);
+    }
   }
   profile.push([1, .847]);
   profile.forEach(([y, size], row) => {
@@ -88,6 +94,7 @@ function shaftGeometry() {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
   geometry.setIndex(faces);
   geometry.computeVertexNormals();
+  if (samples > 3) geometry.userData.distant = shaftGeometry(3, 4);
   return geometry;
 }
 
