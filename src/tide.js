@@ -280,12 +280,15 @@ vec4 reentry(vec2 water, float seconds, float pixel) {
     if (t<.0 || t>.56) continue;
     float energy = (.44+.56*force)*(1.-smoothstep(.16+.86*flight,.47+1.63*flight,reach))
       *smoothstep(.0,.024,t)*(1.-smoothstep(.09,.56,t))*(1.-smoothstep(.18,.24,r));
-    float x = r-.011-t*(.38+.1*seed.x);
-    float width = .013+.04*t+pixel;
+    float x = r-.007-t*(.29+.19*seed.x);
+    float width = .007+.028*t+pixel;
     float crest = exp(-abs(x)/width);
-    float slope = sin(x*128.)*(crest-.36*exp(-abs(x+.05)/width));
-    float pit = 1.-smoothstep(.0,.041+.072*t,r);
-    result += energy*vec4(.42*slope*delta/max(.001,r),crest,pit);
+    float slope = sin(x*155.)*(crest-.31*exp(-abs(x+.042)/width));
+    // Air entrainment lasts only at touchdown. The widening wavelet
+    // afterwards displaces the reflected sky and does not emit white light.
+    float aeration = 1.-smoothstep(.009,.091,t);
+    float pit = 1.-smoothstep(.0,.019+.032*t,r);
+    result += energy*vec4(.28*slope*delta/max(.001,r),crest*aeration,pit*aeration);
   }
   return result;
 }
@@ -421,7 +424,7 @@ export const lagoon = `
   if (sprayActive && masonry>.0 && beach<3. && d<12. && pixel<.015) {
     closeSpray = masonry*(1.-smoothstep(1.6,3.,beach))*(1.-smoothstep(5.,12.,d))
       *(1.-smoothstep(.004,.015,pixel))*smoothstep(.31,.70,eye.y);
-    landing = closeSpray*reentry(p+.013*n+.009*gust,time,pixel);
+    landing = closeSpray*reentry(p+.041*n+.025*gust+.014*chop,time,pixel);
     slope += landing.xy;
   }
   vec3 N = normalize(vec3(slope.x,1.,slope.y));
@@ -647,7 +650,7 @@ export const lagoon = `
         +.34*dot(foamSkin.rg-.5,sunDirection.xz));
     }
   }
-  white = mix(white,1.,clamp(.46*landing.z+.68*landing.w,.0,.9));
+  white = mix(white,1.,clamp(.12*landing.z+.24*landing.w,.0,.4));
   vec3 diffuseFoam = vec3(.84,.935,.918)*(.053+.28*skyFill
     + .77*shade*keyPower*sunColor*(.62+.38*max(.0,dot(N,sunDirection))));
   rgb = mix(rgb,diffuseFoam*frothLight,white);
