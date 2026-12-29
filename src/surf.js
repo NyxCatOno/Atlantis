@@ -3,7 +3,7 @@ import { seeded } from './builder.js';
 import { breakwater } from './breakwater.js';
 import { skyCoordinates } from './skyField.js';
 import encounters from './encounters.js';
-import { rolls } from './parcelLaunch.js';
+import { fragmentSlots, rolls } from './parcelLaunch.js';
 
 // A shoreward train with oblique interference. Position and period are shared
 // by the water vertices, broken crest and droplets released at the harbour.
@@ -150,7 +150,7 @@ export const sprayFlight = `
   }
 `;
 
-const brim = `
+export const brim = `
   // Match the facing stones of the drum and the projecting timbers that
   // carry the mooring rings along the quay. Avoid firing from inside them.
   float rockLip(vec2 point, bool drum) {
@@ -194,7 +194,46 @@ export const dropPhysics = `
     return offset.y+dot(gradient,residual+offset.xz);
   }
 
+  #ifdef AIRBORNE_CONTACTS
+    ivec2 encounterSlot() {
+      #ifdef IMPACT_POINTS
+        int slot = gl_VertexID;
+      #else
+        int slot = gl_InstanceID;
+      #endif
+      return ivec2((slot % 256)*4,slot/256);
+    }
+    void readEncounter(inout Parcel parcel, ivec2 ref, vec4 info) {
+      vec4 eventPoint = texelFetch(collisionTable,ref,0);
+      vec4 state = texelFetch(collisionTable,ref+ivec2(1,0),0);
+      parcel.axis = texelFetch(collisionTable,ref+ivec2(3,0),0);
+      parcel.encounter = info.w;
+      parcel.age = max(.0,time-eventPoint.w);
+      parcel.start = eventPoint.xyz;
+      parcel.speed = state.xyz;
+      parcel.diameter = state.w;
+      parcel.drag = .155+.0032/state.w;
+      parcel.drift = vec3(info.x,-9.81/parcel.drag,info.y);
+    }
+  #endif
+
   bool releaseParcel(out Parcel parcel) {
+    #ifdef AIRBORNE_CONTACTS
+      // A detached daughter has no cyclic launch. Its slot becomes live
+      // at the instant the neck breaks, in both the image and the atlas.
+      if (origin.y>.5) {
+        if (!hasCollisions) return false;
+        ivec2 ref = encounterSlot();
+        vec4 info = texelFetch(collisionTable,ref+ivec2(2,0),0);
+        if (info.w<=.0 || time-info.z>2.22) return false;
+        readEncounter(parcel,ref,info);
+        parcel.flightAge = max(.0,time-info.z);
+        parcel.grain = fract(info.z*71.89+parcel.diameter*217.6);
+        parcel.force = clamp(length(parcel.speed)*.25,.38,1.);
+        parcel.scatter = fract(info.z*277.14);
+        return true;
+      }
+    #endif
     vec2 p = origin.xz;
     vec3 scatter = fract(launch.w*vec3(71.23,189.47,541.7));
     float phase = incoming(p,time);
@@ -237,27 +276,13 @@ export const dropPhysics = `
     parcel.axis = vec4(0.);
     #ifdef AIRBORNE_CONTACTS
       if (hasCollisions) {
-        #ifdef IMPACT_POINTS
-          int slot = gl_VertexID;
-        #else
-          int slot = gl_InstanceID;
-        #endif
-        ivec2 ref = ivec2((slot % 256)*4,slot/256);
+        ivec2 ref = encounterSlot();
         vec4 info = texelFetch(collisionTable,ref+ivec2(2,0),0);
         // The slot is reused by successive waves. Match the original
         // birth before applying a deflection or removing a merged drop.
         if (info.w!=.0 && abs(info.z-release)<.04) {
           if (info.w<.0) return false;
-          vec4 eventPoint = texelFetch(collisionTable,ref,0);
-          vec4 state = texelFetch(collisionTable,ref+ivec2(1,0),0);
-          parcel.axis = texelFetch(collisionTable,ref+ivec2(3,0),0);
-          parcel.encounter = info.w;
-          parcel.age = max(.0,time-eventPoint.w);
-          parcel.start = eventPoint.xyz;
-          parcel.speed = state.xyz;
-          parcel.diameter = state.w;
-          parcel.drag = .155+.0032/state.w;
-          parcel.drift = vec3(info.x,-9.81/parcel.drag,info.y);
+          readEncounter(parcel,ref,info);
         }
       }
     #endif
@@ -376,13 +401,14 @@ const dropVertex = `
     vec3 delta = cameraPosition-origin;
     float range2 = dot(delta,delta);
     gl_Position = vec4(2.,2.,2.,1.);
-    if (range2>11025.) return;
+    if (origin.y<.5 && range2>11025.) return;
     Parcel parcel;
     if (!releaseParcel(parcel) || parcel.age>1.91) return;
+    if (origin.y>.5) range2 = dot(cameraPosition-parcel.start,cameraPosition-parcel.start);
     float age = parcel.age;
     float force = parcel.force;
     float grain = parcel.grain;
-    float kick = launch.w;
+    float kick = origin.y>.5 ? parcel.scatter : launch.w;
     float size = parcel.diameter;
     float apex = apexTime(parcel);
     vec3 speedWorld;
@@ -431,7 +457,7 @@ const dropVertex = `
       float phase = age*sqrt(.000576/(radius*radius*radius));
       float ring = .17*exp(-.84*phase)*sin(phase*2.24);
       float neck = smoothstep(.0,1.25,phase);
-      if (parcel.encounter>1.5) {
+      if (parcel.encounter==2.) {
         junction = vec4(projected,parcel.axis.w,1.-neck);
         extent += .91*(1.-neck);
       }
@@ -453,7 +479,8 @@ const dropVertex = `
     float vibration = parcel.flightAge*mix(53.,16.,smoothstep(.002,.019,size));
     tumble = vec4(sin(grain*27.+vibration),cos(39.*kick+vibration*1.42),behind/span,cord);
     exposed = illumination();
-    float fade = aboveSurface()*smoothstep(.0,.038,parcel.flightAge)*(1.-smoothstep(48.,105.,sqrt(range2)))
+    float emergence = origin.y>.5 && parcel.encounter!=5. ? 1. : smoothstep(.0,.038,parcel.flightAge);
+    float fade = aboveSurface()*emergence*(1.-smoothstep(48.,105.,sqrt(range2)))
       *life*smoothstep(.16,.56,-mv.z);
     float coverage = min(1.,size*size/(4.*radius*span));
     float opacity = fade*(.23+.54*force)*min(1.,coverage*2.26);
@@ -721,7 +748,19 @@ export function spray({ time, sunColor, sunDirection, nightLight, keyPower, norm
     const anchors = new Float32Array(sites.flatMap(({ x, z }) => [x, 0, z]));
     const flows = new Float32Array(sites.flatMap(({ nx, arc, start, end }) => [nx, Number(arc), start, end]));
     const sheet = new THREE.Mesh(instances(grid, anchors, flows, boundingSphere), film);
-    const drops = new THREE.Mesh(instances(quad, position.array, launch.array, boundingSphere), beads);
+    // The tail contains no live recurrent emitters. Its active prefix
+    // shares the original two draw calls, including the mirror pass.
+    const xyz = new Float32Array((position.count + fragmentSlots) * 3);
+    const seeds = new Float32Array((position.count + fragmentSlots) * 4);
+    xyz.set(position.array);
+    seeds.set(launch.array);
+    for (let i = 0; i < fragmentSlots; i += 1) {
+      const j = position.count + i;
+      xyz.set([side * breakwater.centerX, 1, breakwater.headZ], j * 3);
+      seeds.set([side, 0, 0, (i + .5) / fragmentSlots], j * 4);
+    }
+    const drops = new THREE.Mesh(instances(quad, xyz, seeds, boundingSphere), beads);
+    drops.geometry.instanceCount = position.count;
     drops.onBeforeRender = (renderer, scene, camera) => {
       imageHeight.value = renderer.getCurrentViewport(screen).w;
       sprayWindow.value.z = 0;

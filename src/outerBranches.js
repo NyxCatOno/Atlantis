@@ -3,6 +3,7 @@ import { seeded } from './builder.js';
 import { bark, leafIrradiance } from './botany.js';
 import { airPerspective } from './countryside.js';
 import { streetOlives } from './trees.js';
+import outerSprays from './outerSprays.js';
 
 const tau = Math.PI * 2;
 const { Vector3 } = THREE;
@@ -179,7 +180,8 @@ function branches(kind) {
   // Bake the skylight blocked by higher sprays once per species. Both the
   // standing mesh and its distant atlas read these same five vertex values.
   const aspect = upright ? .236 : .391;
-  sprays.forEach(({ centre, radius, start }) => {
+  sprays.forEach((spray) => {
+    const { centre, radius, start } = spray;
     let cover = 0;
     for (const other of sprays) {
       const h = (other.centre.y - centre.y) / aspect;
@@ -191,6 +193,7 @@ function branches(kind) {
       if (overlap > 0) cover += overlap * overlap * (1 - h / 1.26);
     }
     const transmission = .57 + .58 / (1 + cover * .27);
+    spray.exposure = transmission * shading[start + 4] / 1.12;
     for (let k = start; k < start + 5; k += 1) shading[k] *= transmission;
   });
   const geo = new THREE.BufferGeometry();
@@ -200,50 +203,78 @@ function branches(kind) {
   geo.setAttribute('light', new THREE.Float32BufferAttribute(shading, 1));
   geo.setIndex(indices);
   geo.computeBoundingSphere();
-  return geo;
+  return { trunk: geo, bough: outerSprays(sprays, kind, trunk, girth) };
 }
 
-// 以樹高決定何時需要看見分枝。兩種模型使用互補的像素遮罩，飛行中不會瞬間整排切換。
+// 以樹高決定何時需要看見分枝。三個層次使用互補的像素遮罩，飛行中不會瞬間整排切換。
 export const leafMap = branchlets();
-export const trunks = Array.from({ length: 8 }, (_, i) => branches(i));
+const profiles = Array.from({ length: 8 }, (_, i) => branches(i));
+export const trunks = profiles.map(({ trunk }) => trunk);
+export const boughs = profiles.map(({ bough }) => bough);
 
 export const treeBlend = `
+  uniform float groveRange;
+  float groveTree(vec3 centre, float h) {
+    float limit = max(1.,clamp(h,5.,19.) * groveRange);
+    return 1. - smoothstep(.76,1.,length(cameraPosition - centre)/limit);
+  }
+  float cityFade(vec3 centre) {
+    float reach = 420.+max(0.,cameraPosition.y-23.)*54.;
+    return length(centre.xz)<6350. ? smoothstep(reach,reach+404.,distance(cameraPosition,centre)) : 0.;
+  }
   float nearTree(vec3 centre, float h) {
     float cutoff = clamp(h * 20., 86., 458.);
     return 1. - smoothstep(.68,1.,length(cameraPosition - centre)/cutoff);
   }
 `;
 export const stipple = `
-  float fleck = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715))));
+  // Break up repeating diagonal stripes across long rows of trees.
+  vec3 grainSeed = fract(gl_FragCoord.xyx * vec3(.1031,.1030,.0973));
+  grainSeed += dot(grainSeed,grainSeed.yzx + 33.33);
+  float fleck = fract((grainSeed.x + grainSeed.y) * grainSeed.z);
 `;
 
-function material() {
+function material(range, middle = false) {
   const mat = new THREE.MeshLambertMaterial({
-    side: THREE.DoubleSide, alphaTest: .41, map: leafMap,
+    side: THREE.DoubleSide, alphaTest: middle ? .31 : .41, map: leafMap,
   });
+  mat.customProgramCacheKey = () => middle ? 'outer-sprays' : 'outer-branches';
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.groveRange = range;
     shader.uniforms.barkScan = { value: bark.map };
-    const vary = 'varying vec3 vHill; varying vec2 vBranch;\n';
+    const vary = 'varying vec3 vHill; varying vec3 vBranch;\n';
     shader.vertexShader = vary + 'attribute float light;\n' + treeBlend
       + shader.vertexShader.replace('#include <begin_vertex>', `
         #include <begin_vertex>
         float h = length(instanceMatrix[1].xyz);
         vec3 centre = instanceMatrix[3].xyz + vec3(0.,.61*h,0.);
-        vBranch = vec2(light,nearTree(centre,h));
+        vBranch = vec3(light,nearTree(centre,h),${middle ? 'groveTree(centre,h)' : '0.'});
+        ${middle ? 'vBranch.y = max(vBranch.y,cityFade(centre));' : ''}
         // A single growth field bends both wood and leaves. Taper it out
         // before the transition to the projected views of the same tree.
         vec2 drift = fract(centre.xz * vec2(.231,.1387) + centre.zx * .0657) - .5;
-        float growth = smoothstep(.12,.84,position.y) * smoothstep(.79,1.,vBranch.y);
+        float growth = smoothstep(.12,.84,position.y)
+          * ${middle ? '.44' : '(.44+.56*smoothstep(.79,1.,vBranch.y))'};
         float exposure = dot(position.xz,drift);
         transformed.xz += growth * (drift * .31 + position.xz * exposure * .28);
-        transformed.y += growth * exposure * .143;
+        // Inclination and individual forks vary independently within a stand.
+        // The lowest trunk vertices stay planted and the bend decays before
+        // the switch to the atlas baked from the undistorted branch tips.
+        float crown = smoothstep(.23,.70,position.y);
+        float bend = dot(drift,position.zx)*2.1;
+        float tip = sin(6.7*position.x+4.3*position.z+9.2*position.y+5.6*bend);
+        crown *= ${middle ? 'smoothstep(.12,.72,vBranch.z)' : '1.'};
+        float fork = crown * (.075*tip+.09*bend);
+        transformed.xz += position.xz * fork;
+        transformed.y += growth * exposure * .143 + .36*fork;
+        vBranch.x *= 1.+.16*tip*crown;
         vHill = (instanceMatrix * vec4(transformed,1.)).xyz;
         if (light < 0.) vMapUv.y += dot(drift,vec2(.36,.63));
       `);
     shader.fragmentShader = vary + 'uniform sampler2D barkScan;\n'
       + shader.fragmentShader.replace('#include <map_fragment>', `
       ${stipple}
-      if (fleck >= vBranch.y) discard;
+      ${middle ? 'if (fleck < vBranch.y || fleck >= vBranch.z) discard;' : 'if (fleck >= vBranch.y) discard;'}
       bool wood = vBranch.x < 0.;
       vec3 relief = vec3(0.);
       if (wood) {
@@ -275,6 +306,15 @@ function material() {
       #endif
       ${leafIrradiance}
       outgoingLight += diffuseColor.rgb * (wood ? .184 : .166) * leafLight;
+      ${middle ? `
+        // Each merged lobe represents inward- and outward-facing shoots.
+        // Diffuse sky still reaches the upper scales of backlit trees.
+        if (!wood) {
+          float exposed = smoothstep(.28,1.22,vBranch.x);
+          outgoingLight += reflectedLight.indirectDiffuse * (.25 + .37 * exposed);
+          outgoingLight += diffuseColor.rgb * leafLight * (.12 + .18 * exposed);
+        }
+      ` : ''}
       #include <opaque_fragment>
     `).replace('#include <fog_fragment>', airPerspective);
   };
@@ -284,6 +324,10 @@ function material() {
 // 每次只收集附近格子的樹。高空不保留額外的分枝實例，也不改動外城的遠景批次。
 export default function outerBranches(scene) {
   const source = [];
+  const range = { value: 0 };
+  const grove = [];
+  let previousQuality;
+  let sprays;
   const grid = new Map();
   const cells = 176;
   const key = (x, z) => x * 10000 + z;
@@ -295,6 +339,7 @@ export default function outerBranches(scene) {
     }
     const index = source.length;
     source.push(batch);
+    if (batch.material.userData.groveRange) batch.material.userData.groveRange = range;
     const matrix = batch.instanceMatrix.array;
     for (let i = 0; i < batch.count; i += 1) {
       const j = 16 * i;
@@ -308,16 +353,56 @@ export default function outerBranches(scene) {
   const transform = new THREE.Matrix4();
   const color = new THREE.Color();
   let leaves;
-  const update = (eye) => {
-    if (eye.distanceToSquared(previous) < 24 * 24) return;
+  function append(fans, type, batch, i) {
+    const middle = fans === grove;
+    if (!fans[type]) {
+      if (middle) sprays ??= material(range, true);
+      else leaves ??= material(range);
+      const model = new THREE.InstancedMesh(middle ? boughs[type] : trunks[type],
+        middle ? sprays : leaves, 1536);
+      model.name = middle ? '外林枝簇' : '近望外林';
+      model.userData.suburb = true;
+      model.matrixAutoUpdate = false;
+      model.count = 0;
+      model.receiveShadow = true;
+      fans[type] = model;
+      scene.add(model);
+    }
+    const model = fans[type];
+    batch.getMatrixAt(i, transform);
+    batch.getColorAt(i, color);
+    model.setMatrixAt(model.count, transform);
+    model.setColorAt(model.count, color);
+    model.count += 1;
+  }
+
+  function upload(batch) {
+    if (batch.count === 0) return;
+    batch.computeBoundingSphere();
+    batch.instanceMatrix.needsUpdate = true;
+    batch.instanceColor.needsUpdate = true;
+  }
+
+  const update = (eye, quality = 100) => {
+    if (quality === previousQuality && eye.distanceToSquared(previous) < 24 * 24) return;
     previous.copy(eye);
+    previousQuality = quality;
     markets.forEach((showOlives) => showOlives(eye));
     batches.forEach((batch) => { batch.count = 0; });
-    if (Math.hypot(eye.x, eye.z) < 1250) return;
+    grove.forEach((batch) => { batch.count = 0; });
+    range.value = 0;
+    // Tall trees can enter their middle layer while the eye is still
+    // inside the inner rings. The grid below already bounds the search.
+    if (eye.y > 2240) return;
     const cx = Math.floor(eye.x / cells);
     const cz = Math.floor(eye.z / cells);
-    for (let x = cx - 3; x <= cx + 3; x += 1) {
-      for (let z = cz - 3; z <= cz + 3; z += 1) {
+    const candidates = [];
+    const sizes = new Uint16Array(8);
+    const medium = quality === 50;
+    const limit = medium ? 48 : 60;
+    const extent = quality < 50 ? 3 : Math.ceil((19 * limit + 26) / cells);
+    for (let x = cx - extent; x <= cx + extent; x += 1) {
+      for (let z = cz - extent; z <= cz + extent; z += 1) {
         const section = grid.get(key(x, z));
         if (!section) continue;
         for (let j = 0; j < section.length; j += 1) {
@@ -331,37 +416,39 @@ export default function outerBranches(scene) {
           const pz = matrix[k + 14];
           const h = matrix[k + 5];
           const y = matrix[k + 13] + .61 * h;
-          const max = THREE.MathUtils.clamp(h * 20, 86, 458) + 26;
-          if ((px - eye.x) ** 2 + (pz - eye.z) ** 2 + (y - eye.y) ** 2 > max * max) continue;
+          const near = THREE.MathUtils.clamp(h * 20, 86, 458);
+          const distance = Math.sqrt((px - eye.x) ** 2 + (pz - eye.z) ** 2 + (y - eye.y) ** 2);
+          const reach = (distance - 26) / THREE.MathUtils.clamp(h, 5, 19);
+          if (distance > near + 26 && (quality < 50 || reach >= limit)) continue;
           const seed = px * .0139 + pz * .1361;
           const narrow = Math.hypot(matrix[k], matrix[k + 2]) < h * .265;
           const type = Math.floor((seed - Math.floor(seed)) * (narrow ? 3 : 5)) + (narrow ? 5 : 0);
-          if (!batches[type]) {
-            leaves ??= material();
-            const model = new THREE.InstancedMesh(trunks[type], leaves, 1536);
-            model.name = '近望外林';
-            model.userData.suburb = true;
-            model.matrixAutoUpdate = false;
-            model.count = 0;
-            model.receiveShadow = true;
-            batches[type] = model;
-            scene.add(model);
+          if (distance <= near + 26) append(batches, type, batch, i);
+          if (quality >= 50 && reach < limit && distance >= near * .68 - 26) {
+            candidates.push({ type, batch, i, reach });
+            sizes[type] += 1;
           }
-          const model = batches[type];
-          batch.getMatrixAt(i, transform);
-          batch.getColorAt(i, color);
-          model.setMatrixAt(model.count, transform);
-          model.setColorAt(model.count, color);
-          model.count += 1;
         }
       }
     }
-    batches.forEach((batch) => {
-      if (batch.count === 0) return;
-      batch.computeBoundingSphere();
-      batch.instanceMatrix.needsUpdate = true;
-      batch.instanceColor.needsUpdate = true;
-    });
+    // Shrink the common fade distance instead of dropping random trees.
+    // Both render passes then agree on which layer owns every pixel.
+    const cap = medium ? 2700 : 4200;
+    if (candidates.length) range.value = limit;
+    if (candidates.length > cap || sizes.some((count) => count > 1536)) {
+      candidates.sort((a, b) => a.reach - b.reach);
+    }
+    sizes.fill(0);
+    for (const [j, tree] of candidates.entries()) {
+      if (j >= cap || sizes[tree.type] >= 1536) {
+        range.value = tree.reach;
+        break;
+      }
+      sizes[tree.type] += 1;
+      append(grove, tree.type, tree.batch, tree.i);
+    }
+    batches.forEach(upload);
+    grove.forEach(upload);
   };
   return { add, update };
 }

@@ -57,7 +57,10 @@ test('Each bank accumulates one contact per visible spray launch, including stil
   draw();
   assert.equal(passes.length, 2);
   for (const [i, { points }] of passes.entries()) {
-    const source = banks.children[1 - i].children[1].geometry.attributes;
+    const { geometry } = banks.children[1 - i].children[1];
+    const { attributes: source } = geometry;
+    assert.equal(points.geometry.drawRange.count, geometry.instanceCount);
+    assert.equal(source.origin.getY(geometry.instanceCount - 1), 1);
     assert.equal(points.isPoints, true);
     assert.equal(points.material.uniforms.time, uniforms.time);
     assert.equal(points.geometry.attributes.position.count, source.origin.count);

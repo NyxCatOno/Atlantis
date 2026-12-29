@@ -8,6 +8,7 @@ import { seeded } from './builder.js';
 import spindrift from './spindrift.js';
 import { spray, updateSpray } from './surf.js';
 import impactField from './impactField.js';
+import breakerVolume from './breakerVolume.js';
 
 // Periodic wind spectrum. Each wave is an integer number of cycles across the tile.
 function wind() {
@@ -111,6 +112,7 @@ export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun)
   };
   const droplets = mobile ? null : spray(mat.uniforms);
   const contacts = impactField(droplets, mat.uniforms);
+  const surge = mobile ? null : breakerVolume(scene, mat.uniforms);
   if (droplets) {
     droplets.visible = false;
     scene.add(droplets);
@@ -122,6 +124,7 @@ export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun)
     light: { ...light.uniforms, keyPower },
     transmit(renderer, camera, seconds) {
       contacts(renderer, camera);
+      surge?.(renderer, camera, water.visible);
       if (water.visible) sky.draw(renderer, camera.userData.quality.percent);
       keyPower.value = Math.min(1, sun.intensity / 4.25);
       const { x,y,z } = camera.position;

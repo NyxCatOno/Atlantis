@@ -228,7 +228,7 @@ varying vec4 vCrown;
 varying vec3 vLeaf;
 varying vec3 vShelter;
 varying vec2 vBlade;
-varying vec2 vShell;
+varying vec3 vShell;
 `;
 
 export function leafLight(mat) {
@@ -240,7 +240,9 @@ export function leafLight(mat) {
     shader.uniforms.leafRange = leafRange(mat);
     shader.uniforms.leafBackup = leafBackup(mat);
     shader.uniforms.leafClock = leafClock(mat);
-    const { trees, masks, range, count } = leafCoverage(mat);
+    const { trees, masks, range, count, outer, atlas } = leafCoverage(mat);
+    shader.uniforms.crownRange = outer;
+    shader.uniforms.forkMap = atlas;
     shader.uniforms.leafOwners = trees;
     shader.uniforms.leafCount = count;
     shader.uniforms.leafMasks = masks;
@@ -255,30 +257,41 @@ export function leafLight(mat) {
       float sprout = float(abs(uv.x - .501) < .0001) * (uv.y > .502 ? 2. : 1.);
       float tag = abs(uv.y-.5);
       bool midFan = sprout>.5 && abs(tag-.08)<.001;
-      vShell = vec2(0.);
-      if (leafCount>0 && (midFan || (core+sprout<.5 && leafFan>.5))
-        && length(cameraPosition-origin)<max(midRange,leafRange)+size*2.7) {
+      bool branch = sprout>.5 && abs(tag-.11)<.001;
+      vShell = vec3(0.);
+      if (leafCount>0 && (branch || midFan || (core+sprout<.5 && leafFan>.5))
+        && length(cameraPosition-origin)<max(crownRange,max(midRange,leafRange))+size*2.7) {
         int fan = int(leafFan)-1;
         uint bit = 1u << uint(fan & 31);
         for (int j=0; j<leafCount; ++j) {
-          if (leafOwners[j].w>.5 && all(equal(origin,leafOwners[j].xyz))) {
+          if (leafOwners[j].w!=0. && all(equal(origin,leafOwners[j].xyz))) {
+            vShell.z = max(0.,leafOwners[j].w);
             if ((leafMasks[j*2][fan>>5] & bit)!=0u) vShell.x = leafRange;
             if ((leafMasks[j*2+1][fan>>5] & bit)!=0u) vShell.y = midRange;
             break;
           }
         }
       }
-      if (sprout>.5 && (midFan || abs(tag-.06)<.001)) {
+      if (sprout>.5 && (branch || midFan || abs(tag-.06)<.001)) {
         // Open each fan in depth while approaching. Stems and their
         // leaves use the same origin and settle back before the LOD swap.
         float d = distance((instanceMatrix*vec4(transformed,1.)).xyz,cameraPosition);
         vec3 offset = mat3(instanceMatrix)*twigOffset;
-        float shell = max(leafRange,midRange);
+        float shell = max(.01,max(leafRange,midRange));
         float spread = 1.-smoothstep(.25*shell,.79*shell,d);
-        transformed += twigOffset*spread*min(1.,.16/max(.001,length(offset)));
+        if (branch) {
+          float reach = max(.01,vShell.z);
+          spread = 1.-smoothstep(.33*reach,.88*reach,d);
+          vec3 here = (instanceMatrix*vec4(transformed,1.)).xyz;
+          float gust = sin(dot(here,vec3(.64,.29,.51))-leafClock*1.34);
+          transformed.xz += vec2(.021,-.013)*gust*spread*smoothstep(2.,6.,d)/max(1.,size);
+        } else if (midFan && vShell.z>.5) {
+          spread = max(spread,.81*smoothstep(.48*shell,.86*shell,d));
+        }
+        transformed += twigOffset*spread*min(1.,.19/max(.001,length(offset)));
         // The petiole stays attached. Flex increases along the blade, and
         // neighbouring leaves share a gust without oscillating in lockstep.
-        if (sprout<1.5) {
+        if (sprout<1.5 && !branch) {
           vec3 here = (instanceMatrix*vec4(transformed,1.)).xyz;
           float phase = dot(here,vec3(1.9,.61,-1.03))-leafClock*2.1;
           float flutter = sin(phase*2.76+6.8*color.g)+.39*sin(phase*4.39+age*8.);
@@ -300,7 +313,9 @@ export function leafLight(mat) {
       float farLeaf = smoothstep(2.8, 16., vCrown.z);
       vec2 groveUV = (vLeaf.xz + vLeaf.yy * vec2(.451,.698)) * .112;
       vec3 fleck = texture2D(grain, groveUV).rgb - .5;
+      bool branch = vCrown.w<-.5 && abs(abs(vMapUv.y-.5)-.11)<.001;
       vec4 needles = texture2D(map, vMapUv, -.42);
+      if (branch && vCrown.w>-1.5) needles = texture2D(forkMap,vBlade,-.35);
       vec3 dx = dFdx(vLeaf);
       vec3 dy = dFdy(vLeaf);
       vec2 du = dFdx(vMapUv);
@@ -329,14 +344,18 @@ export function leafLight(mat) {
       // Both meshes use the same wind, offset and ragged world-space
       // boundary. Only retire a particular fan when its successor exists.
       float shellEdge = .85+clamp(.25*fleck.r+.21*fleck.b,-.12,.10);
-      if (vCrown.w<-.5) {
+      if (branch) {
+        if (distanceToLeaf > vShell.z*shellEdge+.09) discard;
+        if (distanceToLeaf < max(vShell.x,vShell.y)*shellEdge-.064) discard;
+        if (vCrown.w>-1.5 && needles.a<.09) discard;
+      } else if (vCrown.w<-.5) {
         float tag = abs(vMapUv.y-.5);
         if (abs(tag-.06)<.001 && distanceToLeaf > leafRange*shellEdge+.045) discard;
         if (abs(tag-.08)<.001) {
           if (distanceToLeaf > midRange*shellEdge+.061) discard;
           if (distanceToLeaf < vShell.x*shellEdge-.043) discard;
         }
-      } else if (abs(vCrown.w)<.5 && distanceToLeaf < max(vShell.x,vShell.y)*shellEdge-.053) {
+      } else if (abs(vCrown.w)<.5 && distanceToLeaf < max(vShell.z,max(vShell.x,vShell.y))*shellEdge-.053) {
         discard;
       }
       float density = fleck.r * .94 + fleck.g * .72 + fleck.b * .48;
@@ -349,7 +368,11 @@ export function leafLight(mat) {
       ` : ''}
       vec3 shade = mix(vec3(.70,.81,1.05),vec3(1.14,1.05,.84),vCrown.x);
       if (vCrown.w < -.5) {
-        if (abs(vMapUv.y - .5) > .09) {
+        if (branch && vCrown.w>-1.5) {
+          float coverage = smoothstep(.23,.78,needles.a);
+          diffuseColor.rgb *= mix(leafBase,needles.rgb,coverage*.86);
+          diffuseColor.a *= needles.a * (1.15+.26*density+.45*farLeaf);
+        } else if (!branch && abs(vMapUv.y - .5) > .09) {
           float fade = smoothstep(7.,13.,distance(vLeaf,cameraPosition));
           if (fade > .0 && fade > fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))) discard;
         }
@@ -369,7 +392,7 @@ export function leafLight(mat) {
       float rib = 0.;
       float margin = 0.;
       vec3 tissue = vec3(0.);
-      float wholeBlade = float(abs(vCrown.w + 1.) < .5);
+      float wholeBlade = float(!branch && abs(vCrown.w + 1.) < .5);
       float across = vBlade.x;
       ${cypress ? `
         if (wholeBlade>.5 && abs(vMapUv.y-.43)<.015) {
@@ -443,6 +466,7 @@ export function leafLight(mat) {
       // 葉面兩側折射方向隨中脈改變，逆光時每片葉子各自發亮。
       vec3 dye = needles.rgb - leafBase;
       float width = (1. - farLeaf) * max(0.,1.-abs(vCrown.w));
+      if (branch && vCrown.w>-1.5) width = .78*(1.-farLeaf);
       vec3 veins = vec3(dye.g - dye.r, dye.b, dye.r - dye.b) * vec3(3.1,1.6,-2.8);
       normal = normalize(normal + mat3(viewMatrix) * (fleck * (.81 + .44 * farLeaf)
         + clamp(veins,vec3(-.47),vec3(.47)) * width));
@@ -517,7 +541,7 @@ export function leafLight(mat) {
       attribute vec2 bladeUV;
       attribute vec3 shelter, twigOffset;
       attribute float leafFan;
-      uniform float leafRange, midRange, leafClock;
+      uniform float leafRange, midRange, leafClock, crownRange;
       uniform int leafCount;
       uniform vec4 leafOwners[${treeSlots}];
       uniform highp uvec4 leafMasks[${treeSlots * 2}];
@@ -525,7 +549,7 @@ export function leafLight(mat) {
     shader.vertexShader = varyings + attributes + shader.vertexShader.replace(
       '#include <project_vertex>', vertex + '\n#include <project_vertex>',
     );
-    shader.fragmentShader = varyings + 'uniform sampler2D grain; uniform vec3 leafBase; uniform float leafRange, midRange;\n'
+    shader.fragmentShader = varyings + 'uniform sampler2D grain, forkMap; uniform vec3 leafBase; uniform float leafRange, midRange;\n'
       + shader.fragmentShader.replace('#include <map_fragment>', fragment)
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n' + normals)
         .replace('#include <opaque_fragment>', light + '\n#include <opaque_fragment>');

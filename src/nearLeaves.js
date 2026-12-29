@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { hasPattern, midCost, patchCost, unfold, unfoldMid } from './frondPattern.js';
+import crownLayer from './crownLayer.js';
+import { crownPattern, hasPattern, midCost, patchCost, unfold, unfoldMid } from './frondPattern.js';
 
 const grids = new WeakMap();
 const ranges = new WeakMap();
@@ -18,6 +19,8 @@ export function leafCoverage(material) {
       count: { value: 0 },
       masks: { value: new Uint32Array(treeSlots * 8) },
       range: { value: 0 },
+      outer: { value: 0 },
+      atlas: { value: material.map },
     });
   }
   return coverage.get(material);
@@ -77,7 +80,7 @@ function viewingCone(eye, camera) {
 
 // A rotated, non-uniformly scaled tree cannot be ranked by the trunk or
 // card centre. Measure the nearest visible point on its eight triangles.
-function gather(sources, eye, limit, camera) {
+function gather(sources, eye, limit, camera, outer, crowns, rows) {
   const { planes, offset, radius } = viewingCone(eye, camera);
   const tri = new THREE.Triangle();
   const temp = new THREE.Vector3();
@@ -87,19 +90,42 @@ function gather(sources, eye, limit, camera) {
   const candidates = [];
   const outside = (plane) => plane.distanceToPoint(tri.a) < 0
     && plane.distanceToPoint(tri.b) < 0 && plane.distanceToPoint(tri.c) < 0;
-  for (const { mesh, cards } of sources) {
-    if ((!mesh.visible && !mesh.userData.suburb) || mesh.boundingSphere.distanceToPoint(eye) > limit) continue;
+  for (const source of sources) {
+    const { mesh, cards, pattern } = source;
+    const reach = pattern ? outer : limit;
+    if ((!mesh.visible && !mesh.userData.suburb) || mesh.boundingSphere.distanceToPoint(eye) > reach) continue;
     for (let i = 0; i < mesh.count; i += 1) {
       mesh.getMatrixAt(i, matrix);
       sphere.copy(mesh.geometry.boundingSphere).applyMatrix4(matrix);
-      if (sphere.distanceToPoint(eye) > limit) continue;
+      const distanceToTree = sphere.distanceToPoint(eye);
+      if (distanceToTree > reach) continue;
+      const tree = new THREE.Vector3().setFromMatrixPosition(matrix);
+      const origin = tree.toArray().join();
+      if (pattern && grids.has(mesh.geometry)) {
+        // Use the actual branch bounds. A tall trunk may reach the camera
+        // even though every leaf lies too high or outside the field of view.
+        let distance = reach;
+        for (const card of cards) {
+          sphere.copy(card.boundingSphere).applyMatrix4(matrix);
+          const d = sphere.distanceToPoint(eye);
+          if (d >= distance) continue;
+          const guard = sphere.radius + .087 * Math.max(0, d);
+          // Fade priority over the screen edge. A hard frustum cut would
+          // abruptly change the radius of every other tree on a pan.
+          let offscreen = 0;
+          for (const plane of planes) {
+            offscreen = Math.max(offscreen, -guard - plane.distanceToPoint(sphere.center));
+          }
+          distance = Math.min(distance, d + 2.6 * offscreen);
+        }
+        if (distance < reach) crowns.push({ source, tree, origin, i, distance });
+      }
+      if (distanceToTree > limit) continue;
       inverse.copy(matrix).invert();
       const focus = eye.clone().applyMatrix4(inverse);
       const shift = offset.clone().applyMatrix3(new THREE.Matrix3().setFromMatrix4(inverse));
       temp.setFromMatrixScale(matrix);
       const scale = 1 / Math.max(.001, Math.min(temp.x, temp.y, temp.z));
-      const tree = new THREE.Vector3().setFromMatrixPosition(matrix);
-      const origin = tree.toArray().join();
       for (const [index, card] of cards.entries()) {
         sphere.copy(card.boundingSphere).applyMatrix4(matrix);
         if (sphere.distanceToPoint(eye) > limit) continue;
@@ -117,7 +143,6 @@ function gather(sources, eye, limit, camera) {
       }
     }
   }
-  const rows = new Map();
   return candidates.sort((a, b) => a.distance - b.distance).filter((hit) => {
     if (!rows.has(hit.origin)) rows.set(hit.origin, rows.size);
     hit.row = rows.get(hit.origin);
@@ -214,14 +239,18 @@ function mark(patches, mid) {
     const { trees, masks, count } = leafCoverage(mesh.material);
     count.value = Math.max(count.value, row + 1);
     tree.toArray(trees.value, row * 4);
-    trees.value[row * 4 + 3] = 1;
+    trees.value[row * 4 + 3] = -1;
     masks.value[row * 8 + (mid ? 4 : 0) + (index >> 5)] |= 1 << (index & 31);
   }
 }
 
 export function nearLeaves(scene, wind) {
   const sources = scene.children.filter((m) => m.isInstancedMesh && grids.has(m.geometry)
-    && hasPattern(m.material.map)).map((mesh) => ({ mesh, cards: grids.get(mesh.geometry) }));
+    && hasPattern(m.material.map)).map((mesh) => ({
+    mesh, cards: grids.get(mesh.geometry), pattern: crownPattern(mesh.material.map),
+    state: leafCoverage(mesh.material),
+  }));
+  const outerLayer = crownLayer(scene, treeSlots);
   if (wind) for (const { mesh } of sources) clocks.set(mesh.material, wind);
   const materials = new Set(sources.map(({ mesh }) => mesh.material));
   const cache = new Set();
@@ -246,8 +275,10 @@ export function nearLeaves(scene, wind) {
     previous.copy(eye);
     for (const layer of pool) layer.visible = false;
     const medium = quality === 50;
-    const hits = quality >= 50 && eye.y < 85
-      ? gather(sources, eye, medium ? 3.75 : 5.35, camera) : [];
+    const rows = new Map();
+    const crowns = [];
+    const hits = quality >= 50 && eye.y < 115
+      ? gather(sources, eye, medium ? 3.75 : 5.35, camera, medium ? 17 : 27, crowns, rows) : [];
     const nearCache = [];
     const midCache = new Map();
     for (const entry of cache) {
@@ -264,9 +295,11 @@ export function nearLeaves(scene, wind) {
       state.trees.value.fill(0);
       state.masks.value.fill(0);
       state.range.value = mid.range;
+      state.outer.value = 0;
     }
     mark(patches, false);
     mark(mid.patches, true);
+    outerLayer(crowns, quality, rows);
     const active = patches.concat(mid.patches);
     active.forEach(({ hit, entry }, j) => {
       const { mesh, i } = hit;

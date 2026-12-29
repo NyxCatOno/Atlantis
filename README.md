@@ -60,11 +60,13 @@ Select the place name in the lower left and search by number or name. The 185 vi
 | 184 | A view through the crown of a garden tree, among its twisting branches |
 | 185 | A downward view of droplets falling back into the sea beside the breakwater |
 
-At 50% texture quality or above, nearby olive, cypress and garden trees open into individual leaves. Try 184 at 09:00 and move slowly between the branches. Behind the closest twigs, a second layer of folded leaves and branching sprays retains depth as the camera moves. Distant branches and clusters beyond the detail budget use textured foliage.
+At 50% texture quality or above, try 184 at 09:00 and move through the garden. Individual leaves give way to folded twigs, then to curved sprays attached to the same branches. The last layer reaches up to 17 m at Medium and 27 m at higher settings. In the outer districts, views 142 and 172 show clusters of leaves around fixed trunks. Trees beyond the geometry budget use shaded side and overhead images.
 
-On desktop, the same setting adds airborne spray at the harbor entrance. Play 183 to watch a wave break against the stone, then 185 to see the water settle. The simulation checks nearby droplets for collisions along their curved paths. A glancing strike can deflect both drops. A slower, direct impact can merge them, conserving volume and momentum. Falling drops drive overlapping ripples and bubbles where they hit the moving surface. At 75% and above, the largest drops also refract the visible quay and sea.
+On desktop at Medium or above, play 183 to watch a wave hit the stone and 185 to see the drops land. Nearby droplets can deflect, merge or split. Faster impacts can produce smaller drops if there is enough energy to form new surfaces. The solver tracks their trajectories, subsequent collisions and individual ripple footprints. At 75% and above, large drops refract a live view of the quay and sea.
 
-The collision solver runs locally around the camera. It predicts the next second in a worker while the current spray is visible. Aerial views retain the breaking wave and foam without simulating individual collisions. This is a particle model with an approximate merge threshold. It does not solve the full three-dimensional flow inside a breaking wave.
+Near either exposed breakwater, a 5.4 m wide volume follows the camera. WebGL 2 advances liquid fraction and velocity in three dimensions at 40 steps per second. A pressure solve redirects flow around the posts and the round beacon, and a surface mesh follows the crest as it curls back. Medium uses 48 × 24 × 48 cells. Higher settings use 64 × 32 × 64 cells.
+
+This is a local approximation. The grid exchanges water with the underlying wave surface. The airborne model shares the wave forcing but uses separate breakup and collision rules. Distant water, aerial views and devices without floating-point render targets use the ocean wave model. Select Minimum to release the local fluid buffers.
 
 Try **City and Plain** at 16:00 and **Blossom** at 09:00. Press **C** to save a photograph without the controls. GitHub and [luckyfish.app](https://www.luckyfish.app/) are in the header on wide screens and in the controls guide on smaller ones.
 
@@ -132,10 +134,11 @@ node scripts/checkStartup.mjs
 
 The checks exercise boarding, replay, quality changes and saved preferences, read back every viewpoint on desktop and emulated mobile, and verify that the loading screen stays in place when a texture is delayed or fails.
 
-To check droplet contacts against the moving wave surface, use the development server (`npm run dev`) and the same Playwright setup. The probe reads particle positions from WebGL2 and compares the main and reflected views. It checks that merged drops produce only one landing, that the ripple field clears between crests and that seeking and resolution changes reproduce the same field. The counts include repeated observations of each contact over time.
+To check droplet contacts against the moving wave surface, use the development server (`npm run dev`) and the same Playwright setup. The probe reads particle positions from WebGL2 and compares the main and reflected views. It checks that merged drops produce only one landing, that the ripple field clears between crests and that seeking and resolution changes reproduce the same field. The counts include repeated observations of each contact over time. The flow probe reads the three-dimensional grid before and after pressure projection. It checks for flow through solid walls, validates the surface crossings and verifies that moving the camera on a paused frame preserves the overlapping cells.
 
 ```sh
 node scripts/checkDrops.mjs http://127.0.0.1:5173/
+node scripts/checkFlow.mjs http://127.0.0.1:5173/
 ```
 
 <details>

@@ -12,6 +12,39 @@ function foliageAtlas() {
   const image = new Uint8Array(width * side * 5 * 4);
   const zBuffer = new Float32Array(side * side);
   const { width: n, data: leaf } = leafMap.image;
+  // Estimate how much of the sky around each visible leaf is blocked by
+  // neighbouring branches. Keep these short- and long-range gradients in
+  // the atlas itself so distant hills need no additional sampler or draw.
+  function shelter(base, overhead, narrow) {
+    const reach = overhead ? 13 : 6;
+    const lift = narrow && !overhead ? 2 : 1;
+    for (let y = 1; y < side - 1; y += 1) {
+      for (let x = 1; x < side - 1; x += 1) {
+        const q = (base + y * width + x) * 4;
+        if (image[q + 2] <= 12) continue;
+        const k = y * side + x;
+        const depth = zBuffer[k];
+        let occlusion = 0;
+        let dx = 0;
+        let dy = 0;
+        for (let step = 3; step <= 9; step += 6) {
+          const scale = reach * (step === 3 ? 1 : .51);
+          const left = x < step ? 0 : THREE.MathUtils.clamp((zBuffer[k - step] - depth) * scale, 0, 1);
+          const right = x + step >= side ? 0 : THREE.MathUtils.clamp((zBuffer[k + step] - depth) * scale, 0, 1);
+          const row = step * side;
+          const down = y < step ? 0 : THREE.MathUtils.clamp((zBuffer[k - row] - depth) * scale / lift, 0, 1);
+          const up = y + step >= side ? 0 : THREE.MathUtils.clamp((zBuffer[k + row] - depth) * scale / lift, 0, 1);
+          dx += left - right;
+          dy += down - up;
+          occlusion += left + right + down + up;
+        }
+        image[q] = THREE.MathUtils.clamp(image[q] + dx * 21, 2, 253);
+        image[q + 1] = THREE.MathUtils.clamp(image[q + 1] + dy * 21, 2, 253);
+        image[q + 2] = THREE.MathUtils.clamp(image[q + 2] * (1.13 - .079 * occlusion), 42, 255);
+      }
+    }
+  }
+
   function project(geometry, kind, view) {
     const { position, normal, light, uv } = geometry.attributes;
     const { array: faces } = geometry.index;
@@ -84,6 +117,7 @@ function foliageAtlas() {
         }
       }
     }
+    shelter(base, overhead, narrow);
   }
   trunks.forEach((geometry, kind) => {
     for (let j = 0; j < 5; j += 1) project(geometry, kind, j);
@@ -125,6 +159,10 @@ function project(shader, shadow = false) {
     vec3 treeX = instanceMatrix[0].xyz/w;
     vec3 treeZ = instanceMatrix[2].xyz/w;
     vec3 transformed = vec3(dot(treeX,offset)/w,offset.y/h,dot(treeZ,offset)/w);
+    // Preserve the same prevailing bend after the branch mesh recedes.
+    // The offset is in the original tree axes, independent of camera yaw.
+    vec2 drift = fract(centre.xz * vec2(.231,.1387) + centre.zx * .0657) - .5;
+    transformed.xz += .136 * smoothstep(.12,.84,transformed.y) * drift;
     float seed = fract(dot(trunk.xz,vec2(.0139,.1361)));
     float kind = w/h < .265 ? 5.+floor(seed*3.) : floor(seed*5.);
     vec2 dir = vec2(dot(right,treeX),-dot(right,treeZ));
@@ -134,9 +172,8 @@ function project(shader, shadow = false) {
       (mod(floor(sector)+1.,4.)+profile.y)/5.,uv.y);
     vec2 local = vec2(uv.x-.5,(uv.y-.61)/.78);
     vCrown = vec4(mat2(dir.x,dir.y,-dir.y,dir.x)*local,dir);
-    float reach = 420.+max(0.,cameraPosition.y-23.)*54.;
-    float fading = length(centre.xz) < 6350. ? smoothstep(reach,reach+404.,distance(cameraPosition,centre)) : 0.;
-    vBlend = vec4(fract(sector),smoothstep(.4,.94,lift),nearTree(centre,h),fading);
+    float fading = cityFade(centre);
+    vBlend = vec4(smoothstep(.08,.92,fract(sector)),smoothstep(.4,.94,lift),max(nearTree(centre,h),groveTree(centre,h)),fading);
     vMapUv = vec2((kind+.5)/8.,.9);
     vBough = right;
     vApex = apex;
@@ -160,10 +197,15 @@ export default function canopy(streets) {
   const map = foliageAtlas();
   const material = new THREE.MeshLambertMaterial({ map, alphaTest: .385 });
   const depth = new THREE.MeshDepthMaterial({ map, alphaTest: .42, depthPacking: THREE.RGBADepthPacking });
-  depth.onBeforeCompile = (shader) => project(shader, true);
+  depth.onBeforeCompile = (shader) => {
+    shader.uniforms.groveRange = { value: 0 };
+    project(shader, true);
+  };
+  material.userData.groveRange = { value: 0 };
   material.shadowSide = THREE.FrontSide;
   material.onBeforeCompile = (shader) => {
     project(shader);
+    shader.uniforms.groveRange = material.userData.groveRange;
     shader.uniforms.shelterMap = { value: streets };
     const mountains = streets.userData.elevation;
     if (mountains) Object.assign(shader.uniforms, mountains);

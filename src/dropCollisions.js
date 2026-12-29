@@ -103,7 +103,31 @@ function candidate(p, q, queue) {
   if (time !== null && time < a.drop.end && time < b.drop.end) queue.push({ time, a, b });
 }
 
-function resolve(a, b, time, endAt) {
+// A neck pinches off along direction n. Work in squared speed units by
+// dividing energy by half the original mass. Creating surface area costs
+// sigma * pi * (d1² + d2² - d²), with sigma=.072 N/m, rho=1000 kg/m³.
+export function pinch(drop, n, fraction, energy, allocate) {
+  const small = drop.diameter * Math.cbrt(fraction);
+  const large = drop.diameter * Math.cbrt(1 - fraction);
+  const cost = .000864 * (large ** 2 + small ** 2 - drop.diameter ** 2) / drop.diameter ** 3;
+  if (small < .0016 || energy <= cost) return null;
+  const id = allocate(drop.time);
+  if (id == null) return null;
+  const separation = (small + large) * .5001;
+  const speed = Math.min(3, Math.sqrt(.58 * (energy - cost) / (fraction * (1 - fraction))));
+  function lobe(key, diameter, weight) {
+    const offset = separation * weight;
+    const kick = speed * weight;
+    return {
+      ...drop, id: key, diameter,
+      x: drop.x + offset * n[0], y: drop.y + offset * n[1], z: drop.z + offset * n[2],
+      vx: drop.vx + kick * n[0], vy: drop.vy + kick * n[1], vz: drop.vz + kick * n[2],
+    };
+  }
+  return [lobe(drop.id, large, -fraction), lobe(id, small, 1 - fraction)];
+}
+
+function resolve(a, b, time, endAt, allocate) {
   const p = advanceDrop(a, time);
   const q = advanceDrop(b, time);
   const mass = p.diameter ** 3 + q.diameter ** 3;
@@ -117,10 +141,11 @@ function resolve(a, b, time, endAt) {
   const normal = -(dx * x + dy * y + dz * z) / distance;
   if (!(normal > 0)) return null;
   // Approximate regime boundary, using water's density and surface tension.
-  // Fast impacts and grazing contacts shed energy but keep two parcels.
+  // Glancing contacts can deflect without tearing the interface.
   const weber = 1000 * Math.min(p.diameter, q.diameter) * speed2 / .072;
   const incidence = normal ** 2 / speed2;
   const merged = weber < 8 + 78 * incidence;
+  const fragments = [];
   let left;
   let right = null;
   if (merged) {
@@ -146,22 +171,55 @@ function resolve(a, b, time, endAt) {
     }
     left = rebound(p, -share);
     right = rebound(q, 1 - share);
+    // At high normal Weber number the transient disk sheds lobes in its
+    // tangent plane. Spend only the normal energy lost during the rebound.
+    const impact = weber * incidence;
+    if (impact > 146) {
+      const energy = share * (1 - share) * normal ** 2 * (1 - restitution ** 2);
+      const fraction = .12 + .14 * Math.min(1, (impact - 146) / 640);
+      // Prefer the shear direction. Central hits have no preferred azimuth.
+      let tx = dx + normal * x / distance;
+      let ty = dy + normal * y / distance;
+      let tz = dz + normal * z / distance;
+      if (Math.hypot(tx, ty, tz) < .001) {
+        [tx, ty, tz] = Math.abs(x) > Math.abs(z) ? [-y, x, 0] : [0, -z, y];
+      }
+      const length = Math.hypot(tx, ty, tz);
+      function shed(drop, sign) {
+        const axis = [tx * sign / length, ty * sign / length, tz * sign / length];
+        const pair = pinch(drop, axis, fraction, energy, allocate);
+        if (!pair) return drop;
+        fragments.push(pair[1]);
+        return pair[0];
+      }
+      left = shed(left, -1);
+      right = shed(right, 1);
+    }
   }
   if (endAt) {
     left.end = endAt(left);
     if (right) right.end = endAt(right);
+    for (const child of fragments) child.end = endAt(child);
   }
   // The merger is rendered in the original contact plane. Store the
   // direction from p to q and q's share of the combined volume.
   const axis = [x / distance, y / distance, z / distance, share];
-  return { time, a: a.id, b: b.id, merged, left, right, axis };
+  return { time, a: a.id, b: b.id, merged, left, right, axis, fragments };
 }
 
 const latest = (p, q) => q.time - p.time || q.a.drop.id - p.a.drop.id || q.b.drop.id - p.b.drop.id;
 
 // Work in absolute time. A new trajectory invalidates every predicted
 // collision involving the old one, including later contacts in this slab.
-export function collideDrops(particles, endAt, validateContact) {
+export function collideDrops(particles, endAt, validateContact, allocate) {
+  let last = 0;
+  if (!allocate) {
+    for (const p of particles) last = Math.max(last, p.id);
+  }
+  const spawn = allocate ?? (() => {
+    last += 1;
+    return last;
+  });
   const events = [];
   const pending = particles.slice().sort((a, b) => b.time - a.time);
   const active = [];
@@ -171,10 +229,15 @@ export function collideDrops(particles, endAt, validateContact) {
   const boxes = [];
   const links = [];
   let serial = 0;
-  let start = 0;
+  // Align slab edges to the sea clock. Overlapping prediction windows
+  // must refine a shared collision on the same bracketing intervals.
+  const period = .08;
+  let tick = -Infinity;
   while (pending.length + active.length > 1) {
-    if (!active.length) start = pending[pending.length - 1].time;
-    const stop = start + .08;
+    if (!active.length) tick = Math.max(tick, Math.floor(pending[pending.length - 1].time / period));
+    const start = tick * period;
+    tick += 1;
+    const stop = tick * period;
     const queue = [];
     heads.fill(0);
     let count = 0;
@@ -223,19 +286,18 @@ export function collideDrops(particles, endAt, validateContact) {
       const { time, a, b } = queue.pop();
       if (a.dead || b.dead) continue;
       if (validateContact && !validateContact(a.drop, b.drop, time)) continue;
-      const event = resolve(a.drop, b.drop, time, endAt);
+      const event = resolve(a.drop, b.drop, time, endAt, spawn);
       if (!event) continue;
       events.push(event);
       a.dead = true;
       b.dead = true;
-      for (const p of [event.left, event.right]) {
+      for (const p of [event.left, event.right, ...event.fragments]) {
         if (!p || p.end <= time) continue;
         const box = swept(p, time, stop);
         active.push(box);
         add(box);
       }
     }
-    start = stop;
   }
   return events;
 }

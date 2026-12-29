@@ -97,12 +97,17 @@ function fraction(seed, factor) {
   return value - Math.floor(value);
 }
 
+// Reserved tail of the shared instance array. Positive origin.y identifies
+// a detached fragment, which has a birth state but no recurring wall launch.
+export const fragmentSlots = 4096;
+
 export function launches(attributes, eye, from, until) {
   const { origin, launch } = attributes;
   const drops = [];
   const x0 = eye.x;
   const z0 = eye.z;
   for (let id = 0; id < origin.count; id += 1) {
+    if (origin.getY(id) > 0) break;
     const px = origin.getX(id);
     const pz = origin.getZ(id);
     if ((px - x0) ** 2 + (pz - z0) ** 2 > 49) continue;
@@ -135,6 +140,10 @@ export function launches(attributes, eye, from, until) {
       const vy = (1.77 + 4.4 * force) * (.47 + .61 * kick);
       drops.push({
         id: id + (n & 1) * origin.count,
+        // Necking of energetic rim ligaments. The sheet supplies the
+        // transverse strain energy, in units of twice the work per mass.
+        strain: force > .49 && diameter > .008 && seed > .57
+          ? (.17 * force * vy) ** 2 : 0,
         x, z, y: waterHeight(x, z, t, eye) + .034 + .061 * force,
         vx: nx * forward + nz * across, vy, vz: nz * forward - nx * across,
         diameter, wx: .48 + .26 * gust, wz: -.17 + .18 * cos(1.4 * t),

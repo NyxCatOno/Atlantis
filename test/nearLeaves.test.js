@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { frondPattern, hasPattern, unfold } from '../src/frondPattern.js';
 import { leafBackup, leafCoverage, leafRange, midRange, nearLeaves, registerCards } from '../src/nearLeaves.js';
 import createTrees from '../src/trees.js';
+import groves from '../src/groves.js';
+import { seeded } from '../src/builder.js';
 
 function card() {
   const plane = new THREE.PlaneGeometry(1, 1, 2, 2);
@@ -29,6 +31,7 @@ function traceCanvas(tips) {
     rotate(angle) { matrix.multiply(new THREE.Matrix3().makeRotation(angle)); },
     beginPath() { this.path = []; },
     createLinearGradient() { return { addColorStop() {} }; },
+    createRadialGradient() { return { addColorStop() {} }; },
     bezierCurveTo(a, b, c, d, x, y) {
       this.path.push(new THREE.Vector2(x, y).applyMatrix3(matrix));
     },
@@ -309,5 +312,94 @@ test('Two coverage masks distinguish detailed, simplified and omitted fans on on
       assert.equal(has(4), i < mid);
       assert.equal(crown.attributes.leafFan.getX(i * 9 + 8), i + 1);
     }
+  }
+});
+
+// Use the actual trees, transforms and fork colours. A stand of copies
+// of each variety should only need one additional draw per variety.
+test('Walking and aerial crowns share curved lateral sprays, masks and a bounded draw budget', () => {
+  const original = globalThis.document;
+  const variants = [];
+  const batch = {
+    add(material, geometry) {
+      if (['olive', 'grove', 'cypress'].includes(material.name)) variants.push({ material, geometry });
+    },
+  };
+  globalThis.document = { createElement: () => ({ getContext: () => traceCanvas([]) }) };
+  try {
+    const plant = createTrees(batch);
+    plant(0, 0, 0, 8, 'olive');
+    plant(0, 0, 0, 8, 'cypress');
+    const random = seeded(6391);
+    groves(batch, (a, b) => a + (b - a) * random())(0, 0, 8);
+  } finally {
+    if (original === undefined) delete globalThis.document;
+    else globalThis.document = original;
+  }
+  assert.equal(variants.length, 3);
+  const scene = new THREE.Scene();
+  variants.forEach(({ material, geometry }, j) => {
+    const mesh = new THREE.InstancedMesh(geometry, material, 18);
+    for (let i = 0; i < mesh.count; i += 1) {
+      const transform = new THREE.Matrix4().makeRotationY(i * 2.4)
+        .scale(new THREE.Vector3(5.1, 5.6, 4.8))
+        .setPosition((j - 1) * 4, 0, -10 - i * 1.1);
+      mesh.setMatrixAt(i, transform);
+      mesh.setColorAt(i, new THREE.Color(.74, .85, .73));
+    }
+    mesh.computeBoundingSphere();
+    scene.add(mesh);
+  });
+  const camera = new THREE.PerspectiveCamera(60, 1.7, .1, 500);
+  const update = nearLeaves(scene);
+  const sprays = () => scene.children.filter((m) => m.visible && m.name === 'Crown sprays');
+  const triangles = () => sprays().reduce((sum, m) => sum + m.count * m.geometry.index.count / 3, 0);
+  camera.position.set(0, 1.7, 0);
+  update(camera.position, 25, camera);
+  assert.equal(sprays().length, 0);
+  update(camera.position, 50, camera);
+  assert.equal(sprays().length, 3);
+  assert.ok(triangles() > 75000 && triangles() <= 108000);
+  let disposed = 0;
+  let bytes = 0;
+  const originals = new Set();
+  for (const mesh of sprays()) {
+    assert.ok(mesh.count > 1);
+    const { geometry, material } = mesh;
+    const { position, twigOffset, bladeUV, leafFan } = geometry.attributes;
+    originals.add(geometry);
+    const state = leafCoverage(material);
+    assert.ok(state.outer.value > 5.2);
+    assert.equal(state.range.value, 0);
+    assert.ok(geometry.index.array.every((v) => v < position.count));
+    assert.ok(position.array.every(Number.isFinite));
+    assert.ok(twigOffset.array.some((v) => v < 0) && twigOffset.array.some((v) => v > 0));
+    assert.ok(new Set(leafFan.array).size >= 64);
+    assert.ok(bladeUV.normalized && bladeUV.array instanceof Uint16Array);
+    assert.notEqual(state.atlas.value, material.map);
+    const { data } = state.atlas.value.image;
+    const alpha = data.filter((v, i) => i % 4 === 3 && v > 0);
+    assert.ok(alpha.length > .01 * data.length && alpha.length < .12 * data.length);
+    bytes += data.byteLength + geometry.index.array.byteLength;
+    for (const a of Object.values(geometry.attributes)) bytes += a.array.byteLength;
+    geometry.addEventListener('dispose', () => { disposed += 1; });
+    state.atlas.value.addEventListener('dispose', () => { disposed += 1; });
+  }
+  assert.ok(bytes < 5000000);
+  update(camera.position, 100, camera);
+  assert.ok(triangles() > 150000 && triangles() <= 204000);
+  assert.ok(sprays().every((mesh) => originals.has(mesh.geometry)));
+  camera.position.y = 19;
+  camera.lookAt(0, 3, -14);
+  update(camera.position, 100, camera);
+  assert.equal(sprays().length, 3);
+  camera.position.y = 180;
+  update(camera.position, 100, camera);
+  assert.equal(sprays().length, 0);
+  update(camera.position, 0, camera);
+  assert.equal(disposed, 6);
+  for (const { material } of variants) {
+    assert.equal(leafCoverage(material).atlas.value, material.map);
+    assert.equal(leafCoverage(material).outer.value, 0);
   }
 });

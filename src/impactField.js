@@ -19,7 +19,7 @@ const vertexShader = `
     gl_Position = vec4(2.,2.,2.,1.);
     gl_PointSize = 1.;
     vec2 eyeGap = abs(origin.xz-field.xy);
-    if (max(eyeGap.x,eyeGap.y)>7.5) return;
+    if (origin.y<.5 && max(eyeGap.x,eyeGap.y)>7.5) return;
     float elapsed, energy;
     vec2 point, velocity;
     if (!dropContact(point,elapsed,energy,velocity)) return;
@@ -143,6 +143,7 @@ export default function impactField(spray, uniforms) {
       renderer.setRenderTarget(target);
       renderer.setClearColor(0, 0);
       if (!renderer.autoClear || !renderer.autoClearColor) renderer.clear(true, false, false);
+      near.points.geometry.setDrawRange(0, near.bank.children[1].geometry.instanceCount);
       renderer.render(near.points, camera);
       previous = key;
     } catch (error) {

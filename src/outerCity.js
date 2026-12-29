@@ -478,7 +478,7 @@ export default function outerCity(scene, mats, terrain) {
   const eye = new THREE.Vector3();
   const update = (position, quality = 100) => {
     const detailRange = Math.min(426, 148 + 4.4 * quality);
-    near.update(position);
+    near.update(position, quality);
     joinery.update(position);
     eye.set(position.x, 16, position.z);
     const reach = 420 + Math.max(0, position.y - 23) * 54;

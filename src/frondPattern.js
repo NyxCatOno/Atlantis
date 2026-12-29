@@ -1,10 +1,13 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import crownSpray from './crownSpray.js';
 import midFrond from './midFrond.js';
 
 // The same canvas transforms drive both the distant silhouette and the
 // unfolded foreground. Keep the original planting RNG and texture intact.
 const patterns = new WeakMap();
 const middle = new WeakMap();
+const crowns = new WeakMap();
 
 // A section contains whole blades or twigs. Group their attachment points
 // spatially, but retain the complete extent of each curved piece. In each
@@ -78,10 +81,15 @@ export function frondPattern(ctx, size, species = 'olive') {
   const midParts = [];
   const midIndices = [];
   const midSpray = midFrond(species, writeVertex.bind(null, midVertices), midParts, midVertices, midIndices);
+  const farVertices = [];
+  const farIndices = [];
+  const farParts = [];
+  const far = crownSpray(species, writeVertex.bind(null, farVertices), farVertices, farParts, farIndices);
   function twig(length, bend, thickness, base = 0, rise = 0) {
     const m = ctx.getTransform?.();
     if (!Number.isFinite(m?.a)) return;
     parts.push({ first: vertices.length, index: indices.length });
+    far.stem(m, length, bend, thickness, stem, base, rise);
     midSpray.stem(m, length, bend, thickness, stem, base, rise);
     // Use actual nodes along the supporting axes. Small terminal twigs
     // taper through just a few sections, but the trunk and its long forks
@@ -129,6 +137,7 @@ export function frondPattern(ctx, size, species = 'olive') {
     const sin = Math.sin(turn);
     const cos = Math.cos(turn);
     leaf.set(ctx.fillStyle);
+    far.leaf(m, width, height, turn, leaf);
     midSpray.leaf(m, width, height, turn, leaf, offset);
     const base = vertices.length;
     vertex(m, 0, 0, 0, leaf, .68, offset);
@@ -182,6 +191,12 @@ export function frondPattern(ctx, size, species = 'olive') {
   function attach(texture) {
     if (!vertices.length) return;
     midSpray.finish();
+    const atlas = far.finish();
+    if (atlas) {
+      const spray = pack(farVertices, farIndices, farParts, .11);
+      spray.atlas = atlas;
+      crowns.set(texture, spray);
+    }
     patterns.set(texture, pack(vertices, indices, parts, .06));
     middle.set(texture, pack(midVertices, midIndices, midParts, .08));
   }
@@ -194,7 +209,9 @@ function pack(vertices, indices, parts, tag) {
   const weights = new Float32Array(vertices.length * 10);
   const offsets = new Float32Array(vertices.length);
   const uv = new THREE.BufferAttribute(new Float32Array(vertices.length * 2), 2);
-  const bladeUV = new THREE.Int8BufferAttribute(new Int8Array(vertices.length * 2), 2, true);
+  const bladeUV = tag === .11
+    ? new THREE.Uint16BufferAttribute(new Uint16Array(vertices.length * 2), 2, true)
+    : new THREE.Int8BufferAttribute(new Int8Array(vertices.length * 2), 2, true);
   vertices.forEach((v, i) => {
     weights.set(v.triangle, i * 10);
     offsets[i] = v.offset;
@@ -302,7 +319,7 @@ function expand(pattern, card, focus, reach) {
   const shade = new Int8Array(count * 3);
   const relief = new Int16Array(count * 3);
   const uv = new Float32Array(count * 2);
-  const bladeUV = new Int8Array(count * 2);
+  const bladeUV = new pattern.bladeUV.array.constructor(count * 2);
   const axis = depth.toArray();
   const wood = position.array;
   const light = color.array;
@@ -350,6 +367,44 @@ function expand(pattern, card, focus, reach) {
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   geometry.boundingSphere.radius += scale * .24 * Math.abs(splay);
+  return geometry;
+}
+
+export function crownPattern(texture) {
+  return crowns.get(texture);
+}
+
+export function crownGeometry(texture, cards) {
+  const spray = crowns.get(texture);
+  const fans = cards.map((card, index) => {
+    const geometry = expand(spray, card);
+    // Individual forks follow the lighting hemisphere of their parent
+    // crown. Raw triangle winding is arbitrary after the canvas rotations,
+    // and would otherwise darken whole clumps even on the sunlit side.
+    const { normal } = geometry.attributes;
+    const { normal: parent } = card.attributes;
+    const n = new THREE.Vector3();
+    const out = new THREE.Vector3();
+    const p = new THREE.Vector3();
+    for (let i = 0; i < normal.count; i += 1) {
+      if (spray.uv.getY(i) > .5) continue;
+      out.set(0, 0, 0);
+      for (let j = i * 10; j < i * 10 + 3; j += 1) {
+        p.fromBufferAttribute(parent, spray.weights[j]);
+        out.addScaledVector(p, spray.weights[j + 3]);
+      }
+      n.fromBufferAttribute(normal, i);
+      if (n.dot(out) < 0) n.negate();
+      n.lerp(out.normalize(), .67).normalize();
+      normal.setXYZ(i, n.x, n.y, n.z);
+    }
+    const ids = new Uint8Array(geometry.attributes.position.count).fill(index + 1);
+    geometry.setAttribute('leafFan', new THREE.BufferAttribute(ids, 1));
+    return geometry;
+  });
+  const geometry = mergeGeometries(fans);
+  geometry.computeBoundingSphere();
+  geometry.boundingSphere.radius += .12;
   return geometry;
 }
 

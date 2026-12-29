@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { advanceDrop, collideDrops } from '../src/dropCollisions.js';
+import { advanceDrop, collideDrops, pinch } from '../src/dropCollisions.js';
 
 function drop(id, changes) {
   return {
@@ -16,7 +16,7 @@ function close(value, expected, tolerance = 1e-10) {
 
 function conserved(event, particles) {
   const before = particles.map((p) => advanceDrop(p, event.time));
-  const after = [event.left, event.right].filter(Boolean);
+  const after = [event.left, event.right, ...event.fragments].filter(Boolean);
   function sum(group, field) {
     return group.reduce((total, p) => total + p.diameter ** 3 * (field ? p[field] : 1), 0);
   }
@@ -39,7 +39,7 @@ test('Constant-wind flight agrees with the analytic shader solution at absolute 
   }
 });
 
-test('A fast crossing between samples rebounds at first contact without tunnelling', () => {
+test('A fast crossing between samples breaks up at first contact without tunnelling', () => {
   const a = drop(11, { vx: 8 });
   const b = drop(12, { vx: -8, x: 139.433 });
   const events = collideDrops([a, b]);
@@ -48,6 +48,7 @@ test('A fast crossing between samples rebounds at first contact without tunnelli
   const k = .155 + .0032 / a.diameter;
   close(event.time, 12 - Math.log1p(-k * .423 / 16) / k, 1e-8);
   assert.equal(event.merged, false);
+  assert.equal(event.fragments.length, 2);
   assert.ok(event.left.vx < event.right.vx);
   assert.ok(Math.abs(event.left.vx - event.right.vx) < 16);
   conserved(event, [a, b]);
@@ -126,4 +127,56 @@ test('Simultaneous impacts are stable across input order, grid boundaries and ha
     assert.equal(event.a, 2 * i);
     assert.equal(event.b, 2 * i + 1);
   }
+});
+
+// Translational and surface energy, both divided by rho*pi/12.
+function energy(drops) {
+  return drops.reduce((total, p) => total + p.diameter ** 3
+    * (p.vx ** 2 + p.vy ** 2 + p.vz ** 2) + .000864 * p.diameter ** 2, 0);
+}
+
+test('Sheet rupture must pay for a new surface and reserve a daughter before shrinking the core', () => {
+  const p = Object.freeze(drop(4, { vx: 1.2, vy: 4.8, vz: -.3 }));
+  const axis = [.6, 0, -.8];
+  const budget = .18;
+  assert.equal(pinch(p, axis, .22, .0001, () => assert.fail()), null);
+  assert.equal(pinch(p, axis, .22, budget, () => null), null);
+  const [left, right] = pinch(p, axis, .22, budget, () => 8);
+  assert.equal(left.id, p.id);
+  assert.equal(right.id, 8);
+  conserved({ time: p.time, left, right, fragments: [] }, [p]);
+  const added = energy([left, right]) - energy([p]);
+  assert.ok(added > 0 && added <= budget * p.diameter ** 3);
+  assert.ok(right.vx > left.vx && right.vz < left.vz);
+});
+
+test('High normal energy produces independent fragments, with no creation of energy', () => {
+  const a = drop(1, { vx: 1.8, diameter: .013 });
+  const b = drop(2, { vx: -1.3, x: 139.13, diameter: .008 });
+  const [event] = collideDrops([a, b]);
+  const { left, right, fragments, time } = event;
+  assert.equal(fragments.length, 2);
+  conserved(event, [a, b]);
+  const after = [left, right, ...fragments];
+  assert.ok(energy(after) < energy([advanceDrop(a, time), advanceDrop(b, time)]));
+  assert.equal(new Set(after.map((p) => p.id)).size, 4);
+  assert.ok(after.every((p) => p.time === time && p.diameter > 0));
+  const [bounded] = collideDrops([a, b], null, null, () => null);
+  assert.equal(bounded.fragments.length, 0);
+  assert.equal(bounded.merged, false);
+  conserved(bounded, [a, b]);
+});
+
+test('A detached lobe re-enters the broad phase and collides with a later launch', () => {
+  const a = drop(1, { vx: 5 });
+  const b = drop(2, { vx: -5, x: 139.12 });
+  const [initial] = collideDrops([a, b]);
+  const target = advanceDrop(initial.fragments[1], initial.time + .04);
+  const c = { ...target, id: 3, y: target.y + .007, vy: target.vy - .35 };
+  const [first, second] = collideDrops([a, b, c]);
+  assert.equal(second.b, first.fragments[1].id);
+  assert.equal(second.a, c.id);
+  assert.ok(second.time > c.time);
+  assert.equal(second.merged, true);
+  conserved(second, [first.fragments[1], c]);
 });

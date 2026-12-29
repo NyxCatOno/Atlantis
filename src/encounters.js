@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { breakwater } from './breakwater.js';
 import sprayBurst from './sprayBurst.js';
+import { fragmentSlots } from './parcelLaunch.js';
 
 // One row of the lookup holds 256 particle states, four RGBA texels each.
 // Main view, mirrored spray and surface impacts share this exact table.
@@ -18,6 +19,7 @@ export default function encounters(group, time) {
   let broken = false;
   let current;
   let cursor = 0;
+  let used = 0;
   const touched = new Set();
   const dirty = new Set();
   function remember(key, changes) {
@@ -64,6 +66,10 @@ export default function encounters(group, time) {
     sent.clear();
     touched.clear();
     current = null;
+    for (const bank of group.children) {
+      const { geometry } = bank.children[1];
+      geometry.instanceCount = geometry.attributes.origin.count - fragmentSlots;
+    }
     collisionTable.value.dispose();
     collisionTable.value = null;
   }
@@ -79,10 +85,12 @@ export default function encounters(group, time) {
       touched.clear();
       current = changes;
       cursor = 0;
+      used = 0;
     }
     while (cursor < changes.length && changes[cursor].time <= now) {
       const { row, slot } = changes[cursor];
       data.set(row, stride * slot);
+      used = Math.max(used, slot + 1);
       const line = Math.floor(slot / slots);
       dirty.add(line);
       touched.add(line);
@@ -114,9 +122,10 @@ export default function encounters(group, time) {
     }
     const side = Math.sign(x);
     const bank = group.children.find((obj) => obj.userData.side === side);
-    const { attributes } = bank.children[1].geometry;
+    const { geometry } = bank.children[1];
+    const { attributes } = geometry;
     if (!collisionTable.value) {
-      const count = Math.max(...group.children.map((m) => m.children[1].geometry.instanceCount));
+      const count = Math.max(...group.children.map((m) => m.children[1].geometry.attributes.origin.count));
       const rows = Math.ceil(count / slots);
       const data = new Float32Array(rows * rowLength);
       const table = new THREE.DataTexture(data, rowLength / 4, rows, THREE.RGBAFormat, THREE.FloatType);
@@ -137,6 +146,7 @@ export default function encounters(group, time) {
     const key = tile + '/' + second;
     const changes = packets.get(key) || remember(key, sprayBurst(attributes, eye, second));
     write(changes, now);
+    geometry.instanceCount = Math.max(attributes.origin.count - fragmentSlots, used);
     predict(tile + '/' + (second + 1), eye, second + 1, side, attributes);
   }
   return { update, uniforms: { collisionTable, hasCollisions } };

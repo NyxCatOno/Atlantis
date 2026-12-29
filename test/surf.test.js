@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
+import { fragmentSlots } from '../src/parcelLaunch.js';
 import { seaEdge } from '../src/tide.js';
 import {
   dropPhysics, nearSpray, spray, sprayFlight, sprayGeometry, updateSpray, waveSurface,
@@ -148,7 +149,9 @@ test('Only the nearer jetty submits its sheet and velocity-stretched spray', () 
     assert.ok(sheet.geometry.index.count > 100);
     assert.ok(sheet.geometry.instanceCount < 200);
     assert.equal(drops.geometry.index.count, 6);
-    assert.ok(drops.geometry.instanceCount < 18000);
+    const regular = drops.geometry.attributes.origin.count - fragmentSlots;
+    assert.ok(regular < 18000);
+    assert.ok(drops.geometry.instanceCount > regular);
     assert.ok(sheet.renderOrder < drops.renderOrder);
     const viewport = { getCurrentViewport: (out) => out.set(0, 0, 911, 502) };
     drops.onBeforeRender(viewport);
@@ -158,8 +161,13 @@ test('Only the nearer jetty submits its sheet and velocity-stretched spray', () 
       assert.ok(!material.depthWrite);
       const { origin, launch } = geometry.attributes;
       assert.ok(origin.isInstancedBufferAttribute && launch.isInstancedBufferAttribute);
-      assert.equal(origin.count, geometry.instanceCount);
-      assert.equal(launch.count, geometry.instanceCount);
+      assert.equal(origin.count, launch.count);
+      assert.ok(geometry.instanceCount <= origin.count);
+      if (geometry === sheet.geometry) assert.equal(origin.count, geometry.instanceCount);
+      else {
+        assert.equal(origin.getY(regular - 1), 0);
+        assert.equal(origin.getY(regular), 1);
+      }
       assert.ok(geometry.boundingSphere.radius < 64);
       for (let i = 0; i < origin.count; i += 1) {
         assert.ok(origin.getX(i) * side > 130);

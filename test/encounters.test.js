@@ -95,3 +95,49 @@ test('Near-water lens reads a bounded region only in the main view and releases 
   read(8.34);
   assert.equal(drops.material.uniforms.behindSpray.value, null);
 });
+
+test('A sampled jetty collision keeps all four post-impact states across a prediction boundary', () => {
+  const { drops, read } = bankView();
+  const site = { x: 156, y: .61, z: 6384 };
+  const { attributes } = drops.geometry;
+  const collision = (second) => sprayBurst(attributes, site, second)
+    .filter(({ time }) => Math.abs(time - 30.61426) < .00002);
+  const first = collision(30);
+  const second = collision(31);
+  assert.deepEqual(first.map(({ row }) => row[11]), [3, 3, 6, 6]);
+  assert.equal(second.length, first.length);
+  const t = first[0].time;
+  const before = read(t - .001).slice();
+  const after = read(t + .001).slice();
+  for (const [i, { slot, row }] of first.entries()) {
+    assert.ok(slot < drops.geometry.instanceCount);
+    assert.equal(attributes.origin.getY(slot), i < 2 ? 0 : 1);
+    assert.equal(after[slot * 16 + 11], i < 2 ? 3 : 6);
+    if (i >= 2) assert.equal(before[slot * 16 + 11], 0);
+    assert.ok(row.every((v, k) => Math.abs(v - second[i].row[k]) < 1e-8));
+  }
+  read(31.1);
+  assert.deepEqual(read(t + .001), after);
+  assert.deepEqual(read(t - .001), before);
+});
+
+test('The two products of a real sheet pinch retain their launch volume and momentum', () => {
+  const { drops } = bankView();
+  const { attributes } = drops.geometry;
+  const site = { x: 156, y: .61, z: 6384 };
+  const events = sprayBurst(attributes, site, 30);
+  const i = events.findIndex(({ row }) => row[11] === 4);
+  assert.ok(i >= 0);
+  const { time, slot, row } = events[i];
+  const daughter = events[i + 1].row;
+  assert.equal(daughter[11], 5);
+  assert.equal(time, daughter[3]);
+  const initial = launches(attributes, site, 27.5, 31)
+    .find((p) => p.id % attributes.origin.count === slot && p.time === time);
+  const v = row[7] ** 3;
+  const w = daughter[7] ** 3;
+  assert.ok(Math.abs(v + w - initial.diameter ** 3) < 1e-16);
+  for (const [k, axis] of ['vx', 'vy', 'vz'].entries()) {
+    assert.ok(Math.abs((v * row[4 + k] + w * daughter[4 + k]) / (v + w) - initial[axis]) < 1e-10);
+  }
+});

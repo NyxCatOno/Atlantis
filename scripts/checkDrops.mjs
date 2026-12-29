@@ -39,7 +39,7 @@ async function sample() {
       gl_Position = vec4(0.,0.,0.,1.);
       hit = vec4(0.,0.,-1.,0.);
       check = vec4(0.);
-      if (distance(cameraPosition.xz,origin.xz)>9.) return;
+      if (origin.y<.5 && distance(cameraPosition.xz,origin.xz)>9.) return;
       vec2 point, velocity;
       float elapsed, energy;
       if (!dropContact(point,elapsed,energy,velocity)) return;
@@ -88,7 +88,9 @@ async function sample() {
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  const contacts = { deflected: 0, merged: 0, duplicated: 0 };
+  const contacts = {
+    deflected: 0, merged: 0, duplicated: 0, shattered: 0, sheetChildren: 0, collisionChildren: 0,
+  };
   const sites = [[154.97, .79, 6386.76], [-154.97, .79, 6386.76], [148, 1, 6467], [-148, 1, 6467]];
   const counts = [];
   for (const site of sites) {
@@ -97,7 +99,8 @@ async function sample() {
     const before = count;
     const bank = banks.find((item) => item.userData.side === Math.sign(site[0]));
     const { geometry } = bank.children[1];
-    const n = geometry.instanceCount;
+    const n = geometry.attributes.origin.count;
+    const birth = new Float32Array(n);
     const result = new Float32Array(n * 8);
     const previous = new Float32Array(n * 8);
     const reflected = new Float32Array(n * 8);
@@ -142,6 +145,10 @@ async function sample() {
           const kind = data[index + 11];
           if (kind === 1) contacts.deflected += 1;
           if (kind === 2) contacts.merged += 1;
+          if (kind === 3) contacts.shattered += 1;
+          if (kind === 5) contacts.sheetChildren += 1;
+          if (kind === 6) contacts.collisionChildren += 1;
+          if (i / 8 >= geometry.instanceCount) invalid += 1;
           if (kind < 0) contacts.duplicated += 1;
         }
         if (!result.subarray(i, i + 8).every(Number.isFinite)
@@ -151,10 +158,13 @@ async function sample() {
         errors.push(result[i + 4]);
         // Each impact persists briefly. Its original point and time must
         // not creep along the surface as the free wave moves underneath.
-        if (j && previous[i + 2] >= 0) {
+        // Each new one-second prediction may compact the child slots.
+        // Compare the same physical drop, not the previous slot tenant.
+        if (j && previous[i + 2] >= 0 && data[index + 10] === birth[i / 8]) {
           drift.push(Math.hypot(result[i] - previous[i], result[i + 1] - previous[i + 1]));
           timeErrors.push(Math.abs(result[i + 2] - previous[i + 2] - .05));
         }
+        birth[i / 8] = data[index + 10];
       }
       previous.set(result);
     }
@@ -188,6 +198,8 @@ try {
   assert.equal(data.mismatch, 0);
   assert.equal(data.reflectedMismatch, 0);
   assert.ok(data.contacts.merged > 0 && data.contacts.deflected > 0);
+  assert.ok(data.contacts.shattered > 0 && data.contacts.collisionChildren > 0);
+  assert.ok(data.contacts.sheetChildren > 0);
   assert.equal(data.contacts.duplicated, 0);
   assert.equal(data.upward, 0);
   assert.ok(data.heightMeters.p99 < .002 && data.heightMeters.max < .01);
@@ -201,6 +213,7 @@ try {
   assert.equal(field.gl, 0);
   assert.equal(field.invalid, 0);
   assert.equal(field.repeat, true);
+  assert.ok(field.footprints.every((n) => n > 5));
   assert.deepEqual(field.frames.map(({ width }) => width), [512, 512, 768, 1024, 512]);
   const [first, calm, , high] = field.frames;
   assert.ok(first.slopes > 100 && first.bubbles > 100);

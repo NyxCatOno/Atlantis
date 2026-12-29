@@ -14,11 +14,27 @@ export default function readContacts() {
   const frames = [];
   let invalid = 0;
 
-  function capture(seconds, quality, x = 154.97) {
-    camera.position.set(x, .79, 6386.76);
+  function capture(seconds, quality, x = 154.97, z = 6386.76, mask = false) {
+    camera.position.set(x, .79, z);
     camera.userData.quality = { percent: quality };
     uniforms.time.value = seconds;
     updateSpray(banks, camera, true);
+    // Remove exactly the two daughters of the sampled collision, retaining
+    // both parent remnants and every other source of the impact field.
+    if (mask) {
+      const table = banks.userData.encounters.uniforms.collisionTable.value;
+      const { data } = table.image;
+      let children = 0;
+      for (let i = 0; i < data.length; i += 16) {
+        if (data[i + 11] === 6 && Math.abs(data[i + 3] - 30.61426) < .00002) {
+          data[i + 11] = -1;
+          children += 1;
+        }
+      }
+      if (children !== 2) throw new Error('Missing sampled collision');
+      table.clearUpdateRanges();
+      table.needsUpdate = true;
+    }
     contacts(renderer, camera);
     if (!uniforms.fieldActive.value) throw new Error('Contact field inactive');
     const target = uniforms.dropField.value.renderTarget;
@@ -37,7 +53,7 @@ export default function readContacts() {
       if (dx * dx + dz * dz > 1e-8) slopes += 1;
       if (rim + air > .0001) bubbles += 1;
     }
-    frames.push({ width, slopes, bubbles });
+    if (seconds < 30) frames.push({ width, slopes, bubbles });
     return pixels;
   }
   try {
@@ -48,7 +64,25 @@ export default function readContacts() {
     capture(1.45, 100);
     const last = capture(1.45, 50);
     const repeat = first.every((value, i) => value === last[i]);
-    return { frames, invalid, repeat, gl: gl.getError() };
+    const full = capture(30.995, 50, 154.78, 6384.64);
+    capture(30.96, 50, 154.78, 6384.64);
+    const without = capture(30.995, 50, 154.78, 6384.64, true);
+    // Check independent, spatially disjoint footprint predictions from
+    // integrating the two post-breakup states against waterHeight.
+    const { x, y: z, z: scale, w: size } = uniforms.field.value;
+    const footprints = [[154.79, 6384.07], [154.18, 6384.85]].map(([px, pz]) => {
+      const u = Math.floor(((px - x) * scale + .5) * size);
+      const v = Math.floor(((pz - z) * scale + .5) * size);
+      let pixels = 0;
+      for (let j = v - 7; j <= v + 7; j += 1) {
+        for (let i = u - 7; i <= u + 7; i += 1) {
+          const k = (j * size + i) * 4;
+          if (full[k] !== without[k] || full[k + 1] !== without[k + 1]) pixels += 1;
+        }
+      }
+      return pixels;
+    });
+    return { frames, invalid, repeat, footprints, gl: gl.getError() };
   } finally {
     renderer.dispose();
   }
