@@ -1,6 +1,8 @@
 import { bark, husk } from './botany.js';
 import { altitude } from './land.js';
 import { palaceHeight } from './palace.js';
+import { marketLane } from './coastalMarket.js';
+import { streetHeight } from './hinterland.js';
 
 const EYE = 1.75;
 const RADIUS = 0.33;
@@ -9,7 +11,6 @@ const MAX_CLEARANCE = 1.5;
 const CELL = 16;
 const cell = (n) => Math.floor(n / CELL);
 const key = (i, j) => (i * 1024) + j;
-const floor = (x, z) => altitude(x, z, palaceHeight) + EYE;
 
 // 旋製陶器與石鼓的原點在器底，從剖面讀出高度和最寬處，每批只算一次。
 function latheBounds(geometry) {
@@ -26,7 +27,10 @@ function latheBounds(geometry) {
 }
 
 // 城內建築只在載入時建一次索引。查詢時只檢查相機所在的格子。
-export function createWalk(batches) {
+export function createWalk(batches, scene = batches[0]?.parent) {
+  const indexMarket = scene?.userData?.indexMarket;
+  const atMarket = (x, z) => Boolean(indexMarket) && marketLane(x, z);
+  const floor = (x, z) => (atMarket(x, z) ? streetHeight(x, z) : altitude(x, z, palaceHeight)) + EYE;
   const cells = new Map();
   const insert = (shape, w, d) => {
     const x0 = cell(shape.x - w - MAX_CLEARANCE);
@@ -42,6 +46,27 @@ export function createWalk(batches) {
     }
   };
 
+  // The outer district is independent of the builder. Preserve the same
+  // oriented box test for houses, vendor counters, supports and streetware.
+  if (indexMarket) {
+    function box(x, y, z, turn, pitch, width, height, depth) {
+      if (pitch || !marketLane(x, z, 30)) return;
+      const bottom = y - height / 2;
+      const top = y + height / 2;
+      if (bottom >= 14 || top <= 12) return;
+      const cos = Math.cos(turn);
+      const sin = Math.sin(turn);
+      const w = width / 2;
+      const d = depth / 2;
+      insert({ x, z, bottom, top, cos, sin, w, d },
+        Math.abs(w * cos) + Math.abs(d * sin), Math.abs(w * sin) + Math.abs(d * cos));
+    }
+    function round(x, z, radius) {
+      const bottom = streetHeight(x, z);
+      insert({ x, z, bottom, top: bottom + EYE, radius }, radius, radius);
+    }
+    indexMarket(box, round);
+  }
   batches.forEach(({ geometry, material, instanceMatrix, count }) => {
     // 樹幹的兩種建模方式分別使用整棵樹、主幹半徑作為水平縮放量。
     if (material === bark || material === husk) {
@@ -121,5 +146,5 @@ export function createWalk(batches) {
   const crowded = (x, z, margin) => occupied(x, z, 12 + EYE, margin, true);
   // 移動中的居民也要避開上層庭院的樹幹。沿用同一索引，免再掃過建築。
   const obstructed = (x, y, z, margin) => occupied(x, z, y + EYE, margin, true);
-  return { blocked, floor, crowded, obstructed };
+  return { blocked, floor, crowded, obstructed, atMarket };
 }

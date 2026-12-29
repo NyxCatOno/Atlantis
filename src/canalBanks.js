@@ -186,6 +186,7 @@ function mole(b, side, works) {
   b.box('dark', 0, 1.347, mid, width + .238, .32, length);
   b.box('limestone', 0, 2.474, mid, width + .222, .412, length);
   b.group(0, 0, headZ, PI, () => watch(b));
+  b.add(works.rock, works.beaconFoot, 0, 0, headZ);
   b.group(0, 0, 6357, PI, () => stairs(b, 5.6, 2.68, -2, 52));
 
   const outer = side * 4.884;

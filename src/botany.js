@@ -294,13 +294,18 @@ export function branchingTree(seed) {
 // 日光、晚霞和月光共用同一盞方向光。透射亮度與入射能量一同變化。
 export const leafIrradiance = `
   vec3 leafLight = vec3(0.);
-  #if NUM_DIR_LIGHTS > 0
-    leafLight = min(vec3(1.),directionalLights[0].color * vec3(.26,.33,.49));
+  #if NUM_DIR_LIGHTS > 0 && defined(RE_Direct)
+    // Three has already applied the city and local shadow maps to the
+    // single sun/moon light here. Leave a diffuse floor for canopy bounce.
+    vec3 filteredSun = mix(directLight.color, directionalLights[0].color, .19);
+    leafLight = min(vec3(1.),filteredSun * vec3(.26,.33,.49));
   #endif
 `;
 
 // 以透射光柔化迎光葉緣，避免枝梢背面整片變黑。
 export function foliage(mat, strength = 0.22) {
+  const grass = mat.name === 'orchard floor';
+  mat.customProgramCacheKey = () => (grass ? 'orchard-blades' : 'terrace-sprays');
   mat.onBeforeCompile = (shader) => {
     const normal = '#include <normal_fragment_begin>';
     const output = '#include <opaque_fragment>';
@@ -308,13 +313,28 @@ export function foliage(mat, strength = 0.22) {
     const glow = `
       float facingSky = max(0., inverseTransformDirection(normal, viewMatrix).y);
       float transmission = .22 + .45 * facingSky;
-      #if NUM_DIR_LIGHTS > 0
-        float halo = max(0., -dot(directionalLights[0].direction, normalize(vViewPosition)));
-        transmission += .4 * halo * halo + .32 * max(0., -dot(normal, directionalLights[0].direction));
+      #if NUM_DIR_LIGHTS > 0 && defined(RE_Direct)
+        float halo = max(0., -dot(directLight.direction, normalize(vViewPosition)));
+        transmission += .47 * halo * halo + .38 * max(0., -dot(normal, directLight.direction));
       #endif
+      ${grass ? 'transmission *= bladeFilm;' : ''}
       ${leafIrradiance}
       outgoingLight += diffuseColor.rgb * leafTint * vec3(1.14, 1.04, .61) * transmission * leafLight;
     `;
+    if (grass) {
+      shader.vertexShader = 'varying vec2 vBlade; attribute vec2 bladeUV;\n'
+        + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBlade = bladeUV;');
+      shader.fragmentShader = 'varying vec2 vBlade;\n' + shader.fragmentShader
+        .replace('#include <color_fragment>', `
+          #include <color_fragment>
+          float detail = 1. - smoothstep(.27,1.45,fwidth(vBlade.x));
+          float tissue = step(0.,vBlade.y);
+          float rib = (1. - smoothstep(.02,.22,abs(vBlade.x))) * detail * tissue;
+          float wear = smoothstep(.58,.99,vBlade.y);
+          diffuseColor.rgb *= vec3(1.) + vec3(.39,.25,.12) * rib + vec3(.31,-.04,-.09) * wear;
+          float bladeFilm = tissue * (.55 + .86 * vBlade.y) * (1. - .56 * rib);
+        `);
+    }
     shader.fragmentShader = 'uniform float leafTint;\n' + shader.fragmentShader
       .replace(normal, `${normal}\nnormal *= faceDirection;`)
       .replace(output, glow + output);

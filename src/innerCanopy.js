@@ -92,17 +92,30 @@ function skyExposure(sprays, species) {
     new THREE.Vector3().fromBufferAttribute(attributes.position, 4)
   ));
   const p = new THREE.Vector3();
-  sprays.forEach(({ attributes: { position, color } }, k) => {
+  const occlusion = new THREE.Vector3();
+  const offset = new THREE.Vector3();
+  sprays.forEach((spray, k) => {
+    const { position, color } = spray.attributes;
+    const shelter = new THREE.Int8BufferAttribute(new Int8Array(position.count * 3), 3, true);
+    spray.setAttribute('shelter', shelter);
     for (let i = 0; i < position.count; i += 1) {
       p.fromBufferAttribute(position, i);
       let shade = 0;
+      occlusion.set(0, 0, 0);
       for (let j = 0; j < centers.length; j += 1) {
         const c = centers[j];
         const height = (c.y - p.y) / radius;
         if (j === k || height < -.51 || height > 1) continue;
         const gap = 1 - c.distanceToSquared(p) / (radius * radius);
-        if (gap > 0) shade += gap * gap * (.65 + height);
+        if (gap > 0) {
+          shade += gap * gap * (.65 + height);
+          occlusion.addScaledVector(offset.subVectors(c, p), gap * gap / radius);
+        }
       }
+      // Retain the first directional moment of nearby foliage. The same
+      // fork can be sheltered at dawn and rim-lit from the west at dusk.
+      occlusion.multiplyScalar(1 / (.53 + occlusion.length()));
+      shelter.setXYZ(i, occlusion.x, occlusion.y, occlusion.z);
       const open = 1 / (1 + shade * .32);
       color.setXYZ(i, color.getX(i) * (.32 + .82 * open), color.getY(i) * (.38 + .72 * open),
         color.getZ(i) * (.54 + .53 * open));
@@ -117,6 +130,16 @@ export function canopy(sprays, species) {
   const body = volume(species, seed);
   const layers = [...sprays, body];
   if (species !== 'cypress') layers.push(shoots(sprays, species === 'olive'));
+  function complete(layer) {
+    const count = layer.attributes.position.count;
+    if (!layer.hasAttribute('bladeUV')) {
+      layer.setAttribute('bladeUV', new THREE.Int8BufferAttribute(new Int8Array(count * 2), 2, true));
+    }
+    if (!layer.hasAttribute('shelter')) {
+      layer.setAttribute('shelter', new THREE.Int8BufferAttribute(new Int8Array(count * 3), 3, true));
+    }
+  }
+  layers.forEach(complete);
   const near = mergeGeometries(layers);
   const distant = [];
   const isGrove = species === 'grove';
@@ -127,11 +150,12 @@ export function canopy(sprays, species) {
     const card = new THREE.BufferGeometry();
     const center = 4;
     const corners = isGrove ? [0, 2, 6, 8, center] : [0, 2, 6, 8];
-    ['position', 'normal', 'uv', 'color'].forEach((attribute) => {
-      const { itemSize } = spray.attributes[attribute];
-      const values = new THREE.BufferAttribute(new Float32Array(corners.length * itemSize), itemSize);
+    ['position', 'normal', 'uv', 'color', 'shelter'].forEach((attribute) => {
+      const { itemSize, array, normalized } = spray.attributes[attribute];
+      const values = new THREE.BufferAttribute(new array.constructor(corners.length * itemSize), itemSize, normalized);
       card.setAttribute(attribute, values);
     });
+    complete(card);
     card.setIndex(isGrove ? [0, 2, 4, 2, 3, 4, 3, 1, 4, 1, 0, 4] : [0, 2, 1, 2, 3, 1]);
     corners.forEach((index, j) => {
       const scale = isGrove ? 1.26 : 1.15;
@@ -144,6 +168,7 @@ export function canopy(sprays, species) {
       }
       card.attributes.position.setXYZ(j, p.x, p.y, p.z);
       card.attributes.normal.copyAt(j, normal, index);
+      card.attributes.shelter.copyAt(j, spray.attributes.shelter, index);
       card.attributes.uv.copyAt(j, spray.attributes.uv, index);
     });
     const col = card.attributes.color;
@@ -189,6 +214,8 @@ const noise = leafNoise();
 const varyings = `
 varying vec4 vCrown;
 varying vec3 vLeaf;
+varying vec3 vShelter;
+varying vec2 vBlade;
 `;
 
 export function leafLight(mat) {
@@ -211,6 +238,8 @@ export function leafLight(mat) {
       transformed.y += lean * .024 * sin(position.x * 11. + position.z * 17. + age * 6.);
       vCrown = vec4(age, position.y, distanceScale, core - sprout);
       vLeaf = (instanceMatrix * vec4(transformed, 1.)).xyz;
+      vBlade = bladeUV;
+      vShelter = mat3(modelViewMatrix) * mat3(instanceMatrix) * shelter / max(.1,size);
     `;
     const fragment = `
       float farLeaf = smoothstep(2.8, 16., vCrown.z);
@@ -240,6 +269,22 @@ export function leafLight(mat) {
         diffuseColor.a *= coverage + farLeaf * (.145 + density * .14);
       }
       diffuseColor.rgb *= shade * max(.49, 1. + density * .61);
+      float rib = 0.;
+      float margin = 0.;
+      float wholeBlade = float(abs(vCrown.w + 1.) < .5);
+      float footprint = max(fwidth(vBlade.x), 1.8 * fwidth(vBlade.y));
+      if (wholeBlade > .5 && footprint < .39) {
+        float s = abs(vBlade.x);
+        float t = vBlade.y;
+        float mid = 1. - smoothstep(.013,.078 + footprint * .57,s);
+        float branch = t * 6.3 - .72 * s * s - .12 * vBlade.x + .14 * t * t;
+        float veins = 1. - smoothstep(.008,.112,abs(fract(branch) - .5));
+        rib = (.86 * mid * (1. - .57*t) + .39*veins*(1.-s)) * (1.-smoothstep(.04,.39,footprint));
+        margin = smoothstep(.72,1.,s) * (1.-smoothstep(.16,.39,footprint));
+        float dry = smoothstep(.72,1.05,t + .36 * fleck.g + .08 * vCrown.x);
+        diffuseColor.rgb *= 1. + rib * vec3(.72,.53,.24) + margin * vec3(.34,.23,.11);
+        diffuseColor.rgb *= mix(vec3(1.),vec3(1.61,.84,.55),dry);
+      }
     `;
     const normals = `
       normal *= faceDirection;
@@ -249,6 +294,10 @@ export function leafLight(mat) {
       vec3 veins = vec3(dye.g - dye.r, dye.b, dye.r - dye.b) * vec3(3.1,1.6,-2.8);
       normal = normalize(normal + mat3(viewMatrix) * (fleck * (.81 + .44 * farLeaf)
         + clamp(veins,vec3(-.47),vec3(.47)) * width));
+      if (wholeBlade > .5) {
+        normal *= faceDirection;
+        if (!gl_FrontFacing) diffuseColor.rgb *= vec3(1.17,1.13,1.41);
+      }
     `;
     const light = `
       float openSky = smoothstep(.24, .94, vCrown.y);
@@ -258,9 +307,13 @@ export function leafLight(mat) {
         outgoingLight *= tint;
       ` : ''}
       outgoingLight *= .89 + openSky * .10;
-      #if NUM_DIR_LIGHTS > 0
+      #if NUM_DIR_LIGHTS > 0 && defined(RE_Direct)
         ${leafIrradiance}
-        vec3 incidence = directionalLights[0].direction;
+        vec3 incidence = directLight.direction;
+        float blocked = smoothstep(-.1,.77,dot(vShelter,incidence));
+        float openness = 1. - .48 * blocked;
+        outgoingLight -= reflectedLight.directDiffuse * (1. - openness);
+        vec3 sunBeam = directLight.color * (.89 * RECIPROCAL_PI) * openness;
         vec3 eye = normalize(vViewPosition);
         float halo = max(0., -dot(incidence,eye));
         float side = dot(normal,incidence);
@@ -269,24 +322,30 @@ export function leafLight(mat) {
         float transmit = (.18 + .59 * halo * halo) * max(0., -side);
         // Isolated leaves at the edge scatter more sunlight than overlapping
         // foliage. Keep this term continuous as the textured tips recede.
-        float fringe = clamp(1. - needles.a + .43 * fleck.g, 0., 1.) * (1. - farLeaf);
+        float fringe = mix(clamp(1. - needles.a + .43 * fleck.g, 0., 1.), .31 + margin * .54, wholeBlade)
+          * (1. - farLeaf);
         float scatter = (.05 + .043 * openSky + transmit * (.78 + .53 * fringe)) * membrane;
         scatter += fringe * (.158 + .32 * halo * halo) * membrane;
         ${cypress ? `
           float edge = (.28 + .72 * (1. - gap)) * (.72 + density * .47);
           scatter += edge * (.21 + .48 * halo * halo) * membrane;
         ` : ''}
-        outgoingLight += diffuseColor.rgb * vec3(1.13,1.08,.68) * scatter * leafLight;
+        float membraneDepth = (1. - .67 * rib) * (1. - .31 * farLeaf);
+        outgoingLight += diffuseColor.rgb * vec3(1.21,1.13,.59) * scatter * membraneDepth * sunBeam;
         // 下層枝葉亦接收冠內多次散射的日光；依葉隙與高度調整，避免平塗綠色。
-        vec3 interior = mix(leafBase, diffuseColor.rgb, .37) * vec3(1.14,1.02,.98);
+        vec3 interior = mix(leafBase, diffuseColor.rgb, .63) * vec3(1.04,1.07,.86);
         float bounce = (.154 - .118 * openSky) * (.97 + density * .41);
-        outgoingLight += interior * bounce * leafLight * membrane;
+        // Diffuse skylight still reaches the underside of a canopy when a
+        // single twig blocks the solar disc. Scale with the ambient term
+        // so moonlit trees retain their cool hue and never self-illuminate.
+        vec3 skyFill = reflectedLight.indirectDiffuse * (.31 + .43 * openSky + .29 * halo);
+        outgoingLight += (interior * bounce * leafLight + skyFill) * membrane;
         vec3 halfRay = normalize(incidence + eye);
         float wax = pow(max(0.,dot(normal,halfRay)), 29.) * (.26 + .17 * halo);
-        outgoingLight += reflectedLight.directDiffuse * wax * membrane * (1. - farLeaf);
+        outgoingLight += reflectedLight.directDiffuse * wax * membrane * (1. - farLeaf) * openness;
       #endif
     `;
-    shader.vertexShader = varyings + shader.vertexShader.replace(
+    shader.vertexShader = varyings + 'attribute vec2 bladeUV; attribute vec3 shelter;\n' + shader.vertexShader.replace(
       '#include <project_vertex>', vertex + '\n#include <project_vertex>',
     );
     shader.fragmentShader = varyings + 'uniform sampler2D grain; uniform vec3 leafBase;\n'

@@ -68,6 +68,72 @@ void main() {
   gl_FragColor = vec4((light/20.+pavement)*blend,depth);
 }`;
 
+// The first gather stores *incoming* radiance and distance along the ray.
+// Reflect it once at the source, then integrate over the receiver. Keep both
+// bounces in the current frame so light cannot trail a moving camera.
+export const interreflection = `
+uniform sampler2D firstLight;
+uniform sampler2D image;
+uniform mat4 projectionInv;
+uniform float shift;
+varying vec2 vUv;
+vec3 pointOnRay(vec2 uv, float d) {
+  return normalize((projectionInv*vec4(uv*2.-1.,0.,1.)).xyz)*d;
+}
+void main() {
+  ivec2 here = ivec2(gl_FragCoord.xy);
+  vec4 first = texelFetch(firstLight,here,0);
+  vec3 p = pointOnRay(vUv,first.a);
+  vec3 du = dFdx(p);
+  vec3 dv = dFdy(p);
+  vec3 n = cross(du,dv);
+  n *= inversesqrt(max(1.e-20,dot(n,n)));
+  gl_FragColor = first;
+  if (first.a > 72. || first.a < .1) return;
+  vec2 size = vec2(textureSize(firstLight,0));
+  float pitch = -2.*p.z*projectionInv[1][1]/size.y;
+  float radius = min(4.8+first.a*.052,pitch*size.y*.24);
+  // Reject sky, silhouette discontinuities and nearly coplanar transfers.
+  float edge = (abs(du.z)+abs(dv.z))/(.057+pitch);
+  float fade = (1.-smoothstep(3.,9.,edge))*(1.-smoothstep(39.,72.,first.a));
+  if (fade <= .0) return;
+  float seed = fract(52.982*fract(dot(gl_FragCoord.yx,vec2(.06711056,.00583715)))+shift);
+  vec2 dir = vec2(cos(seed*6.283185),sin(seed*6.283185));
+  vec3 sum = vec3(0.);
+  for (int i=0;i<12;++i) {
+    dir = mat2(-.737369,.67549,-.67549,-.737369)*dir;
+    float t = (float(i)+seed)/12.;
+    ivec2 cell = here + ivec2(round(dir*(1.6+t*(.21+.79*t)*radius/pitch)));
+    if (any(lessThan(cell,ivec2(1))) || any(greaterThanEqual(cell,ivec2(size)-1))) continue;
+    vec4 incoming = texelFetch(firstLight,cell,0);
+    if (abs(incoming.a-first.a) > radius) continue;
+    vec2 uv = (vec2(cell)+.5)/size;
+    vec3 q = pointOnRay(uv,incoming.a);
+    vec3 v = q-p;
+    float d = max(.0001,length(v));
+    float receive = dot(n,v)/d;
+    if (receive < .065 || d > radius) continue;
+    ivec2 stepIn = ivec2(round(-dir));
+    float depth = texelFetch(firstLight,cell+stepIn,0).a;
+    vec3 tangent = pointOnRay(uv+vec2(stepIn)/size,depth)-q;
+    vec3 facing = cross(cross(tangent,q),tangent);
+    float emit = dot(facing,v)*inversesqrt(max(1.e-20,dot(facing,facing)))/d;
+    if (emit <= .0) continue;
+    // A pillar nearer than the projected midpoint breaks the light path.
+    ivec2 mid = (cell+here)/2;
+    float blocker = texelFetch(firstLight,mid,0).a;
+    float gap = length(mix(p,q,p.z/(p.z+q.z)))-blocker;
+    float clear = 1.-smoothstep(.02+pitch,.05+pitch*2.+.09*d,gap);
+    vec3 color = max(texture2D(image,uv).rgb,vec3(0.));
+    float peak = max(color.r,max(color.g,color.b));
+    vec3 pigment = sqrt(color/max(.13,peak))*(.43+.41*smoothstep(.0,.38,peak));
+    float weight = receive*emit*clear*(1.-smoothstep(.17,1.,d/radius));
+    sum += incoming.rgb*pigment*weight;
+  }
+  gl_FragColor.rgb += sum*(fade/12.);
+}
+`;
+
 export const resolve = `
   // Filter irradiance and depth as a pair. Interpolating depth first creates
   // bright seams where a dark column crosses a sunlit wall.

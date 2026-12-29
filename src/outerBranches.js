@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { seeded } from './builder.js';
 import { bark, leafIrradiance } from './botany.js';
 import { airPerspective } from './countryside.js';
+import { streetOlives } from './trees.js';
 
 const tau = Math.PI * 2;
 const { Vector3 } = THREE;
@@ -25,9 +26,14 @@ function branchlets() {
           const across = ((j - y) * c - (i - x) * s) / width;
           if (along * along + across * across > 1) continue;
           const k = (start + j * edge + i) * 4;
-          data[k] = 128 + c * 70 + across * 37;
-          data[k + 1] = 128 + s * 59 + along * 55;
-          data[k + 2] = Math.max(1, Math.min(255, tone + across * 27));
+          // Roll each half of the blade away from the midrib. Keep the
+          // bevel in leaf coordinates so turning the leaf also turns its light.
+          const fold = Math.tanh(across * 4.7) * 47;
+          const lean = 59 + 17 * along;
+          data[k] = 128 + c * lean - s * fold;
+          data[k + 1] = 128 + s * lean + c * fold;
+          const midrib = Math.max(0, 1 - Math.abs(across) * 4);
+          data[k + 2] = THREE.MathUtils.clamp(tone + midrib * 26 + along * 24 + across * 17, 1, 255);
           data[k + 3] = 255;
         }
       }
@@ -256,11 +262,16 @@ function material() {
         normal = normalize(faceDirection*normal + mat3(viewMatrix)*n);
       }
     `).replace('#include <opaque_fragment>', `
-      #if NUM_DIR_LIGHTS > 0
-        vec3 sun = directionalLights[0].direction;
-        float glow = pow(max(0.,-dot(normalize(vViewPosition),sun)),3.);
-        if (!wood) outgoingLight += diffuseColor.rgb*directionalLights[0].color
-          * vec3(.135,.103,.045)*glow*relief.b;
+      #if NUM_DIR_LIGHTS > 0 && defined(RE_Direct)
+        if (!wood) {
+          vec3 sun = directLight.direction;
+          float halo = max(0.,-dot(normalize(vViewPosition),sun));
+          float back = max(0.,-dot(normal,sun));
+          float film = (.24 + .71 * relief.b) * smoothstep(.15,1.04,vBranch.x);
+          float glow = back * (.21 + .59 * halo * halo) + .28 * halo * halo * halo;
+          outgoingLight += diffuseColor.rgb * directLight.color * RECIPROCAL_PI
+            * vec3(1.24,1.09,.55) * glow * film;
+        }
       #endif
       ${leafIrradiance}
       outgoingLight += diffuseColor.rgb * (wood ? .184 : .166) * leafLight;
@@ -276,7 +287,12 @@ export default function outerBranches(scene) {
   const grid = new Map();
   const cells = 176;
   const key = (x, z) => x * 10000 + z;
-  const add = (batch) => {
+  const markets = new Map();
+  const add = (batch, isMarket = false) => {
+    if (isMarket) {
+      const showOlives = streetOlives(scene, batch);
+      if (showOlives) markets.set(batch, showOlives);
+    }
     const index = source.length;
     source.push(batch);
     const matrix = batch.instanceMatrix.array;
@@ -295,6 +311,7 @@ export default function outerBranches(scene) {
   const update = (eye) => {
     if (eye.distanceToSquared(previous) < 24 * 24) return;
     previous.copy(eye);
+    markets.forEach((showOlives) => showOlives(eye));
     batches.forEach((batch) => { batch.count = 0; });
     if (Math.hypot(eye.x, eye.z) < 1250) return;
     const cx = Math.floor(eye.x / cells);
@@ -306,6 +323,7 @@ export default function outerBranches(scene) {
         for (let j = 0; j < section.length; j += 1) {
           const id = section[j];
           const batch = source[id % 1024];
+          if (batch.count === 0 && markets.has(batch)) continue;
           const i = Math.floor(id / 1024);
           const matrix = batch.instanceMatrix.array;
           const k = 16 * i;

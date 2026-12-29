@@ -1,4 +1,4 @@
-import { gather, resolve } from './bounce.js';
+import { gather, interreflection, resolve } from './bounce.js';
 import { detail } from './contact.js';
 import { shadowField } from './groundLight.js';
 import { skyCoordinates } from './skyField.js';
@@ -152,10 +152,19 @@ export default class Haze extends Pass {
       skyLightField: { value: sky?.texture ?? null },
     };
     this.gi = this.layer.clone();
+    this.returnLight = this.layer.clone();
     const shift = { value: 0 };
+    const image = { value: null };
     this.bounce = new FullScreenQuad(new THREE.ShaderMaterial({
       vertexShader, fragmentShader: gather,
-      uniforms: { ...shared, shift, image: { value: null }, height: { value: 0 } },
+      uniforms: { ...shared, shift, image, height: { value: 0 } },
+      depthWrite: false, depthTest: false,
+    }));
+    this.indirect = new FullScreenQuad(new THREE.ShaderMaterial({
+      vertexShader, fragmentShader: interreflection,
+      uniforms: {
+        projectionInv: shared.projectionInv, shift, image, firstLight: { value: this.gi.texture },
+      },
       depthWrite: false, depthTest: false,
     }));
     this.beams = new FullScreenQuad(new THREE.ShaderMaterial({
@@ -175,7 +184,7 @@ export default class Haze extends Pass {
         shift,
         sunInView: { value: new THREE.Vector3() },
         relief: { value: 1 },
-        image: { value: null },
+        image,
         mist: { value: this.layer.texture },
         irradiance: { value: this.gi.texture },
         texel: { value: new THREE.Vector2() },
@@ -191,6 +200,7 @@ export default class Haze extends Pass {
     const y = Math.ceil(height / 3);
     this.layer.setSize(x, y);
     this.gi.setSize(x, y);
+    this.returnLight.setSize(x, y);
     this.mix.material.uniforms.texel.value.set(1 / x, 1 / y);
   }
 
@@ -207,10 +217,16 @@ export default class Haze extends Pass {
     renderer.setRenderTarget(this.gi);
     this.bounce.render(renderer);
     const mix = this.mix.material.uniforms;
+    // Above the rooftops the gather has already faded out at this distance.
+    mix.irradiance.value = this.gi.texture;
+    if (this.eye.position.y < 114) {
+      renderer.setRenderTarget(this.returnLight);
+      this.indirect.render(renderer);
+      mix.irradiance.value = this.returnLight.texture;
+    }
     mix.sunInView.value.copy(rays.sunDir.value).transformDirection(this.eye.matrixWorldInverse);
     mix.relief.value = 1 - .33 * (this.eye.userData.portrait ?? 0);
     mix.airMix.value = THREE.MathUtils.smoothstep(this.eye.position.y, .16, .56);
-    mix.image.value = input.texture;
     const strength = .00186 - .00108 * THREE.MathUtils.smoothstep(rays.sunDir.value.y, .16, .51);
     mix.density.value = this.lightStrength * strength * (1 - THREE.MathUtils.smoothstep(this.eye.position.y, 68, 119));
     renderer.setRenderTarget(output);

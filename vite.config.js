@@ -7,7 +7,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           three: ['three'],
-          lighting: ['n8ao', 'postprocessing'],
+          lighting: ['n8ao', 'postprocessing', 'src/airColumn.js', 'src/atmosphere.js', 'src/haze.js'],
           districts: ['src/outerCity.js', 'src/countryside.js'],
           maritime: ['src/fleet.js', 'src/shoals.js', 'src/seabed.js'],
         },

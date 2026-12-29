@@ -3,6 +3,7 @@ import { skyCoordinates } from './skyField.js';
 import * as THREE from 'three';
 import { breakwater, landings } from './breakwater.js';
 import { wake } from './wake.js';
+import { swellPhase } from './surf.js';
 
 // The central 30 metres have closely spaced vertices for the camera at water level.
 // Logarithmic spacing farther out keeps the horizon continuous without LOD seams.
@@ -56,7 +57,7 @@ const coastOrigin = 5952;
 const coastStep = 8;
 const coastRange = 184;
 
-function shoal(bank, a, b, size) {
+function shoal(bank, a, b, size, seaSide) {
   const dx = (b.u - a.u) * 4;
   const dz = b.z - a.z;
   const f = 1 / Math.max(.00001, dx * dx + dz * dz);
@@ -71,7 +72,7 @@ function shoal(bank, a, b, size) {
       const t = Math.max(0, Math.min(1, (x * dx + z * dz) * f));
       const d = (x - t * dx) ** 2 + (z - t * dz) ** 2;
       const k = j * size + i;
-      if (d < bank[k]) bank[k] = d;
+      if (d < Math.abs(bank[k])) bank[k] = (dx * z - dz * x) * seaSide < 0 ? -d : d;
     }
   }
 }
@@ -111,7 +112,13 @@ export function seaEdge(terrain) {
           first = p;
           continue;
         }
-        shoal(bank, apron(first), apron(p), size);
+        // Use the dry vertex to orient each segment. Linear filtering
+        // through zero preserves a narrow swash line even between atlas rows.
+        const test = position.getY(a) > 0 ? a : b;
+        const dx = position.getX(test) - 4 * (first.u - (size - 1) / 2);
+        const dz = position.getZ(test) - first.z;
+        const seaSide = (p.z - first.z) * dx - 4 * (p.u - first.u) * dz;
+        shoal(bank, apron(first), apron(p), size, seaSide || 1);
         if (p.u === first.u) break;
         const lo = Math.max(0, Math.ceil(Math.min(first.u, p.u)));
         const hi = Math.min(size - 1, Math.max(first.u, p.u));
@@ -130,7 +137,7 @@ export function seaEdge(terrain) {
     pixels[i * 2 + 1] = z & 255;
   });
   for (let i = 0; i < bank.length; i += 1) {
-    const value = Math.round(256 * Math.sqrt(bank[i]));
+    const value = 32768 + Math.round(128 * Math.sign(bank[i]) * Math.sqrt(Math.abs(bank[i])));
     pixels[2 * (size + i)] = value >> 8;
     pixels[2 * (size + i) + 1] = value & 255;
   }
@@ -186,6 +193,7 @@ export function shoreMap(scene, mobile) {
 }
 
 export const swell = `
+${swellPhase}
 varying vec3 waveFront;
 varying vec4 seaScreen;
 // Deep water dispersion, with horizontal compression on the leading face.
@@ -209,6 +217,15 @@ void main() {
   roll(p,vec2(.962,-.273),2.894,.022*nearWave,2.42,offset,gradient);
   roll(p,vec2(.308,-.951),4.5,.012*nearWave,.59,offset,gradient);
   roll(p,vec2(-.866,-.5),7.91,.006*nearWave,1.41,offset,gradient);
+  if (p.y > 6060. && broad > .0) {
+    float lee = smoothstep(6060.,6300.,p.y)
+      * max(smoothstep(6420.,6505.,p.y),smoothstep(140.,166.,abs(p.x)));
+    float phase = incoming(p,time);
+    float amp = broad*lee*(.087+.192*packet(p,time));
+    float ridge = cos(phase);
+    offset.y += amp*(ridge+.16*(2.*ridge*ridge-1.));
+    gradient += vec2(.116,.359)*amp*sin(phase)*(1.+.64*ridge);
+  }
   // 防止波峰越過鏡頭和近裁切面。只在鏡頭真的接近水線時逐漸壓低眼前的起伏。
   float windowRadius = smoothstep(.47,2.5,length(p-cameraPosition.xz));
   float crestScale = mix(windowRadius,1.,smoothstep(.225,.61,cameraPosition.y));
@@ -223,6 +240,7 @@ void main() {
 
 export const littoral = `
 ${meniscus}
+${swellPhase}
 uniform vec4 vessels[8];
 uniform vec4 vesselForms[8];
 uniform vec4 oarLines[16];
@@ -309,7 +327,7 @@ export const lagoon = `
     float row = mouth ? .5 : 1.5 + clamp((p.y-${coastOrigin}.)/${coastStep}.,.0,${coastRows - 1}.);
     vec2 encoded = texture2D(seaEdge,vec2(p.x/16384.+.5,row/${coastRows + 1}.)).rg;
     float code = dot(encoded,vec2(256.,1.))*255.;
-    beach = code/256.;
+    beach = abs(code-32768.)/128.;
     if (mouth) {
       // 出海口石臺延伸至水線，兩座端塔之間保留深色的航道。
       float apron = sqrt(max(0.,6350.*6350.-p.x*p.x))+9.;
@@ -346,14 +364,21 @@ export const lagoon = `
     drift = current*(stream*421.+curl*113.);
     mixing = clamp(.51+.57*stream.x-.49*stream.y+.13*curl.x-.073*curl.y,.0,1.);
   }
-  vec2 gust = texture2D(normalSampler,(p+.38*drift)/108.+vec2(-.00092,.00121)*time).rg-.5;
+  // Bend long crests across the fetch. Keep the wind field tied to the
+  // coast, so a high-resolution photograph cannot reveal the repeating
+  // square of the wave spectrum. The three bands cross at different angles.
+  vec2 gustPhase = mat2(.0131,-.0097,.0211,.0184)*p + vec2(.021,-.037)*time;
+  vec2 bankWind = 9.6*sin(gustPhase) + 4.8*sin(gustPhase.yx*1.63+p*.007);
+  vec2 gust = texture2D(normalSampler,(p+bankWind+.38*drift)/108.+vec2(-.00092,.00121)*time).rg-.5;
   // 城內的狹長風帶受岸牆遮蔽。接近外海時，波紋從堤口逐漸展開。
   vec2 flow = p + gust*.082;
   flow.y -= channel*.36*sin(time*.27+p.y*.008);
   vec2 chop = texture2D(normalSampler,flow/4.6 + vec2(-.021,.014)*time).xy-.5;
   vec2 n = texture2D(normalSampler,flow.yx/vec2(12.,8.)+vec2(.019,-.01)*time).yx-.5;
-  n += (texture2D(normalSampler, (p-.24*drift.yx)/39. + vec2(-.007,.004)*time).xy-.5)*.85;
-  n += (texture2D(normalSampler, (p.yx+.32*drift)/83. + vec2(.004,-.002)*time).yx-.5)*.67;
+  vec2 crossSea = mat2(.968,-.251,.251,.968)*(p-.24*drift.yx-.61*bankWind.yx);
+  vec2 rollers = mat2(.823,.568,-.568,.823)*(p.yx+.32*drift+.87*bankWind);
+  n += (texture2D(normalSampler, crossSea/39. + vec2(-.007,.004)*time).xy-.5)*.85;
+  n += (texture2D(normalSampler, rollers/83. + vec2(.004,-.002)*time).yx-.5)*.67;
   n += .57*chop + .49*gust;
   // 水紋小於像素的部分轉為較寬的反光，避免逆光處在高空形成規則亮點。
   float pixel = max(length(dFdx(p)),length(dFdy(p)));
@@ -481,16 +506,52 @@ export const lagoon = `
   float closeUp = (1.-smoothstep(36.,66.,d))*(1.-smoothstep(69.,79.,max(abs(p.x-shoreOrigin.x),abs(p.y-shoreOrigin.y))));
   float white = 0.;
   if (beach < 58.) {
-    float wash = foamField(p*.065+vec2(time*.077,-time*.11));
-    // 沙灘長浪沿岸捲起，深水石堤外側則以斜向衝擊後的短碎浪為主。
-    float strike = sin(.26*p.x+.57*p.y+time*1.75+4.6*wash+3.5*gust.x);
-    float crest = sin(beach*(.375+.11*silt.y)+time*1.3+wash*3.48+1.54*gust.x+2.7*eddy.y
-      +masonry*(2.43*strike+2.7*shelf));
-    float breakers = smoothstep(.31,1.,crest+.62*chop.y+.19*n.y);
-    float foam = smoothstep(.21,.74,wash+.22*gust.y+.15*n.x);
-    white = (.091+.62*breakers) * (.14+.86*foam) * (1.-smoothstep(1.,46.,beach))
-      * smoothstep(23.,39.,abs(p.x))*(1.-.72*sheltering)
-      * mix(1.,(.36+.38*wash+.28*strike)*(1.-smoothstep(2.,24.,beach)),masonry);
+    float wash = foamField(p*.067+vec2(-.031,.062)*time);
+    float exposed = smoothstep(23.,39.,abs(p.x))*(1.-.78*sheltering);
+    float reach = (1.-smoothstep(2.,48.,beach))*exposed;
+    float fringe = .57*chop.y+.33*n.y+.29*gust.x;
+    float phase = incoming(p,time);
+    float energy = packet(p,time);
+    // Shore-following waves slow on the shallows. At a vertical wall the
+    // impact travels obliquely, then the reflected front moves back out.
+    float run = beach*.35+time*1.43+2.73*wash+1.11*eddy.y+.12*sin(p.x*.22);
+    float front = mix(cos(run),cos(phase),masonry);
+    float backwash = cos(phase-.88*beach-.66+1.46*(wash-.5)+1.4*gust.x);
+    float bounce = smoothstep(.37,1.06,backwash+fringe)*exp(-.34*beach);
+    float shoal = smoothstep(.41,1.08,front+fringe);
+    float collision = (1.-smoothstep(.17,2.1+2.6*energy,beach))
+      * (.11+.89*smoothstep(-.28,.91,cos(phase-.57)+fringe));
+    float surge = mix(.17+.77*shoal+.73*exp(-.41*beach),
+      collision+.73*bounce+.41*shoal*(1.-smoothstep(.0,17.,beach)),masonry);
+    float foam = smoothstep(.12,.72,wash+.33*gust.y+.26*n.x);
+    float froth = reach*surge*(.28+.72*foam)*(.61+.57*energy);
+    if (mirrorsEnabled && pixel < .65 && froth > .004) {
+      // Porous sheets open into detached streaks. Only evaluate the two
+      // finer fields where a pixel resolves them, including at grazing views.
+      vec2 sheet = p+vec2(-.081,.22)*time+.37*n+.53*gust;
+      vec2 arc = mat2(.86,.51,-.51,.86)*sheet;
+      float fold = foamField(arc*vec2(.43,.94));
+      float weave = foamField(arc.yx*vec2(2.31,1.46)-.082*time);
+      float holes = abs(.58*fold+.42*weave-.51+.11*chop.x);
+      float skin = 1.-smoothstep(.017,.098+.052*froth,holes);
+      float porous = .085+1.03*skin+.38*weave;
+      if (pixel<.22) {
+        float grain = textureLod(normalSampler,sheet*.31,max(.0,log2(159.*pixel+.001))).a;
+        porous *= mix(.43+1.36*grain,1.,smoothstep(.045,.22,pixel));
+      }
+      froth *= mix(porous,1.,smoothstep(.10,.65,pixel));
+    }
+    white = froth/(.87+.87*froth);
+    // Suspended air under the broken front softens the transition to clear water.
+    rgb = mix(rgb,vec3(.091,.298,.278)*seaLight*(.39+.61*shade),
+      reach*.35*clamp(surge+.41*bounce,.0,1.));
+  }
+  if (mirrorsEnabled && current>.01 && pixel<4.) {
+    // Wind tears just the tallest peaks, never painting a continuous line.
+    float front = cos(incoming(p,time));
+    float cap = smoothstep(1.49,1.86,front+packet(p,time)+.41*n.x+.31*gust.x);
+    float spray = smoothstep(.017,.33,.37*chop.x+.51*gust.y+.52*n.y);
+    white = max(white,.67*cap*spray*current*(1.-sheltering)*(1.-smoothstep(.87,4.,pixel)));
   }
   if (closeUp > .001) {
     vec2 qu = (p-shoreOrigin)/160.+.5;
@@ -503,6 +564,9 @@ export const lagoon = `
     float froth = texture2D(normalSampler,p/2.71+time*.014+n*.053).x;
     float bubbles = texture2D(normalSampler,p/1.45-time*.016+n*.08).g;
     float rimFoam = smoothstep(.47,1.01,energy*(.58+.75*froth+1.57*waveFront.z)+.44*chop.y+.21*bubbles);
+    // Water slaps the pilings in short uneven sets, leaving clear gaps.
+    float slap = smoothstep(-.23,.31,1.57*waveFront.z+.26*gust.y+.17*n.x+.24*(bubbles-.5));
+    rimFoam *= (.12+.77*slap)*(.68+.50*froth);
     white = max(white,rimFoam*clamp(.16+froth*.59+bubbles*.48,.1,.97)*closeUp);
     rgb *= 1.-.55*wake*closeUp;
     // 繫泊時沒有尾跡。用船型在水線的水平剖面估計陰影、被打斷的波光和細碎的泡沫。
@@ -535,7 +599,9 @@ export const lagoon = `
     float tint = mix(-.45,.32,sheet)+1.58*bubbles;
     white = mix(white,min(1.,white*clamp(tint,.068,1.59)),detail);
   }
-  rgb = mix(rgb,vec3(.61,.74,.73)*(.21+.73*shade),white);
+  vec3 diffuseFoam = vec3(.84,.935,.918)*(.053+.28*skyFill
+    + .77*shade*keyPower*sunColor*(.62+.38*max(.0,dot(N,sunDirection))));
+  rgb = mix(rgb,diffuseFoam,white);
   // 鏡面已經渲染了當晚的天色、月光和窗火，只需壓低水下漫射與日光。
   vec3 moonWater = rgb * vec3(.069,.102,.145);
   moonWater += reflected * fresnel * vec3(.927,.876,.843) * (1.-white);

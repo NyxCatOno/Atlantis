@@ -1,6 +1,42 @@
 import * as THREE from 'three';
 import { ceramicMap, tileShader } from './ceramic.js';
 import roofTerrace from './roofTerrace.js';
+import { capRoof, roofPlan } from './ridgeTiles.js';
+
+// Trace the rounded cover tiles above the pans. A shallow view shifts the
+// visible rim towards the neighbouring course. Filter with the original
+// derivatives, since the hit point jumps at a silhouette.
+const clayRelief = `
+  vec2 pitch = vTileUv*8.;
+  vec2 foot = fwidth(pitch);
+  vec2 dx = dFdx(vTileUv);
+  vec2 dy = dFdy(vTileUv);
+  vec2 sampleUv = vTileUv;
+  float height = .0;
+  float curved = 1.-smoothstep(.071,.52,max(foot.x,foot.y));
+  if (curved>.0) {
+    vec3 nRoof = normalize(vNormal);
+    vec3 eye = normalize(vViewPosition);
+    vec3 view = vec3(dot(eye,vTileAxis),dot(eye,cross(nRoof,vTileAxis)),max(.152,dot(eye,nRoof)));
+    float lip = fract(pitch.y);
+    float diameter = .057+.009*(1.-smoothstep(.055,.148,lip));
+    float skew = (fract(floor(pitch.x)*.387+vPitch.x)-.5)*.016;
+    float lateral = .42*(fract(pitch.x)-.5)+skew;
+    float a = dot(view.xz,view.xz);
+    float det = max(.0,a*diameter*diameter-lateral*lateral*view.z*view.z);
+    float hit = max(.0,(sqrt(det)-lateral*view.x)/a);
+    float span = .42*foot.x+.0008;
+    float mask = 1.-smoothstep(diameter-span*.5,diameter+span*.5,abs(lateral)*view.z/sqrt(a));
+    height = curved*mask*hit*view.z;
+    sampleUv += (height*view.xy/view.z+vec2(skew*curved,.0))/(8.*vec2(.42,.47));
+  }
+  vec4 fired = textureGrad(claySheet,sampleUv,dx,dy);
+  vec2 surfaceSlope = (fired.ba*2.-1.)*.86;
+  float roll = clamp((fract(sampleUv.x*8.)-.5)*7.15,-.985,.985);
+  surfaceSlope.x = mix(surfaceSlope.x,roll*inversesqrt(1.08-roll*roll),
+    smoothstep(.003,.027,height)*curved);
+  diffuseColor.rgb *= firedClay(fired);
+`;
 
 function tiles(random, mats) {
   ceramicMap(mats, random);
@@ -19,9 +55,7 @@ function tiles(random, mats) {
     shader.fragmentShader = 'varying vec3 vKiln; varying vec3 vPitch; uniform sampler2D porosity;\n'
       + shader.fragmentShader.replace('#include <map_fragment>', `
         #include <map_fragment>
-        vec4 fired = texture2D(claySheet,vTileUv);
-        vec2 surfaceSlope = (fired.ba*2.-1.)*.86;
-        diffuseColor.rgb *= firedClay(fired);
+        ${clayRelief}
         float stain = texture2D(porosity,vKiln.xy * .119).g;
         float pitting = texture2D(porosity,vKiln.xy * .61).r;
         float rain = (1.-smoothstep(.0,.2,vKiln.z+stain*.15));
@@ -30,6 +64,20 @@ function tiles(random, mats) {
         diffuseColor.rgb *= kiln * clamp(.62 + .76*stain+.58*pitting, .5, 1.44);
         diffuseColor.rgb += vec3(.058,.042,.030)*bone*fired.r;
         diffuseColor.rgb *= 1.-rain*.37;
+        // Clay salvaged in strips and occasional runs of replacement tiles.
+        // Fade the hard seams as the projected tile drops below one pixel.
+        vec2 cell = floor(pitch);
+        vec2 swath = floor((cell+vPitch.xy*9.)/vec2(7.,4.));
+        float batch = fract(dot(swath,vec2(.3941,.6837))+vPitch.z);
+        float repair = smoothstep(.68,.94,batch+.19*(pitting-.35));
+        vec2 bleed = texture2D(porosity,vec2(pitch.x*.063,pitch.y*.014)+vPitch.xy).rg;
+        float streaks = smoothstep(.077,.31,bleed.r*.62+stain*.38);
+        float crisp = 1.-smoothstep(.38,1.46,max(foot.x,foot.y));
+        vec3 reclaimed = mix(vec3(.91,.79,.716),vec3(1.21,1.29,1.33),vPitch.y);
+        diffuseColor.rgb *= mix(vec3(1.),reclaimed,repair*crisp);
+        diffuseColor.rgb *= mix(vec3(.59,.56,.55),vec3(1.1,1.068,1.025),streaks);
+        float hip = min(vRidge.x,min(vRidge.y,vRidge.z));
+        diffuseColor.rgb *= .64+.36*smoothstep(.07,.37+bleed.g*.19,hip);
       `);
     tileShader(shader, mats, 0);
   };
@@ -37,7 +85,7 @@ function tiles(random, mats) {
 }
 
 // 四坡屋頂，左右兩面收成三角形。坡面有各自的鋪瓦方向與分離法線。
-function slope(ridge) {
+function slope(ridge, offset) {
   const points = [];
   const coords = [];
   function side(p, q, r, s) {
@@ -50,9 +98,9 @@ function slope(ridge) {
   [-1, 1].forEach((s) => {
     side(
       [-.5 * s, 0, .5 * s, 0, 0], [.5 * s, 0, .5 * s, 6, 0],
-      [ridge * s, 1, 0, 3 + 6 * ridge, 2.5], [-ridge * s, 1, 0, 3 - 6 * ridge, 2.5],
+      [ridge * s, 1, offset, 3 + 6 * ridge, 2.5], [-ridge * s, 1, offset, 3 - 6 * ridge, 2.5],
     );
-    side([.5 * s, 0, .5 * s, 0, 0], [.5 * s, 0, -.5 * s, 4, 0], [ridge * s, 1, 0, 2, 2.5]);
+    side([.5 * s, 0, .5 * s, 0, 0], [.5 * s, 0, -.5 * s, 4, 0], [ridge * s, 1, offset, 2, 2.5]);
   });
   const shape = new THREE.BufferGeometry();
   shape.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
@@ -63,14 +111,18 @@ function slope(ridge) {
 
 export default function rooflines(b, random) {
   const clay = tiles(random, b.mats);
-  const hip = slope(.237);
-  const tent = slope(.018);
+  const spans = new Map();
   const flanks = [-1, 1];
   function roof(x, y, z, width, depth, rise, material = clay) {
-    const short = width < depth * 1.2;
-    const ridge = short ? .018 : .237;
-    b.add(material, short ? tent : hip, x, y, z, 0, 0, 0, width, rise, depth);
-    if (!short) b.box('roof', x, y + rise, z, 2 * width * ridge + .22, .19, .28);
+    const length = Math.max(width, depth);
+    const run = Math.min(width, depth);
+    const plan = roofPlan(length, run, rise);
+    const { ridge, offset } = plan;
+    if (!spans.has(ridge)) spans.set(ridge, slope(ridge, offset));
+    b.group(x, y, z, depth > width ? Math.PI / 2 : 0, () => {
+      b.add(material, spans.get(ridge), 0, 0, 0, 0, 0, 0, length, rise, run);
+      if (material === clay) capRoof(b, plan, length, run, rise);
+    });
   }
 
   // 高臺上的瞭望廊與風亭。重心偏向建築一角，這樣街坊仍有相鄰屋頂露臺。

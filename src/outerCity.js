@@ -8,6 +8,7 @@ import outerBranches from './outerBranches.js';
 import canopy from './outerCrown.js';
 import { groundPlan, masonry, streetside } from './outskirts.js';
 import { outerDefences } from './seaDefences.js';
+import { shadeTrees, landing, marketLane } from './coastalMarket.js';
 
 export const cityRadius = 6350;
 const tau = Math.PI * 2;
@@ -128,7 +129,7 @@ export default function outerCity(scene, mats, terrain) {
   const shape = dwelling();
   const terrace = dwelling(true);
   const wall = streetside(mats);
-  const joinery = outerJoinery(scene, mats);
+  const joinery = outerJoinery(scene, mats, true);
   const ornament = new Map([[shape, dwelling(false, true)], [terrace, dwelling(true, true)]]);
   const { tex, mark, height, field } = groundPlan();
   const { geometry: foliage, material: green, depth: treeDepth } = canopy(tex);
@@ -141,6 +142,8 @@ export default function outerCity(scene, mats, terrain) {
   const needles = [0x364f37, 0x43563c, 0x536339, 0x4e6743, 0x495935];
   const choose = (palette) => palette[Math.floor(random() * palette.length)];
   const meshes = [];
+  const square = [];
+  const trunks = [];
   const matrix = new THREE.Matrix4();
   const v = new THREE.Vector3();
   const tint = new THREE.Color();
@@ -161,7 +164,7 @@ export default function outerCity(scene, mats, terrain) {
     }
     if (geometry === foliage) {
       batch.customDepthMaterial = treeDepth;
-      near.add(batch);
+      near.add(batch, data === square);
     }
     if (material === wall) joinery.register(batch, geometry === terrace);
     batch.name = label;
@@ -180,15 +183,16 @@ export default function outerCity(scene, mats, terrain) {
   }
 
   // 林帶與屋舍分別取樣，變更樹種不改變原來的街道。運河兩岸保留牽船道。
-  function plant(data, x, z, h, w, tall) {
+  function plant(data, x, z, h, w, tall, paved = false) {
     const radius = Math.hypot(x, z);
     if (radius < 1750 || radius > cityRadius - 18 || (z > 0 && Math.abs(x) < 28 + w)) return;
+    if (marketLane(x, z, 2)) trunks.push({ x, z, radius: paved ? 1.57 : Math.max(.22, .078 * w) });
     const tones = tall ? needles : leaves;
     const color = tones[Math.floor(leaf() * tones.length)];
     const exposure = .096 * Math.sin(x * .028 + .022 * z) + .18 * Math.cos(z * .031 - x * .014);
     const bend = .92 + .12 * Math.sin(x * .187 + z * .293);
     data.push(x, streetHeight(x, z) - .6, z, h * bend, 0, w, w, color, .8 + leaf() * .33 + exposure);
-    mark(x, z, w * .94, true);
+    mark(x, z, w * .94, !paved);
     height(x, z, 1.51 * w, 1.51 * w, 0, h * .72);
   }
 
@@ -403,6 +407,15 @@ export default function outerCity(scene, mats, terrain) {
   }
 
   outerDefences(cityRadius, mats, place, flush, ornament);
+  // Use the existing branch and canopy LODs. Plant after the rest of the
+  // landscape to leave the random sequence of every district undisturbed.
+  for (const [x, z, h, w] of shadeTrees) plant(square, x, z, h, w, false, true);
+  flush(square, foliage, green, '外城樹冠', true);
+  mark(landing.x, landing.z, 2.9);
+  scene.userData.indexMarket = (box, round) => {
+    for (const { x, z, radius } of trunks) round(x, z, radius);
+    joinery.indexMarket(box, round);
+  };
   const eye = new THREE.Vector3();
   const update = (position, quality = 100) => {
     const detailRange = Math.min(426, 148 + 4.4 * quality);

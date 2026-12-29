@@ -29,7 +29,7 @@ Board again to draw a new schedule. Rewinding preserves the current voyage, so y
 
 ## Find a view
 
-Select the place name in the lower left and search by number or name. The 173 viewpoints have Ancient Greek names and English subtitles.
+Select the place name in the lower left and search by number or name. The 176 viewpoints have Ancient Greek names and English subtitles.
 
 | View | What to look for |
 | --- | --- |
@@ -47,6 +47,11 @@ Select the place name in the lower left and search by number or name. The 173 vi
 | 171 | Departures spreading out beyond the breakwaters |
 | 172 | Walkers on both canal banks and stevedores on the lower wharves |
 | 173 | A stone well, a wooden pail and a bench under a tree |
+| 174 | A walk through the coastal market and the workshops next to the square |
+| 175 | Swell, spray and receding foam at the foot of the harbor beacon |
+| 176 | Overlapping clay covers along the ridge of a repaired roof |
+
+Start at 174 to walk around the coastal market. From 154 or 155, press F to land on the same street. The walkable square spans 82 by 82 scene units. Switch to flight to cross the residential blocks between the market and the canal towpath.
 
 ![The two raised canal paths in the morning](art/canal/banks.jpg)
 
@@ -79,7 +84,7 @@ Open **Settings** using the gear in the upper right. You can adjust the two slid
 - **Texture quality** starts at **50% (Medium)**. Five levels adjust image resolution, shadow maps, water reflections, post-processing and frame rate. At 0%, most surface textures are limited to 128 pixels on the long edge. Original images still load so you can raise quality without reloading the page.
 - **Population density** starts at **50% (Half)** and ranges from 0% to 100%. At zero, pedestrians, spectators, horses, chariots and sailing traffic stop. The 36 moored boats, fish and statues remain. You can still follow the voyage as a camera path.
 
-High-resolution photographs use multiple samples. Devices with limited memory, touch devices and the two lowest quality levels cap the long edge at 1920 pixels. Other configurations support up to 3840 pixels, subject to GPU limits.
+At Medium or above on desktop, nearby surfaces exchange a second bounce of light in screen space. The same settings enable spray close to the breakwaters. High-resolution photographs use multiple samples. Devices with limited memory, touch devices and the two lowest quality levels cap the long edge at 1920 pixels. Other configurations support up to 3840 pixels, subject to GPU limits.
 
 ## Design references
 

@@ -15,7 +15,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { SavePass } from 'three/addons/postprocessing/SavePass.js';
 import { CopyShader } from 'three/addons/shaders/CopyShader.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import airColumn from './airColumn.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -92,8 +92,6 @@ export default function createView(canvas) {
       retention: { value: 0 },
       shutter: { value: 0 },
       nightLight: { value: 0 },
-      atmosphere: { value: null },
-      solarRay: { value: null },
       viewDepth: { value: null },
       eyeToWorld: { value: null },
       inverseProjection: { value: null },
@@ -102,10 +100,6 @@ export default function createView(canvas) {
       'gl_FragColor = ApplyFXAA( tDiffuse, resolution.xy, vUv );', grade,
     ),
   });
-  // ShaderPass clones constructor uniforms. Share the sky texture and the
-  // live solar vector only after the pass has made its private copies.
-  fxaa.uniforms.atmosphere.value = clouds;
-  fxaa.uniforms.solarRay.value = clock.cycle.sun;
   fxaa.uniforms.nightLight = nightLight;
   fxaa.uniforms.eyeToWorld.value = camera.matrixWorld;
   fxaa.uniforms.inverseProjection.value = camera.projectionMatrixInverse;
@@ -120,7 +114,7 @@ export default function createView(canvas) {
   composer.addPass(focus);
   bloom.enabled = budget.percent > 0;
   composer.addPass(bloom);
-  composer.addPass(new OutputPass());
+  composer.addPass(airColumn(fxaa.uniforms, clouds, skyObjects.field, clock.cycle.sun));
   composer.addPass(fxaa);
   const capture = new SavePass(new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }));
   composer.addPass(capture);
@@ -236,7 +230,7 @@ export default function createView(canvas) {
       + shedShade(camera.position) * (.22 + 1.18 * cycle.night);
     scene.userData.updateCity(camera.position, budget.percent);
     cover.refresh(camera.position);
-    scene.fog.density = (.000151 - .000083 * THREE.MathUtils.smoothstep(y, 50, 1130))
+    scene.fog.density = (.000151 - .000109 * THREE.MathUtils.smoothstep(y, 34, 425))
       * (1 - .127 * cycle.dusk + .35 * cycle.night);
     camera.near = Math.max(y < .68 ? .045 : .16, Math.min(12, (y - 85) * .04));
     camera.updateProjectionMatrix();
@@ -262,12 +256,13 @@ export default function createView(canvas) {
     fxaa.uniforms.retention.value = still ? exposure / (exposure + 1)
       : Math.min(.875 - .54 * close, samples / (samples + 1));
     samples += 1;
-    const radiusAO = THREE.MathUtils.clamp((y - 48) * .081, 1.36, 30);
+    const radiusAO = THREE.MathUtils.clamp((y - 48) * .067, 1.36, 22);
     ao.configuration.aoRadius = THREE.MathUtils.lerp(radiusAO, .056, close);
-    ao.configuration.intensity = THREE.MathUtils.lerp(3.12, 1.46, close);
+    const openAir = THREE.MathUtils.smoothstep(y, 70, 1270);
+    ao.configuration.intensity = THREE.MathUtils.lerp(3.12 - .84 * openAir, 1.46, close);
     // The same pass handles short-range contact and reflected light after sunset.
     haze.enabled = budget.percent >= 50 && y >= .16 && y < 119 && !mobile;
-    if (haze.enabled) skyObjects.field.draw(renderer, budget.percent);
+    if (haze.enabled || y > 34) skyObjects.field.draw(renderer, budget.percent);
     const aperture = Math.max(camera.userData.zoom || 0, close);
     const framing = still || camera.userData.clean;
     focus.enabled = (still || budget.percent > 0) && (aperture > .02 || (framing && y < 100));

@@ -51,10 +51,12 @@ function tuft(seed) {
   const shape = new THREE.BufferGeometry();
   const points = [];
   const colors = [];
+  const bladeUV = [];
   const faces = [];
   const tint = new THREE.Color();
-  function vert(x, y, z, tone) {
+  function vert(x, y, z, tone, s = 0, t = -1) {
     points.push(x, y, z);
+    bladeUV.push(Math.round(s * 127), Math.round(t * 127));
     colors.push(tint.r * tone, tint.g * tone, tint.b * tone);
   }
   const blades = [0x9c9955, 0x838c39, 0xc3af64, 0x8a953e, 0x737637, 0x879252];
@@ -84,13 +86,14 @@ function tuft(seed) {
       const drift = lean * t * reach;
       const px = cx + run * x + drift * z;
       const pz = cz + run * z - drift * x;
-      vert(px - span * z, rise, pz + span * x, .53 + 1.18 * t);
-      vert(px + span * z, rise + .002, pz - span * x, .41 + 1.03 * t);
+      vert(px - span * z, rise, pz + span * x, .53 + 1.18 * t, -1, fallen ? -1 : t);
+      vert(px + span * z, rise + .002, pz - span * x, .41 + 1.03 * t, 1, fallen ? -1 : t);
       const p = base + 2 * step;
       faces.push(p, p + 2, p + 1);
       if (step < steps - 1) faces.push(p + 2, p + 3, p + 1);
     }
-    vert(cx + reach * (x + lean * z), fallen ? .005 : height, cz + reach * (z - lean * x), 1.46);
+    vert(cx + reach * (x + lean * z), fallen ? .005 : height, cz + reach * (z - lean * x),
+      1.46, 0, fallen ? -1 : 1);
   }
   const cx = .116 * (rng() - .5);
   const cz = .173;
@@ -104,6 +107,7 @@ function tuft(seed) {
   }
   shape.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
   shape.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  shape.setAttribute('bladeUV', new THREE.Int8BufferAttribute(bladeUV, 2, true));
   shape.setIndex(faces);
   shape.computeVertexNormals();
   // 葉叢內部的散射光抬高極窄葉片的受光法線，避免側看成排漆黑。

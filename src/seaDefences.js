@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ceramicMap } from './ceramic.js';
 import blockLibrary from './chamfer.js';
+import { breakwater } from './breakwater.js';
+import { seeded } from './builder.js';
 
 const { PI, sin, cos } = Math;
 const sides = [-1, 1];
@@ -48,10 +50,12 @@ function finish(mats) {
       float alt = at.y+instanceMatrix[3].y;
       vec2 shift = fract(instanceMatrix[3].xz*vec2(.1617,.874))*23.;
       float edge = abs(normal.z)>abs(normal.x) ? at.x : at.z;
+      if (uv.x<-.5) edge = atan(at.x,at.z)*${breakwater.radius.toFixed(1)};
       vCourse = vec3(alt,uv.x,edge);
       vRampart = (abs(normal.y)>.55 ? at.xz : vec2(edge,alt)) + shift;
       if (uv.x>4.5 && alt<3.) vRampart = vec2(at.x+.29*at.z,alt+.13*at.z)+shift;
       vMapUv = vRampart/6.7;
+      if (uv.x<-.5) vMapUv = vec2(edge/6.7,alt/6.7);
       if (uv.x>3.5 && uv.x<4.5) vMapUv = vec2(edge/3.36,alt/.914);
       #ifdef USE_NORMALMAP
         vNormalMapUv = vMapUv;
@@ -62,6 +66,7 @@ function finish(mats) {
         vec2 mortar = vMapUv;
         vec2 bedDX = dFdx(mortar), bedDY = dFdy(mortar);
         vec2 eroded = vec2(0.);
+        float wetGloss = 0.;
         float oxidation = 0.;
         if (vCourse.y>4.5) {
           vec3 fleck = texture2D(lime,vRampart*vec2(2.74,3.96)).rgb;
@@ -150,10 +155,29 @@ function finish(mats) {
             diffuseColor.rgb += (salt+.48*(1.-smoothstep(.01,.17,abs(line-.28))))
               *vec3(.071,.064,.05)*smoothstep(.16,.38,crust.r);
             eroded = moss*(crust-.23)*1.65;
+            if (detail>.0) {
+              // Pockets left by salt flaking have dark centres and a pale
+              // crust on the lip. Damp stone between them is more reflective.
+              vec2 cell = vRampart*vec2(14.,19.)+1.71*crust;
+              vec2 id = floor(cell);
+              float seed = fract(52.982*fract(dot(id,vec2(.06711,.00584))));
+              vec2 chip = fract(cell)-.5+.38*(vec2(seed,fract(seed*31.1))-.5);
+              float r = length(chip);
+              float band = detail*(1.-smoothstep(.61,1.55,abs(line)));
+              float wear = band*smoothstep(.69,1.02,seed+.35*drip+.11*moss)
+                *(1.-smoothstep(.009,.044,max(length(bedDX),length(bedDY))*6.7));
+              float pit = wear*(1.-smoothstep(.08,.26,r));
+              float lip = wear*(1.-smoothstep(.01,.079,abs(r-.216)));
+              diffuseColor.rgb *= 1.-pit*.67;
+              diffuseColor.rgb += vec3(.069,.061,.041)*lip;
+              eroded -= chip*3.3*pit;
+              wetGloss = .26*wet*detail-.18*lip;
+            }
           }
         }
       `).replace('#include <metalnessmap_fragment>', `
         float metalnessFactor = vCourse.y>4.5 ? .68-.48*oxidation : metalness;
+        roughnessFactor = clamp(roughnessFactor-wetGloss,.36,1.);
         if (vCourse.y>4.5) roughnessFactor = .39+.32*oxidation;
       `).replace('#include <normal_fragment_maps>', `
         #ifdef USE_NORMALMAP_TANGENTSPACE
@@ -420,11 +444,58 @@ function wing() {
   return wingWall.merge();
 }
 
+// Three offset courses overlap the submerged tower drum. Break back selected
+// corners near the wash line while keeping the swim clearance of the head.
+function beaconFoot() {
+  const random = seeded(86549);
+  const parts = [];
+  const { radius } = breakwater;
+  const rise = 6.7 / 11;
+  [34, 39, 32].forEach((count, row) => {
+    const arc = 2 * PI / count;
+    const shift = random() * arc;
+    for (let i = 0; i < count; i += 1) {
+      const angle = shift + i * arc;
+      if (cos(angle) < -.87) continue;
+      const outer = radius + .053 + random() * .143;
+      const depth = outer - radius + .15;
+      const width = 2 * Math.tan(arc * .5) * radius - .012;
+      const bevel = .028 + random() ** 2 * .065;
+      const piece = block(width, rise, depth, bevel).clone();
+      piece.scale(width, rise - .012, depth);
+      const { position } = piece.attributes;
+      // Cull the back and its bevels where they are embedded in the drum.
+      const faces = [];
+      const ids = piece.index.array;
+      for (let j = 0; j < ids.length; j += 3) {
+        const triangle = ids.subarray(j, j + 3);
+        if (triangle.some((k) => position.getZ(k) > 0)) faces.push(...triangle);
+      }
+      piece.setIndex(faces);
+      for (let j = 0; j < position.count; j += 1) {
+        if (position.getZ(j) <= 0) continue;
+        const edge = Math.abs(position.getX(j)) / width;
+        position.setZ(j, position.getZ(j) - random() ** 4 * edge * .19);
+      }
+      piece.computeVertexNormals();
+      piece.translate(0, (row - .5) * rise, outer - depth * .5).rotateY(angle);
+      colored(piece, random() < .66 ? warm : base);
+      const { uv } = piece.attributes;
+      for (let j = 0; j < uv.count; j += 1) uv.setX(j, -1);
+      parts.push(piece);
+    }
+  });
+  const foot = mergeGeometries(parts);
+  foot.userData.detailDistance = 156;
+  return foot;
+}
+
 export function harbourWorks(mats) {
   const gate = gatehouse(true);
   gate.userData.distant = gatehouse(false);
   return {
     rock: finish(mats),
+    beaconFoot: beaconFoot(),
     gate,
     wing: wing(),
     foot: colored(new THREE.BoxGeometry(), base),

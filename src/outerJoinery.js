@@ -1,6 +1,8 @@
 import balconyGoods from './balconyGoods.js';
 import * as THREE from 'three';
 import blockLibrary from './chamfer.js';
+import { workshop } from './streetWorkshop.js';
+import { coastalMarket, landing, marketLane } from './coastalMarket.js';
 
 const { abs, cos, sin, floor, fround, PI, hypot, min, max } = Math;
 const fract = (x) => x - floor(x);
@@ -44,7 +46,7 @@ export function openings(w, h, sx, sz, front, upper, aperture) {
 }
 
 // 每戶沿用原地塊、轉角和窗洞，不改動平面佈局。烘乾的木料、石條各佔一次繪製。
-function fitOut(home, eye, wood, stone, goods) {
+function fitOut(home, eye, wood, stone, goods, nearby) {
   const { batch, index, flat, distance } = home;
   const m = batch.instanceMatrix.array;
   const k = index * 16;
@@ -57,7 +59,17 @@ function fitOut(home, eye, wood, stone, goods) {
   const angle = Math.atan2(m[k + 8], m[k + 10]);
   const sx = fract(fround(x * fround(.361)));
   const sz = fract(fround(z * fround(.812)));
+  const hue = fract(sx * 2.49 + sz * 1.72);
+  const rows = max(1, floor(h / (4.96 + hue * 1.51) + .58));
+  const tier = (h * .84 - min(1.21, .22 * h)) / rows;
   const upper = batch.instanceColor.array[index * 3] < 0;
+  // Match the change of render in streetside. The earlier wall plates
+  // remain visible under some (but not all) later storeys.
+  const refit = fract(sx * 4.97 + sz * 9.73);
+  const shop = fract(sx * 5.61 + sz * 2.95);
+  const oldFloors = rows - 1 - floor(shop * .53 * (rows - 1));
+  const plate = 1.21 + (oldFloors + .062) * tier;
+  const extended = !upper && rows > 1 && refit > .55;
   const fine = distance < 63;
   const medium = distance < 119;
   const dark = 0x704126;
@@ -93,19 +105,39 @@ function fitOut(home, eye, wood, stone, goods) {
       }
     }
     if (!upper && (sx > .61 || sz < .24)) {
-      const rows = Math.ceil(h * .8 / .751);
-      const height = h * .8 / rows;
+      const courses = Math.ceil(h * .8 / (.58 + .24 * sz));
+      const height = h * .8 / courses;
       for (const sign of sides) {
         if (!medium) continue;
-        for (let j = 1; j < rows; j += 1) {
+        for (let j = 1; j < courses; j += 1) {
+          const center = (j + .5) * height;
+          if (extended && center > plate - .15) break;
+          const cut = fract((j + 1) * .311 + sign * sz + sx * 4.57);
           const long = ((j + side) % 2) === 0;
-          const end = long ? .781 : .373;
-          part(stone, sign * (.477 * span - end * .5), (j + .5) * height,
-            .012, end, height - .018, .095, long ? base : 0xa4947e);
+          const end = (long ? .64 : .31) + .19 * cut;
+          part(stone, sign * (.477 * span - end * .5), center,
+            .012, end, height - .018, .078 + .055 * cut, cut < .28 ? 0x776455 : base);
         }
       }
     }
+    if (extended && medium) {
+      const heavy = refit > .81;
+      part(wood, 0, plate, .028, .957 * span, heavy ? .245 : .159, .17, dark);
+      const count = Math.ceil(.935 * span / (1.49 + .56 * shop));
+      for (let i = 0; i < count; i += 1) {
+        const u = ((i + .5) / count - .5) * span * .935;
+        const cut = fract(i * .297 + refit * 3.17);
+        part(wood, u, plate - .025, .134, .18 + .056 * cut, .252, .198 + .073 * cut,
+          cut > .41 ? beam : 0x754532);
+      }
+    }
+    let entrance;
+    const sills = [];
     openings(span, h, sx, sz, side === 0, upper, (u, low, top, r, door, slit, bay, j, family) => {
+      if (goods && !j && !door && !upper && distance < 108) {
+        const shutters = !slit && bay >= .25 && bay < .64;
+        sills.push({ u, top, radius: r * (shutters ? 2 : 1) + .34 });
+      }
       const mid = (low + top) / 2;
       const wide = 2 * r;
       const lintel = door ? .29 : .153;
@@ -118,13 +150,14 @@ function fitOut(home, eye, wood, stone, goods) {
           posts, top - low, .137, door ? base : dark);
       }
       if (door) {
+        entrance = { u, r };
         if (fine && goods && family > .18) {
           const size = .713 + .39 * sz;
           const left = u > 0 ? -1 : 1;
           const a = u + left * (r + .956);
           if (abs(a) + size * .5 < span * .477) {
             part(stone, a, low - .078, .58, size + .13, .338, size + .14, base);
-            prop(goods.vessel, a, low + .09, .58, size, family);
+            prop(goods.vessel, a, low + .09, .58, size, family, distance);
           }
         }
         // 門額承接短雨棚，兩道斜撐和石階在門板前留出開合空間。
@@ -176,7 +209,7 @@ function fitOut(home, eye, wood, stone, goods) {
               min(1.37, len * .54), 1.04 + .72 * sz, 1);
           }
           if (len > 1.66) {
-            prop(goods.vessel, u - len * .302, low - .093, .684, .62, .32 + .66 * different);
+            prop(goods.vessel, u - len * .302, low - .093, .684, .62, .32 + .66 * different, distance);
           }
         }
         const count = Math.ceil(len / .353);
@@ -189,6 +222,11 @@ function fitOut(home, eye, wood, stone, goods) {
         }
       }
     });
+    if (goods && !upper && distance < 108 && tier > 2.9) {
+      workshop(home, nearby, {
+        span, side, sx, sz, entrance, sills, tier, edge, c, s, x, y, z,
+      }, { prop, part, stone, wood, goods });
+    }
   }
 }
 
@@ -258,7 +296,7 @@ function layer(scene, material, maxCount, tag) {
 
 // 整座外城只記錄每戶在原有實例中的序號。靠近地面才建立視野附近的木作，
 // 不為數萬幢遠景住宅永久保留每扇窗的矩陣。
-export default function outerJoinery(scene, mats) {
+export default function outerJoinery(scene, mats, withMarket = false) {
   const cells = new Map();
   const root = new THREE.Group();
   root.name = '外城門窗與陳設';
@@ -276,6 +314,40 @@ export default function outerJoinery(scene, mats) {
       const id = key(floor(m[k + 12] / width), floor(m[k + 14] / width));
       if (!cells.has(id)) cells.set(id, []);
       cells.get(id).push({ batch, index, flat, distance: 0 });
+    }
+  }
+  // Replay just the market blocks with the same placement functions used
+  // for rendering. The walk grid must not depend on the current camera LOD.
+  function indexMarket(box, round) {
+    const local = [];
+    const cx = floor(landing.x / width);
+    const cz = floor(landing.z / width);
+    for (let i = cx - 1; i <= cx + 1; i += 1) {
+      for (let j = cz - 1; j <= cz + 1; j += 1) {
+        for (const home of cells.get(key(i, j)) ?? []) local.push({ ...home, distance: 0 });
+      }
+    }
+    const ignoreFabric = [() => {}, () => {}, () => {}];
+    const pottery = {
+      drape: ignoreFabric,
+      shade: ignoreFabric,
+      vessel(x, y, z, turn, size) {
+        if (y < 13.84) round(x, z, size * .41);
+      },
+    };
+    const eye = { x: landing.x, y: 13.66, z: landing.z };
+    if (goods && withMarket) coastalMarket(eye, box, box, pottery);
+    for (const home of local) {
+      const { batch, index } = home;
+      const m = batch.instanceMatrix.array;
+      const k = index * 16;
+      const x = m[k + 12];
+      const z = m[k + 14];
+      if (!marketLane(x, z, 30) || batch.instanceColor.array[index * 3] < 0) continue;
+      const h = m[k + 5];
+      box(x, m[k + 13] + h / 2, z, Math.atan2(m[k + 8], m[k + 10]), 0,
+        .954 * hypot(m[k], m[k + 2]), h, .954 * hypot(m[k + 8], m[k + 10]));
+      fitOut(home, eye, box, box, goods && pottery, local);
     }
   }
   function update(eye) {
@@ -302,11 +374,12 @@ export default function outerJoinery(scene, mats) {
         }
       }
       nearby.sort((a, b) => a.distance - b.distance);
-      for (const home of nearby) fitOut(home, eye, wood.add, stone.add, goods);
+      if (goods && withMarket) coastalMarket(eye, wood.add, stone.add, goods);
+      for (const home of nearby) fitOut(home, eye, wood.add, stone.add, goods, nearby);
     }
     goods?.flush();
     wood.flush();
     stone.flush();
   }
-  return { register, update };
+  return { register, update, indexMarket };
 }

@@ -167,7 +167,7 @@ export default function canopy(streets) {
     shader.uniforms.shelterMap = { value: streets };
     const mountains = streets.userData.elevation;
     if (mountains) Object.assign(shader.uniforms, mountains);
-    const shade = mountains ? 'else { outgoingLight *= 1. - ridgeShade(vHill,beam)*.58; }' : '';
+    const shade = mountains ? 'else { shelter = ridgeShade(vHill,beam); }' : '';
     shader.fragmentShader = (mountains ? ridgeLight : '') + 'uniform sampler2D shelterMap;\n' + shader.fragmentShader
       .replace('#include <fog_fragment>', airPerspective)
       .replace('#include <normal_fragment_begin>', `
@@ -182,19 +182,22 @@ export default function canopy(streets) {
         diffuseColor.rgb = mix(diffuseColor.rgb*(.245 + 1.44*tuft.b)*topLight,vec3(.096,.058,.031),limb);
       `)
       .replace('#include <opaque_fragment>', `
-        #if NUM_DIR_LIGHTS > 0
-          vec3 sunlight = directionalLights[0].direction;
+        #if NUM_DIR_LIGHTS > 0 && defined(RE_Direct)
+          vec3 sunlight = directLight.direction;
           vec3 beam = inverseTransformDirection(sunlight,viewMatrix);
+          float shelter = 0.;
           // 街道的上游屋簷會在樹冠上投影。逆光時薄葉間保留一圈較暖的透光。
           if (length(vHill.xz)<6345.) {
             float roof = texture2D(shelterMap,.5+(vHill.xz+beam.xz*15.)/12800.).a*51.;
-            float occluded = smoothstep(-1.,6.,roof - (vHill.y-12.) - beam.y*15.);
-            outgoingLight *= 1.-.46*occluded;
+            shelter = smoothstep(-1.,6.,roof - (vHill.y-12.) - beam.y*15.);
           }
           ${shade}
-          float transmitted = pow(max(0.,-dot(normalize(vViewPosition),sunlight)),3.);
-          outgoingLight += diffuseColor.rgb*directionalLights[0].color
-            * vec3(.146,.113,.055)*transmitted*tuft.b;
+          outgoingLight *= 1.-.48*shelter;
+          float halo = max(0.,-dot(normalize(vViewPosition),sunlight));
+          float back = max(0.,-dot(normal,sunlight));
+          float transmitted = .29 * halo * halo * halo + back * (.22 + .48 * halo * halo);
+          outgoingLight += diffuseColor.rgb * directLight.color * RECIPROCAL_PI
+            * vec3(1.22,1.10,.55) * transmitted * tuft.b * (1.-shelter) * (1.-limb);
         #endif
         ${leafIrradiance}
         outgoingLight += diffuseColor.rgb*vec3(.195,.234,.154)*(.51 + .71*tuft.b)*leafLight;

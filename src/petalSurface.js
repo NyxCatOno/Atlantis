@@ -148,6 +148,10 @@ const backlight = `
     outgoingLight += transmitted * directLight.color * through * (.74 + .68 * halo);
     float grazing = 1.-abs(dot(normal,normalize(vViewPosition)));
     outgoingLight += diffuseColor.rgb * directLight.color * thin * (.02 + .03*pow(grazing,3.));
+    // Broad skylight also passes through thin tissue in the shade. Reuse
+    // irradiance from the scene so the effect follows dusk and moonlight.
+    float silk = thin * (.42 + .29 * grazing) * (1. - .62 * through);
+    outgoingLight += reflectedLight.indirectDiffuse * scatterTint * silk;
   #endif
 `;
 

@@ -215,9 +215,13 @@ export const places = [
   { name: 'Πέλαγος', english: 'Open Sea', eye: [117, 178, 6210], aim: [0, 4, 6588], fov: 49, restart: true },
   { name: 'Ὄχθαι', english: 'Canal Banks', eye: [0, 25, 2093], aim: [0, 7.3, 2151], fov: 36, restart: true },
   { name: 'Φρέαρ', english: 'Street Well', eye: [25.9, 13.75, -1680.78], aim: [20.6, 13.27, -1677.65], fov: 45, walk: true, restart: true },
+  { name: 'Παραλία ἀγορά', english: 'Coastal Market', eye: [241, 13.66, 6286.55], aim: [235.6, 13.58, 6277.91], fov: 53, walk: true },
+  { name: 'Κλύδων', english: 'Breaking Waves', eye: [169, 4.2, 6474], aim: [154, .5, 6458], fov: 54, restart: true },
+  { name: 'Κέραμοι', english: 'Roof Tiles', eye: [214, 30, 463], aim: [201, 26, 462], fov: 64 },
 ];
 
-// 運河旁的牽道延伸到海門。只開放已鋪石且和城內相連的兩岸，不跨入外城遠景房屋。
+// The two paved towpaths connect to the inner city. The coastal square
+// has its own walk grid beyond the intervening residential blocks.
 function towpath(x, z) {
   return z > 1710 && z < 6329 && Math.abs(x) > 25.4 && Math.abs(x) < 28.05;
 }
@@ -233,7 +237,8 @@ export function landing(position, walk) {
     }
   }
   // 近岸優先就近落地，水面和遠郊則尋找鄰近可站立處。
-  if (Math.hypot(x, z) < 1830) {
+  const market = walk.atMarket?.(x, z);
+  if (market || Math.hypot(x, z) < 1830) {
     for (let d = 0; d < 171; d += d < 10 ? 1 : 4) {
       const n = d === 0 ? 1 : 48;
       for (let i = 0; i < n; i += 1) {
@@ -241,7 +246,8 @@ export function landing(position, walk) {
         const px = x + d * Math.sin(angle);
         const pz = z - d * Math.cos(angle);
         const y = walk.floor(px, pz);
-        if (Math.hypot(px, pz) < 1715 && !walk.blocked(px, y, pz)) return [px, y, pz];
+        const open = market ? walk.atMarket(px, pz) : Math.hypot(px, pz) < 1715;
+        if (open && !walk.blocked(px, y, pz)) return [px, y, pz];
       }
     }
   }
@@ -250,7 +256,7 @@ export function landing(position, walk) {
 
 export function walkStep(position, dx, dz, walk) {
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / .28));
-  const allowed = (x, z) => (Math.hypot(x, z) < 1724 || towpath(x, z))
+  const allowed = (x, z) => (Math.hypot(x, z) < 1724 || towpath(x, z) || walk.atMarket?.(x, z))
     && !walk.blocked(x, walk.floor(position.x, position.z), z);
   for (let i = 0; i < n; i += 1) {
     const x = position.x + dx / n;

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { jar } from './streetJars.js';
 import petals from './petalSurface.js';
 import { wildflowers } from './wildflowers.js';
+import { shopShade } from './streetWorkshop.js';
 
 // 靠欄杆的一段織物壓平，下垂部分才逐漸展開皺褶。兩邊都保留完整布幅。
 function runner() {
@@ -40,14 +41,17 @@ export default function balconyGoods(scene, mats) {
     scene.add(inst);
     draws.push(inst);
     return (x, y, z, angle, w, h, d) => {
-      if (inst.count >= limit) return;
+      if (inst.count >= limit) return false;
       model.makeRotationY(angle).scale(extent.set(w, h, d)).setPosition(x, y, z);
       inst.setMatrixAt(inst.count, model);
       inst.count += 1;
+      return true;
     };
   }
   const textile = runner();
   const drape = [0, 1, 2].map((i) => batch('外城晾布', textile, mats[`marketDye${i}`], 32));
+  const awning = shopShade();
+  const shade = [0, 1, 2].map((i) => batch('外城工坊布棚', awning, mats[`marketDye${i}`], 96));
   const plant = petals();
   const blooms = [2, 3].map((kind) => {
     const flower = wildflowers(kind, 1, 1);
@@ -59,9 +63,13 @@ export default function balconyGoods(scene, mats) {
     flower.computeVertexNormals();
     return batch('外城花枝', flower, plant, 32);
   });
-  const vessels = batch('外城水甕', jar(false, true), mats.streetware, 46);
-  function vessel(x, y, z, turn, size, seed) {
-    vessels(x, y, z, turn, size, size * 1.11, size);
+  const clay = jar(false, true);
+  const vessels = batch('外城水甕', clay, mats.streetware, 46);
+  const distant = batch('外城陶器遠景', clay.userData.distant, mats.streetware, 128);
+  function vessel(x, y, z, turn, size, seed, distance) {
+    const yaw = turn + seed * 4.92;
+    const fine = distance < 21 + 18 * size && vessels(x, y, z, yaw, size, size * 1.11, size);
+    if (!fine && !distant(x, y, z, yaw, size, size * 1.11, size)) return;
     if (seed < .27) return;
     const flower = blooms[Number(seed < .64)];
     flower(x, y + size * 1.04, z, turn + 5 * seed, size, size * .85, size);
@@ -78,5 +86,5 @@ export default function balconyGoods(scene, mats) {
       draw.instanceMatrix.needsUpdate = true;
     }
   }
-  return { vessel, drape, clear, flush };
+  return { vessel, drape, shade, clear, flush };
 }

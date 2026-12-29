@@ -5,6 +5,7 @@ import { bark, blade, limb, rootFlare } from './botany.js';
 import { canopy, leafLight, sprayMap } from './innerCanopy.js';
 
 const circle = Math.PI * 2;
+const olives = new WeakMap();
 
 // 細枝的底部藏在樹冠中，末端的鱗葉或披針形單葉構成外輪廓。
 function frond(olive, rng) {
@@ -210,6 +211,7 @@ export default function createTrees(b) {
     variants: [form(olive, rnd), form(olive, rnd, true)],
     tuft: leafMaterial(olive, rnd),
   }));
+  if (b.scene) olives.set(b.scene, shapes[1]);
   return (x, y, z, h, type = 'cypress') => {
     const { variants, tuft } = shapes[Number(type === 'olive')];
     const [stem, leaves] = variants[rnd() > 0.5 ? 0 : 1];
@@ -222,5 +224,60 @@ export default function createTrees(b) {
     const reach = type === 'olive' ? 1 : .81 + .31 * Math.sin(angle * 8.24) ** 2;
     b.add(bark, stem, x, y, z, angle, 0, 0, width, height, depth);
     b.add(tuft, leaves, x, y, z, angle, 0, 0, width * reach, height, depth * reach);
+  };
+}
+
+// Reuse the same bark, foliage and two forked crown shapes that are
+// already resident on the palace island. No new textures or planting RNG.
+export function streetOlives(scene, source) {
+  const shapes = olives.get(scene);
+  if (!shapes || !source.count) return null;
+  const parts = [];
+  const model = new THREE.Matrix4();
+  const scale = new THREE.Vector3();
+  const count = source.count;
+  const centre = new THREE.Vector3();
+  for (let i = 0; i < count; i += 1) {
+    source.getMatrixAt(i, model);
+    const { elements: m } = model;
+    const x = m[12];
+    const y = m[13] + .59;
+    const z = m[14];
+    const w = Math.hypot(m[0], m[2]);
+    const h = m[5];
+    centre.add(new THREE.Vector3(x, y + h * .55, z));
+    // Restore the root flare to paving level. Vary the two axes of the
+    // crown independently while keeping its fork seated on the trunk.
+    const depth = 1.72 + .29 * Math.sin(x + .37 * z);
+    model.scale(scale.set(1.97, .93, depth)).setPosition(x, y, z);
+    const variant = i % shapes.variants.length;
+    shapes.variants[variant].forEach((geometry, part) => {
+      const index = variant * 2 + part;
+      if (!parts[index]) {
+        const mesh = new THREE.InstancedMesh(geometry, part ? shapes.tuft : bark, count);
+        mesh.name = 'Market olives';
+        mesh.userData.suburb = true;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.matrixAutoUpdate = false;
+        mesh.count = 0;
+        mesh.visible = false;
+        scene.add(mesh);
+        parts[index] = mesh;
+      }
+      const mesh = parts[index];
+      mesh.setMatrixAt(mesh.count, model);
+      const tone = .92 + .11 * Math.sin(w * 3.72);
+      mesh.setColorAt(mesh.count, new THREE.Color(tone, tone * .99, tone * .94));
+      mesh.count += 1;
+    });
+  }
+  centre.divideScalar(count);
+  parts.forEach((mesh) => mesh.computeBoundingSphere());
+  return (eye) => {
+    const close = centre.distanceToSquared(eye) < 91 ** 2;
+    parts.forEach((mesh) => { mesh.visible = close; });
+    // Suppress the proxy in the depth pass as well as the color pass.
+    source.count = close ? 0 : count;
   };
 }

@@ -60,7 +60,16 @@ test('熄日照時仍計算火光反射和接觸陰影，日出後恢復日照�
   pass.lightStrength = 0;
   pass.render(renderer, {}, input);
   const mix = pass.mix.material.uniforms;
-  assert.deepEqual(draws, [pass.beams.material, pass.bounce.material, pass.mix.material]);
+  assert.deepEqual(draws, [
+    pass.beams.material, pass.bounce.material, pass.indirect.material, pass.mix.material,
+  ]);
+  const indirect = pass.indirect.material.uniforms;
+  assert.equal(indirect.image.value, input.texture);
+  assert.equal(indirect.firstLight.value, pass.gi.texture);
+  assert.notEqual(indirect.firstLight.value, mix.irradiance.value);
+  assert.equal(mix.irradiance.value, pass.returnLight.texture);
+  assert.equal(pass.returnLight.width, 310);
+  assert.equal(pass.returnLight.height, 175);
   assert.equal(mix.sunlight.value, 0);
   assert.equal(mix.density.value, 0);
   assert.equal(mix.airMix.value, 1);
@@ -75,4 +84,9 @@ test('熄日照時仍計算火光反射和接觸陰影，日出後恢復日照�
   assert.equal(pass.beams.material.uniforms.night.value, 0);
   assert.equal(mix.sunlight.value, .77);
   assert.ok(mix.density.value > 0);
+  camera.position.y = 116;
+  draws.length = 0;
+  pass.render(renderer, {}, input);
+  assert.equal(draws.length, 3);
+  assert.equal(mix.irradiance.value, pass.gi.texture);
 });

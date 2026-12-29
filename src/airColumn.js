@@ -1,0 +1,92 @@
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { skyCoordinates } from './skyField.js';
+
+// Integrate an exponential density from the eye to the surface. Use the
+// midpoint limit for horizontal rays, including those looking out to sea.
+const column = `
+uniform highp sampler2D viewDepth;
+uniform sampler2D atmosphere;
+uniform sampler2D radianceField;
+uniform mat4 eyeToWorld;
+uniform mat4 inverseProjection;
+uniform vec3 solarRay;
+uniform float nightLight;
+${skyCoordinates}
+float meanDensity(float a, float b, float scale) {
+  float change = (b-a)/scale;
+  if (abs(change)<.005) return exp(-.5*(a+b)/scale);
+  return (exp(-a/scale)-exp(-b/scale))/change;
+}
+vec3 airColumn(vec3 color, vec2 uv) {
+  vec3 eye = eyeToWorld[3].xyz;
+  float overhead = smoothstep(34.,156.,eye.y);
+  if (overhead<=.0) return color;
+  float z = texture2D(viewDepth,uv).r;
+  if (z >= 1.) return color;
+  vec4 vp = inverseProjection*vec4(uv*2.-1.,z*2.-1.,1.);
+  vec3 ray = mat3(eyeToWorld)*(vp.xyz/vp.w);
+  float path = length(ray);
+  vec3 ground = eye+ray;
+  vec3 dir = ray/path;
+  float run = length(ray.xz);
+  float forward = max(.0,dot(dir,solarRay));
+  float lowSun = 1.-smoothstep(.045,.44,solarRay.y);
+  float day = smoothstep(-.036,.23,solarRay.y);
+  float height = max(ground.y,0.);
+  float mist = meanDensity(eye.y,height,374.);
+  float air = meanDensity(eye.y,height,4560.);
+  // Sample the same broken cloud deck from the ground and from the
+  // densest part of the slant path. Shadowed air scatters less sunlight.
+  vec2 slope = solarRay.xz/max(.40,solarRay.y);
+  vec2 projected = (ground.xz+max(.0,872.-height)*slope)/8530.;
+  vec2 lower = mat2(.759,.651,-.651,.759)*projected;
+  float billow = texture2D(atmosphere,lower*.44+.39,1.).r;
+  vec2 plane = projected*.87+.35+billow*.038;
+  float cloud = texture2D(atmosphere,plane,1.25+lowSun).r;
+  float shadow = smoothstep(.462,.805,billow*.52+cloud*.48);
+  float deck = 1.-smoothstep(501.,882.,height);
+  float direct = day*deck*(1.-.78*smoothstep(3300.,10300.,run));
+  float amount = shadow*direct;
+  vec3 surface = color*(1.+vec3(.062,.052,.039)*direct-vec3(.52,.424,.308)*amount);
+  // Keep a cool diffuse contribution in cloud shadow. Do not extinguish
+  // the terrestrial lights after sunset.
+  float shade = texture2D(atmosphere,plane-(ray.xz-ray.y*slope)*.000024,2.65).r;
+  float gap = 1.-smoothstep(.38,.72,shade*.67+billow*.33);
+  float coastal = 1.-smoothstep(.0,2.,abs(ground.y));
+  float humidity = 1.+.22*coastal+.27*(billow-.5);
+  float dust = mist*.000106*humidity;
+  float molecules = air*.000018;
+  vec3 thickness = path*(vec3(.83,.961,1.12)*dust+vec3(.63,.98,1.6)*molecules);
+  vec3 through = exp(-thickness);
+  // Use a wide solid angle for the sea horizon. Looking straight down,
+  // fade away dependence on azimuth before reaching the pole.
+  vec2 horizon = skyUV(vec3(dir.x,.096,dir.z));
+  float tilt = smoothstep(.05,.92,-dir.y);
+  vec3 dome = texture2D(radianceField,horizon,7.7).rgb;
+  vec3 zenith = texture2D(radianceField,vec2(.5,.58)).rgb;
+  vec3 sky = mix(dome,zenith,tilt);
+  vec3 ambient = mix(vec3(.077,.133,.207),vec3(.009,.014,.025),nightLight);
+  vec3 scattered = ambient*.42+sky*mix(.32,.19,nightLight);
+  float shaft = (gap-.54)*deck*day;
+  scattered *= 1.+shaft*(.54+.67*lowSun);
+  vec3 tint = mix(vec3(.22,.27,.31),vec3(.52,.214,.065),lowSun);
+  scattered += tint*pow(forward,7.)*(.32+.68*gap)*(1.-nightLight);
+  return mix(color,surface*through+scattered*(1.-through),overhead);
+}
+`;
+
+// Apply the optical transfer in linear HDR, before ACES. Reuse the output
+// pass and the live depth attachment, without another full-screen buffer.
+export default function airColumn(frame, clouds, sky, sun) {
+  const pass = new OutputPass();
+  const { viewDepth, eyeToWorld, inverseProjection, nightLight } = frame;
+  Object.assign(pass.uniforms, {
+    viewDepth, eyeToWorld, inverseProjection, nightLight,
+    atmosphere: { value: clouds }, radianceField: { value: sky.texture }, solarRay: { value: sun },
+  });
+  pass.material.fragmentShader = pass.material.fragmentShader
+    .replace('void main()', `${column}\nvoid main()`)
+    .replace('gl_FragColor = texture2D( tDiffuse, vUv );',
+      '$&\n gl_FragColor.rgb = airColumn(gl_FragColor.rgb, vUv);');
+  return pass;
+}

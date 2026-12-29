@@ -172,6 +172,14 @@ export function streetside(mats) {
         float trim = 1.-smoothstep(.014,.019+h, abs(fract(plane.y)-.058));
         float beam = 1.-smoothstep(.017,.022+h, abs(uv.y-(.524+top)));
         float shop = fract(dot(seed,vec2(5.61,2.95)));
+        // Added storeys retain their older, darker masonry below the beam.
+        // Keep the change in finish visible as individual windows recede.
+        float refit = fract(dot(seed,vec2(4.97,9.73)));
+        float lifted = step(2.,cells.y) * smoothstep(.29,.66,refit);
+        float oldLine = cells.y-1.-floor(shop*.53*(cells.y-1.))+.062;
+        float breakAt = plane.y-oldLine+.021*(trails-grain)+.037*(mortar-.26);
+        float later = lifted*smoothstep(-.012-h,.012+h,breakAt);
+        float chase = lifted*(1.-smoothstep(.01,.033+h,abs(breakAt)));
         vec3 ochre = mix(vec3(1.06,.89,.75),vec3(.91,.974,1.08),shop);
         stone *= mix(ochre,vec3(.96,.64,.48),smoothstep(.80,.95,family)*.81);
         stone *= clamp(.157+1.78*grain+.8*mortar+.62*trails,.34,1.49);
@@ -181,7 +189,11 @@ export function streetside(mats) {
         stone *= 1.-.64*close*jambs*occupied;
         stone += vec3(.25,.195,.146)*close*sill*span*(1.-door)*occupied;
         stone *= 1.-(.59-.23*trails)*(1.-smoothstep(.04,1.35,roofGap));
-        stone *= mix(vec3(1.),pigment,trim*(.15+.85*step(.72,seed.y)));
+        float paintLeft = smoothstep(.087,.249,grain*.45+mortar*.36+trails*.19+.19*family);
+        stone *= mix(vec3(1.),pigment,trim*(.09+.85*step(.74,seed.y))*paintLeft);
+        stone *= mix(vec3(1.),vec3(.79,.731,.653),lifted-later);
+        stone = mix(stone,vec3(.68,.59,.49)*(.71+grain),.28*later);
+        stone *= 1.-chase*.51;
         stone *= (1.-.72*beam*span*occupied)*(1.-.68*smoothstep(.75,.84,vHouse.y));
         stone *= .31+.69*smoothstep(.02,.32,vHouse.y);
         vec3 opening = mix(vec3(.021,.012,.008),vec3(.17,.092,.043),shut);
@@ -205,7 +217,7 @@ export function streetside(mats) {
           float run = sillStreak(under, (radius+.027)*bayScale.x, wet, trails);
           float drip = (1.-door)*occupied*run;
           float wideRun = rim*smoothstep(.13,.45,lip)*(1.-step(.5,uv.y));
-          float age = max(.26, .89-.87*family);
+          float age = clamp(.81-.63*family+.24*lifted-.41*later+.14*vSpray,.16,.98);
           stone *= mix(vec3(1.),vec3(.41,.33,.28),age*wet*(.64*damp+.48*drip+.37*corner));
           stone *= 1.-(.36*wideRun+.17*damp)*wet;
           float fineWall = 1.-smoothstep(29.,76.,length(vViewPosition));
@@ -220,7 +232,12 @@ export function streetside(mats) {
           float injury = (.264-scratch)*4.+.34*corner+.24*damp+.32*rain+.36*salt;
           float chippedArea = smoothstep(.43,.61,injury)*(.27+.73*age);
           float flake = 1.-smoothstep(.004,.095,abs(injury-.51));
-          float wear = max(erosion*(.42*age+.51*damp+.16*corner),fineWall*chippedArea);
+          // Lime peels in broad fields around filled-in masonry, with
+          // chipped arrises and salt concentrated on the lower courses.
+          float damage = .57*age+.27*corner+.36*damp+.64*(.27-mortar)
+            +.88*(.26-trails)+.49*(.27-leaks)+.19*drip+.26*chase;
+          float loss = smoothstep(.74,.88,damage);
+          float wear = max(loss,max(erosion*(.42*age+.51*damp+.16*corner),fineWall*chippedArea));
           float render = textureSize(chipped,0).x>128 ? fineWall :
             1.-smoothstep(10.,24.,length(vViewPosition));
           vec2 lift = vec2(0.);
@@ -234,7 +251,9 @@ export function streetside(mats) {
             lift = limeSlope(history,dx,dy)*plaster;
             wear = mix(wear,max(wear*(1.-history.y),history.x),plaster);
           }
-          stone = mix(stone,stone*exposed*vec3(1.34,1.24,1.06),close*max(base,wear));
+          vec3 rubble = stone*exposed*vec3(1.34,1.24,1.06);
+          stone = mix(stone,rubble,close*clamp(max(base,wear),.0,1.));
+          stone *= 1.-.29*close*loss*(1.-loss)*4.;
           stone *= 1.-fineWall*(vec3(.82,.94,1.)*rain+vec3(.23,.21,.17)*rising);
           stone += fineWall*(salt*trace+.43*flake)*vec3(.088,.078,.062)*(.6+.9*age);
 
@@ -290,6 +309,15 @@ export function streetside(mats) {
           float joints = abs(fract((metric.x + .83*metric.y)*2.13)-.5);
           diffuseColor.rgb *= 1.-.39*seam-.34*roll*(1.-smoothstep(.016,.082,joints));
           float runs = texture2D(chipped,vec2(vTileUv.x*.63,vTileUv.y*.12)+seed).r;
+          // Replacement tiles come in small contiguous runs. Use the
+          // actual tile grid and soften their outline once subpixel.
+          vec2 unit = floor(8.*vTileUv);
+          vec2 area = (unit-seed*vec2(31.,14.)-vec2(7.,3.))*vec2(.092,.16);
+          float boundary = max(abs(area.x-.26*(area.y-.5)),abs(area.y)*.81);
+          float replaced = smoothstep(.17,.24,seed.y)
+            *(1.-smoothstep(.42,.54,boundary+.35*(weather-.23)));
+          float repair = replaced*(1.-smoothstep(.24,1.34,filterSize));
+          diffuseColor.rgb *= mix(vec3(1.),vec3(1.19,1.28,1.31),repair);
           float drip = 1.-smoothstep(.842,.879,vHouse.y+.022*(tarnish-.2));
           diffuseColor.rgb *= (.81+.29*smoothstep(.84,.99,vHouse.y))*
             clamp(.72+1.21*runs+.39*weather,.53,1.43)*(1.-.32*drip);
