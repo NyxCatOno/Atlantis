@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { loadMaterials } from '../src/materials.js';
 import { craft } from '../src/workshop.js';
-import { populationPercent } from '../src/populationControl.js';
+import { initialDensity, populationPercent } from '../src/populationControl.js';
 import { photoSize } from '../src/photograph.js';
 import { active } from '../src/activity.js';
 import fleet, { routes } from '../src/fleet.js';
@@ -12,11 +12,30 @@ import { carriages } from '../src/carriages.js';
 import { jetty, pontoon } from '../src/dockwork.js';
 import { shedShade, shipSheds } from '../src/seafront.js';
 
-test('密度保留明確的 0，未設定或無效時恢復全滿', () => {
+test('Population starts at Half and URL overrides preserve a saved zero', () => {
+  const browser = {
+    location: new URL('http://localhost/'),
+    localStorage: { getItem: () => null },
+  };
+  assert.equal(initialDensity(browser), 50);
+  browser.localStorage.getItem = (key) => (key === 'atlantis.population' ? '0' : null);
+  assert.equal(initialDensity(browser), 0);
+  browser.location.search = '?population=82&quality=25';
+  assert.equal(initialDensity(browser), 82);
+  browser.location.search = '';
+  assert.equal(initialDensity(browser), 0);
+  browser.localStorage.getItem = () => { throw Error('Storage disabled'); };
+  assert.equal(initialDensity(browser), 50);
+  browser.location.search = '?population=0';
+  assert.equal(initialDensity(browser), 0);
+});
+
+test('Population preserves explicit zero and defaults to Half for missing or invalid inputs', () => {
   for (const value of [0, '0', -42]) assert.equal(populationPercent(value), 0);
-  for (const value of [undefined, null, '', 'abc', '   ', Infinity, 102]) {
-    assert.equal(populationPercent(value), 100);
+  for (const value of [undefined, null, '', 'abc', '   ', Infinity]) {
+    assert.equal(populationPercent(value), 50);
   }
+  assert.equal(populationPercent(102), 100);
   assert.equal(populationPercent('47.7'), 48);
   for (const kind of ['freight', 'racing', 'fleet']) {
     for (let i = 0; i < 50; i += 1) {

@@ -1,20 +1,22 @@
 import { qualityPercent, saveQuality } from './quality.js';
 
 const key = 'atlantis.population';
+const half = 50;
 
 export function populationPercent(value) {
-  if (value == null || String(value).trim() === '') return 100;
+  if (value == null || String(value).trim() === '') return half;
   const n = Number(value);
-  return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 100;
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : half;
 }
 
-function initialDensity() {
-  const query = new URLSearchParams(window.location.search);
+export function initialDensity(browser) {
+  if (!browser) return half;
+  const query = new URLSearchParams(browser.location.search);
   if (query.has('population')) return populationPercent(query.get('population'));
   try {
-    return populationPercent(window.localStorage.getItem(key));
+    return populationPercent(browser.localStorage.getItem(key));
   } catch {
-    return 100;
+    return half;
   }
 }
 
@@ -107,7 +109,7 @@ export default function populationControl(camera, onOpen, onChange, applyQuality
   }
   document.addEventListener('pointerdown', outside);
   document.addEventListener('focusin', outside);
-  set(initialDensity(), false);
+  set(initialDensity(window), false);
   quality(camera.userData.quality.percent, false);
   return { close, panel, flushQuality };
 }

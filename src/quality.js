@@ -1,19 +1,21 @@
-// 首次使用從節能檔開始。網址只覆蓋本次，親手調整才更新偏好。
+// Query overrides apply to this visit. Only manual changes update storage.
+const medium = 50;
 const key = 'atlantis.quality';
 export function qualityPercent(value) {
+  if (value == null || String(value).trim() === '') return medium;
   const number = Number(value);
-  if (!Number.isFinite(number)) return 0;
+  if (!Number.isFinite(number)) return medium;
   return Math.max(0, Math.min(100, 25 * Math.round(number / 25)));
 }
 
 export function initialQuality(browser) {
-  if (!browser) return 100;
+  if (!browser) return medium;
   const query = new URLSearchParams(browser.location.search);
   if (query.has('quality')) return qualityPercent(query.get('quality'));
   try {
     return qualityPercent(browser.localStorage.getItem(key));
   } catch {
-    return 0;
+    return medium;
   }
 }
 

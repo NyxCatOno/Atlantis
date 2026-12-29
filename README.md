@@ -74,10 +74,10 @@ On a touch screen, drag to look around, use the left stick to move and the arrow
 
 ## Performance
 
-Open **Settings** using the gear in the upper right. You can adjust the two sliders independently. The browser remembers your choices locally.
+Open **Settings** using the gear in the upper right. You can adjust the two sliders independently. The browser remembers your choices locally. URL parameters such as `?population=0&quality=0` apply to that visit without overwriting saved settings.
 
-- **Texture quality** starts at **Minimum**. Five levels adjust image resolution, shadow maps, water reflections, post-processing and frame rate. At 0%, most surface textures are limited to 128 pixels on the long edge. Original images still load so you can raise quality without reloading the page.
-- **Population density** ranges from 0% to 100%. At zero, pedestrians, spectators, horses, chariots and sailing traffic stop. The 36 moored boats, fish and statues remain. You can still follow the voyage as a camera path.
+- **Texture quality** starts at **50% (Medium)**. Five levels adjust image resolution, shadow maps, water reflections, post-processing and frame rate. At 0%, most surface textures are limited to 128 pixels on the long edge. Original images still load so you can raise quality without reloading the page.
+- **Population density** starts at **50% (Half)** and ranges from 0% to 100%. At zero, pedestrians, spectators, horses, chariots and sailing traffic stop. The 36 moored boats, fish and statues remain. You can still follow the voyage as a camera path.
 
 High-resolution photographs use multiple samples. Devices with limited memory, touch devices and the two lowest quality levels cap the long edge at 1920 pixels. Other configurations support up to 3840 pixels, subject to GPU limits.
 

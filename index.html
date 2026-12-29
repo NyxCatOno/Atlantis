@@ -51,23 +51,23 @@
           <div id="population-panel" role="group" aria-label="Population and texture quality" hidden>
             <div>
               <label for="density"><span lang="grc">Πλῆθος</span><small>Population density</small></label>
-              <output for="density" id="density-value">100%</output>
+              <output for="density" id="density-value">50%</output>
             </div>
-            <input type="range" min="0" max="100" step="1" value="100" id="density" aria-label="Population density">
+            <input type="range" min="0" max="100" step="1" value="50" id="density" aria-label="Population density">
             <div>
-              <button data-density="0">No people</button>
-              <button data-density="50">Half</button>
-              <button data-density="100">Full</button>
+              <button data-density="0" aria-pressed="false">No people</button>
+              <button data-density="50" aria-pressed="true">Half</button>
+              <button data-density="100" aria-pressed="false">Full</button>
             </div>
             <div class="texture-heading">
               <label for="quality"><span lang="grc">Ὑφή</span><small>Texture quality</small></label>
-              <output for="quality" id="quality-value">0%</output>
+              <output for="quality" id="quality-value">50%</output>
             </div>
-            <input type="range" min="0" max="100" step="25" value="0" id="quality" aria-label="Texture quality" aria-describedby="quality-note">
+            <input type="range" min="0" max="100" step="25" value="50" id="quality" aria-label="Texture quality" aria-describedby="quality-note">
             <div>
-              <button data-quality="0">Minimum</button>
-              <button data-quality="50">Medium</button>
-              <button data-quality="100">Full</button>
+              <button data-quality="0" aria-pressed="false">Minimum</button>
+              <button data-quality="50" aria-pressed="true">Medium</button>
+              <button data-quality="100" aria-pressed="false">Full</button>
             </div>
             <small id="quality-note">Lower settings reduce GPU load.</small>
           </div>

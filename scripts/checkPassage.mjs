@@ -1,4 +1,4 @@
-// 在正式預覽上操作原生控制項，涵蓋省電初始值、三次升降檔、跟船、離船與重新載入。
+// Check both first-visit defaults, the quality levels, the voyage and saved preferences.
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
@@ -43,16 +43,21 @@ try {
   const url = new URL('?view=159&hour=10&hold=1', base);
   await page.goto(url.href);
   await loaded();
-  assert.equal(await page.locator('#quality').inputValue(), '0');
+  for (const setting of ['quality', 'density']) {
+    assert.equal(await page.locator('#' + setting).inputValue(), '50');
+    assert.equal(await page.locator('#' + setting + '-value').textContent(), '50%');
+    const selected = page.locator(`[data-${setting}][aria-pressed="true"]`);
+    assert.equal(await selected.getAttribute('data-' + setting), '50');
+  }
   assert.equal(await progress(), 0);
   const settings = page.getByRole('button', { name: /^Settings/ });
   assert.equal(await settings.locator('use').getAttribute('href'), '#settings');
   await capture('passage');
-  const min = await stats();
+  const medium = await stats();
   await settings.click();
   await capture('settings');
   const results = [];
-  for (const n of [50, 100, 0, 25, 75, 0]) {
+  for (const n of [0, 100, 50, 25, 75, 0]) {
     await page.locator('#quality').evaluate((slider, value) => {
       slider.value = value;
       slider.dispatchEvent(new Event('input'));
@@ -66,6 +71,8 @@ try {
       await page.click('#population');
     }
   }
+  const min = results[0][1];
+  assert.ok(min < medium && medium < results[1][1]);
   assert.equal(results.at(-1)[1], min);
   assert.ok(results[1][1] > 2 * min);
   console.log('Rendered pixels', results);
@@ -113,10 +120,13 @@ try {
   await page.click('[data-quality="50"]');
   await page.waitForTimeout(400);
   await capture('portrait-settings');
+  await page.click('[data-density="0"]');
+  await page.click('[data-quality="0"]');
+  await page.waitForTimeout(320);
   await page.reload();
   await loaded();
-  assert.equal(await page.locator('#quality').inputValue(), '50');
-  assert.equal(await page.locator('#density').inputValue(), '50');
+  assert.equal(await page.locator('#quality').inputValue(), '0');
+  assert.equal(await page.locator('#density').inputValue(), '0');
   await page.setViewportSize({ width: 760, height: 360 });
   await page.click('#population');
   await page.click('[data-quality="0"]');

@@ -4,7 +4,7 @@ import { Texture } from 'three';
 import { initialQuality, saveQuality, qualityBudget, qualityPercent } from '../src/quality.js';
 import { registerTexture, setTextureBudget } from '../src/textureBudget.js';
 
-test('初次載入採最低負載，網址優先且只改畫質，記憶體不足時也能降到零檔', () => {
+test('Texture quality starts at Medium, respects overrides and remembers Minimum', () => {
   const values = new Map();
   const browser = {
     location: new URL('http://localhost/?population=20&view=159'),
@@ -14,18 +14,22 @@ test('初次載入採最低負載，網址優先且只改畫質，記憶體不�
     },
     history: { replaceState: (state, title, url) => { browser.location = url; } },
   };
-  assert.equal(initialQuality(browser), 0);
-  saveQuality(50, browser);
   assert.equal(initialQuality(browser), 50);
+  saveQuality(25, browser);
+  assert.equal(initialQuality(browser), 25);
   browser.location.searchParams.set('quality', '100');
   assert.equal(initialQuality(browser), 100);
+  assert.equal(values.get('atlantis.quality'), '25');
   saveQuality(0, browser);
   assert.equal(browser.location.search, '?population=20&view=159&quality=0');
   assert.equal(initialQuality(browser), 0);
   browser.location.search = '';
-  browser.localStorage.getItem = () => { throw Error('Storage disabled'); };
   assert.equal(initialQuality(browser), 0);
-  assert.deepEqual([-1, '', 'NaN', 26, 60, 78, 110].map(qualityPercent), [0, 0, 0, 25, 50, 75, 100]);
+  browser.localStorage.getItem = () => { throw Error('Storage disabled'); };
+  assert.equal(initialQuality(browser), 50);
+  browser.location.search = '?quality=0';
+  assert.equal(initialQuality(browser), 0);
+  assert.deepEqual([-1, '', 'NaN', 26, 60, 78, 110].map(qualityPercent), [0, 50, 50, 25, 50, 75, 100]);
   for (const mobile of [true, false]) {
     const low = qualityBudget(0, mobile);
     const high = qualityBudget(100, mobile);
