@@ -69,6 +69,7 @@ function branches(kind) {
   const uv = [];
   const shading = [];
   const indices = [];
+  const sprays = [];
   const up = new Vector3(0, 1, 0);
   const add = (p, n, u, v, light) => {
     // 逐漸收束外枝，樹梢和側邊免被圖集方框裁成直線。
@@ -109,7 +110,8 @@ function branches(kind) {
     const start = points.length / 3;
     const tile = Math.floor(rnd() * 4);
     const shade = (.78 + rnd() * .26) * (.64 + .52 * centre.y);
-    const curl = .22 + rnd() * .21;
+    const curl = .34 + rnd() * .35;
+    sprays.push({ centre, radius, start });
     for (let i = 0; i < 5; i += 1) {
       const dx = i === 4 ? .5 : i % 2;
       const dy = i === 4 ? .5 : Math.floor(i / 2);
@@ -117,7 +119,7 @@ function branches(kind) {
         .addScaledVector(vertical, (dy - .5) * 2.16);
       const n = new Vector3(centre.x, (centre.y - .48) * 2.2, centre.z)
         .addScaledVector(ray, .58).addScaledVector(out, .39).normalize();
-      ray.addScaledVector(out, i === 4 ? curl * .49 : -.55 * curl + .13 * (rnd() - .5));
+      ray.addScaledVector(out, i === 4 ? curl * .49 : -.55 * curl + .38 * (rnd() - .5));
       ray.y *= upright ? .236 : .391;
       const p = centre.clone().addScaledVector(ray, radius);
       const skylight = shade * ((i === 4 ? 1.12 : .83) + .56 * ray.y + .12 * n.y);
@@ -168,6 +170,23 @@ function branches(kind) {
       plume(fork, bearing + .41 * Math.sin(i * 2.34 + j), w, tilt);
     }
   }
+  // Bake the skylight blocked by higher sprays once per species. Both the
+  // standing mesh and its distant atlas read these same five vertex values.
+  const aspect = upright ? .236 : .391;
+  sprays.forEach(({ centre, radius, start }) => {
+    let cover = 0;
+    for (const other of sprays) {
+      const h = (other.centre.y - centre.y) / aspect;
+      if (h <= 0 || h > 1.26) continue;
+      const x = centre.x - other.centre.x;
+      const z = centre.z - other.centre.z;
+      const aperture = other.radius + h * .26 + radius * .24;
+      const overlap = 1 - (x * x + z * z) / (aperture * aperture);
+      if (overlap > 0) cover += overlap * overlap * (1 - h / 1.26);
+    }
+    const transmission = .57 + .58 / (1 + cover * .27);
+    for (let k = start; k < start + 5; k += 1) shading[k] *= transmission;
+  });
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));

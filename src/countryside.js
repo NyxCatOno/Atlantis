@@ -68,6 +68,43 @@ export const airPerspective = `
       #endif
 `;
 
+// Blend the three nearest paving beds on a triangular lattice. Each lattice
+// point owns a stable cut of the scan, shared by all its adjacent triangles.
+// Use unbroken gradients for mip choice and rotate normals back to world XZ.
+export const courtStone = `
+  void courtSample(vec2 p, vec2 dx, vec2 dy, vec2 anchor, float weight,
+      inout vec3 color, inout vec2 slope) {
+    vec3 draw = fract(anchor.x*vec3(.617,.137,.283)
+      +anchor.y*vec3(.273,.672,.879)+vec3(.418,.211,.849));
+    float angle = 6.2831853*fract(draw.x+draw.y*draw.z*4.13);
+    vec2 axis = vec2(cos(angle),sin(angle));
+    mat2 turn = mat2(axis,vec2(-axis.y,axis.x));
+    mat2 project = turn/(4.55+1.86*draw.z);
+    vec2 uv = project*p+draw.xy;
+    vec2 du = project*dx;
+    vec2 dv = project*dy;
+    color += weight*textureGrad(wornRoad,uv,du,dv).rgb;
+    slope += weight*transpose(turn)*(textureGrad(roadRelief,uv,du,dv).rg-.5);
+  }
+
+  void courtPaving(vec2 p, vec2 dx, vec2 dy, vec2 drift, out vec3 slab, out vec2 slope) {
+    vec2 grid = mat2(1.,0.,-.57735027,1.15470054)*(p/6.75+drift);
+    vec2 cell = floor(grid);
+    vec2 uv = fract(grid);
+    float flip = step(1.,uv.x+uv.y);
+    vec2 local = mix(uv,1.-uv,flip);
+    vec3 weights = max(vec3(1.-local.x-local.y,local),0.);
+    weights *= weights;
+    weights *= weights;
+    weights /= dot(weights,vec3(1.));
+    slab = vec3(0.);
+    slope = vec2(0.);
+    courtSample(p,dx,dy,cell+flip,weights.x,slab,slope);
+    courtSample(p,dx,dy,cell+vec2(1.-flip,flip),weights.y,slab,slope);
+    courtSample(p,dx,dy,cell+vec2(flip,1.-flip),weights.z,slab,slope);
+  }
+`;
+
 export default function countryside(b, rnd, streets, woodland) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const farms = fields(rnd);
@@ -97,7 +134,7 @@ export default function countryside(b, rnd, streets, woodland) {
       uniform sampler2D cliffMap;
       uniform sampler2D cliffRelief;
       uniform sampler2D stubbleMap;
-    ` + shader.fragmentShader.replace('#include <color_fragment>', `
+    ` + courtStone + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       vec2 p = vHill.xz;
       float r = length(p);
@@ -109,44 +146,61 @@ export default function countryside(b, rnd, streets, woodland) {
       float loess = texture2D(stubbleMap,uv*.028).r*6.;
       vec3 microNormal = vec3(0.);
       if (r < 6370.) {
-        vec3 site = texture2D(urbanMap, .5 + p / 12800.).rgb;
-        vec3 chalk = texture2D(wornRoad, p*.128).rgb;
-        float road = clamp(.28 + .27*cloud + .31*grain + 2.55*chalk.g,.52,1.57);
+        vec4 site = texture2D(urbanMap, .5 + p / 12800.);
+        float sight = length(cameraPosition-vHill);
+        vec2 dx = dFdx(p), dy = dFdy(p);
+        float closeRoad = (1. - smoothstep(106.,328.,sight))
+          * smoothstep(1880.,2400.,r) * (1. - smoothstep(.05,.314,site.g));
+        // Skip the two old projection reads wherever the close pavement
+        // covers them completely. Retain their cross-fade at distance.
+        float chalk = .089;
+        if (closeRoad < 1.) {
+          mat2 cut = .128*mat2(.96,.28,-.28,.96);
+          chalk = textureGrad(wornRoad,cut*p,cut*dx,cut*dy).g;
+        }
+        float road = clamp(.28 + .27*cloud + .31*grain + 2.55*chalk,.52,1.57);
         vec3 stone = vec3(.53,.454,.358) * road;
         float shade = (.58 + .42*site.r) * (.69 + .31*site.b);
         vec3 turf = vec3(.13,.15,.046) * (.61 + .25*grain + .43*ridge);
         float quay = 1. - smoothstep(1760.,2420., r);
-        vec2 flag = fract(p / 4.5);
-        vec2 mortar = min(flag,1. - flag);
-        float seam = 1.-smoothstep(.0,.036 + min(.36,fwidth(flag.x)),min(mortar.x,mortar.y));
-        stone = mix(stone,vec3(.62,.464,.311)*(.78 + .44*road - .23*seam),quay);
-        float approach = (1. - smoothstep(44., 182.,length(cameraPosition - vHill))) * quay;
-        vec3 flags = texture2D(wornRoad,p/4.5).rgb * 9.7;
-        stone = mix(stone,vec3(.45,.348,.264)*clamp(flags,.12,1.72),approach);
+        stone = mix(stone,vec3(.62,.464,.311)*(.78 + .44*road),quay);
+        float approach = (1. - smoothstep(44.,182.,sight))*quay;
+        if (approach > 0. && closeRoad < 1.) {
+          vec3 flags = textureGrad(wornRoad,p/4.5,dx/4.5,dy/4.5).rgb * 9.7;
+          stone = mix(stone,vec3(.45,.348,.264)*clamp(flags,.12,1.72),approach);
+        }
         // 外城近地面才辨得出鋪石。兩組石板沿不同方向鋪放，在積土區交接。
-        float closeRoad = (1. - smoothstep(106.,328.,length(cameraPosition - vHill)))
-          * smoothstep(1880.,2400.,r) * (1. - smoothstep(.05,.314,site.g));
         if (closeRoad > 0.) {
           float ground = texture2D(screeMap,uv*.052).r * 6.;
           float stain = texture2D(stubbleMap,p*.097).r * 6.23;
           float grit = texture2D(stubbleMap,uv*.384).r * 6.23;
-          float patchMix = smoothstep(.818,1.027,ground + .12*(stain-.94));
-          vec2 first = p / 3.91 + .003*vec2(ground,stain);
-          vec2 second = vec2(-p.y,p.x) / 4.46 + .002*vec2(stain,-ground);
-          vec3 slab = mix(texture2D(wornRoad,first).rgb,texture2D(wornRoad,second).rgb,patchMix);
-          vec2 a = texture2D(roadRelief,first).rg-.5;
-          vec2 b = texture2D(roadRelief,second).rg-.5;
-          vec2 slope = mix(a,vec2(b.y,-b.x),patchMix);
-          // 牆腳與樹穴周圍比較容易積沙，石縫受遮蔽。外牆內側的通路長年踩磨。
-          float powder = .24 + .71*(1.-shade) + .32*patchMix*(1.-patchMix)
-            + .43*(stain-.91) + .26*(grit-.89) + .42*(grain-.64);
-          float dust = smoothstep(.21,.76,powder);
+          vec2 drift = clamp(vec2(ground,loess)-.85,-.56,.61);
+          vec2 slope;
+          vec3 slab;
+          if (textureSize(wornRoad,0).x > 128) {
+            courtPaving(p,dx,dy,drift*.21,slab,slope);
+          } else {
+            // Keep the lowest tier to one pair of samples with a broad warp.
+            vec2 cheap = uv*.179 + drift*.053;
+            slab = texture2D(wornRoad,cheap).rgb;
+            slope = mat2(.96,-.28,.28,.96)*(texture2D(roadRelief,cheap).rg-.5);
+          }
+          // The same height field that catches roof shadows marks sheltered
+          // plinths. Wind deposits dust there, then runoff darkens the seams.
+          float shelter = smoothstep(.043,.49,(1.-shade)+site.a*.74);
+          float bed = smoothstep(.44,1.11,.42*loess+.36*grain+.22*stain);
+          float powder = .22 + .36*shelter + .21*bed
+            + .43*(stain-.91) + .26*(grit-.89) + .31*(grain-.64);
+          float dust = smoothstep(.16,.82,powder);
           float crevice = smoothstep(.047,.239,length(slope));
-          vec3 cobbles = vec3(.371,.339,.289) * clamp(slab*vec3(7.68,10.79,15.7),.44,1.74);
-          cobbles *= .94 - .61*crevice;
-          vec3 loam = vec3(.281,.203,.123) * clamp(.13+.62*grit+.24*stain,.41,1.43);
-          vec3 worn = mix(cobbles,loam,dust*.77);
-          worn *= clamp(.49+.37*ground+.21*ridge,.57,1.23);
+          vec3 cobbles = mix(vec3(.30,.238,.183),vec3(.459,.369,.276),bed)
+            * clamp(slab*vec3(7.68,10.79,15.7),.36,1.76);
+          cobbles *= .96 - .62*crevice;
+          vec3 loam = vec3(.292,.201,.112) * clamp(.13+.62*grit+.24*stain,.41,1.43);
+          vec3 worn = mix(cobbles,loam,dust*.63);
+          float damp = smoothstep(.21,.77,.38*shelter+.36*crevice+.15*bed+.32*(stain-.8));
+          worn *= clamp(.42+.42*ground+.24*ridge,.52,1.27);
+          worn *= 1.-damp*vec3(.36,.28,.24)-shelter*.18;
           // 貼著城牆走的車道另鋪方整條石。兩側窄條承接砂塵，中央留下行車磨痕。
           float roadCenter = r-6322.;
           if (abs(roadCenter) < 5.) {

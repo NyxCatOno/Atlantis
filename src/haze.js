@@ -1,5 +1,7 @@
 import { gather, resolve } from './bounce.js';
 import { detail } from './contact.js';
+import { shadowField } from './groundLight.js';
+import { skyCoordinates } from './skyField.js';
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 
@@ -15,13 +17,10 @@ void main() {
 // 直接取本幀的太陽深度圖，在低解析度計算並由深度差修正輪廓。
 const scatter = `
 #include <packing>
-uniform sampler2D sunDepth;
+${shadowField}
+${skyCoordinates}
 uniform sampler2D surfaceDepth;
-uniform mat4 sunSpace;
-uniform mat4 viewToWorld;
 uniform mat4 projectionInv;
-uniform vec3 sunDir;
-uniform float sunlight;
 uniform float night;
 uniform float shift;
 varying vec2 vUv;
@@ -34,7 +33,7 @@ void main() {
   float span = min(118.,lengthToSurface);
   vec3 dir = ray/lengthToSurface;
   float scatterAngle = clamp(dot(dir,sunDir),0.,1.);
-  float phase = .64 + .52*pow(scatterAngle,2.) + 2.66*pow(scatterAngle,10.);
+  float phase = .49 + .61*pow(scatterAngle,2.) + 3.15*pow(scatterAngle,12.);
   vec3 origin = (sunSpace*vec4(eye,1.)).xyz;
   vec3 march = mat3(sunSpace)*(dir*span);
   float rand = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+shift);
@@ -46,14 +45,17 @@ void main() {
     gl_FragColor = vec4(0., min(lengthToSurface,200.),0.,0.);
     return;
   }
+  float transmission = textureLod(skyLightField,skyUV(sunDir),1.8).a;
+  float beam = mix(.38,1.,transmission);
   for(int i=0;i<24;i++) {
     float t = (float(i)+rand)/24.;
     vec3 pt = origin + march*t;
     if (sunlight>.001) {
-      float shadowDepth = unpackRGBAToDepth(texture2D(sunDepth,pt.xy));
-      float visible = step(pt.z-.000004,shadowDepth);
+      float visible = sunWindow(pt,.68);
+      float altitude = max(.0,eye.y+dir.y*(span*t));
+      float saltAir = .82+.57*exp(-altitude*.063);
       float attenuation = 1. - smoothstep(40.,123.,span*t);
-      sum += visible * attenuation;
+      sum += visible * attenuation * saltAir;
     }
     if (sacred) {
       // 依相機至場景深度積分。兩列燈的光暈遇到前方雕像、祭器和柱身便停止。
@@ -71,7 +73,7 @@ void main() {
       entrance += light * smoothstep(-.83,.11,reach)/(1.+.0085*reach*reach);
     }
   }
-  float radiance = phase*span*sum/24.;
+  float radiance = phase*span*sum*beam/24.;
   gl_FragColor = vec4(radiance,min(lengthToSurface,200.),
     entrance*span*(1.-night)/24.,lamps*span*night/24.);
 }
@@ -87,6 +89,9 @@ uniform vec2 texel;
 uniform mat4 projectionInv;
 uniform float density;
 uniform float airMix;
+uniform mat4 viewToWorld;
+uniform sampler2D skyLightField;
+${skyCoordinates}
 varying vec2 vUv;
 ${detail}
 void main() {
@@ -108,10 +113,17 @@ void main() {
   }
   ${resolve}
   float integral = min(light/w,dist*2.);
-  float absorption = exp(-density*min(dist,90.)*.76);
-  float longPath = smoothstep(8.,97.,dist);
-  vec3 scattered = mix(sunColor,sunColor*vec3(.61,.83,1.22),.72*longPath);
-  vec3 color = base*absorption + scattered*(1.-exp(-integral*density));
+  vec3 dir = mat3(viewToWorld)*normalize(position.xyz);
+  float longPath = smoothstep(7.,93.,dist);
+  // Cool skylight in shade, warm forward scatter in rising or setting sun.
+  // The sky itself already contains the long atmospheric path.
+  vec3 horizon = textureLod(skyLightField,skyUV(vec3(dir.x,.078,dir.z)),3.1).rgb;
+  vec3 scattered = mix(sunColor,horizon,.46*longPath);
+  float path = min(dist,90.)*density;
+  float opacity = 1.-exp(-path*.72);
+  float clear = 1.-smoothstep(.999998,.99999997,z);
+  vec3 color = base*(1.-opacity)+horizon*opacity*.22+scattered*(1.-exp(-integral*density));
+  color = mix(base,color,clear);
   sacred /= w;
   color = mix(color, vec3(.79,.74,.66), min(.106,sacred.x*.00255));
   color += vec3(.189,.071,.012)*sacred.y;
@@ -120,7 +132,7 @@ void main() {
 `;
 
 export default class Haze extends Pass {
-  constructor(source, sun, direction, camera, mobile, nightLight) {
+  constructor(source, sun, direction, camera, mobile, nightLight, sky) {
     super();
     this.source = source;
     this.sun = sun;
@@ -132,6 +144,12 @@ export default class Haze extends Pass {
       surfaceDepth: { value: null },
       projectionInv: { value: camera.projectionMatrixInverse },
       sunlight: { value: 1 },
+      sunDepth: { value: null },
+      sunSpace: { value: sun.shadow.matrix },
+      sunDir: { value: direction },
+      sunColor: { value: sun.color },
+      viewToWorld: { value: camera.matrixWorld },
+      skyLightField: { value: sky?.texture ?? null },
     };
     this.gi = this.layer.clone();
     const shift = { value: 0 };
@@ -144,10 +162,6 @@ export default class Haze extends Pass {
       vertexShader, fragmentShader: scatter,
       uniforms: {
         ...shared,
-        sunDepth: { value: null },
-        sunSpace: { value: sun.shadow.matrix },
-        viewToWorld: { value: camera.matrixWorld },
-        sunDir: { value: direction },
         night: nightLight,
         shift,
       },
@@ -164,7 +178,6 @@ export default class Haze extends Pass {
         image: { value: null },
         mist: { value: this.layer.texture },
         irradiance: { value: this.gi.texture },
-        sunColor: { value: sun.color },
         texel: { value: new THREE.Vector2() },
         density: { value: 0 },
         airMix: { value: 1 },

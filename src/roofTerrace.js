@@ -131,7 +131,53 @@ function ewer(x, z, size) {
 }
 const jars = join([ewer(-.5, .04, 1.01), ewer(.38, -.15, .782), ewer(.05, .56, .61)], 93);
 
-export default function roofTerrace(b) {
+// The back of a broad terrace can shelter a weaving or drying room. Keep
+// a loggia open on the deck side and a clerestory in the two short walls.
+// The heavy parts stay in the skyline when the small rails are culled.
+const walls = mergeGeometries([
+  bar(0, 1.42, -.475, .88, 2.84, .05),
+  ...signs.flatMap((s) => [
+    bar(s * .47, .695, -.0125, .06, 1.39, .975),
+    bar(s * .47, 2.555, -.0125, .06, .57, .975),
+    bar(s * .47, 1.83, -.328, .06, .88, .344),
+    bar(s * .47, 1.83, .323, .06, .88, .286),
+  ]),
+]);
+// A continuous plinth on the exposed sides keeps the lime course off the wet deck.
+const plinth = mergeGeometries([
+  bar(0, .168, -.498, 1.033, .346, .039),
+  ...signs.map((s) => bar(s * .499, .168, -.001, .035, .346, .953)),
+]);
+const lintels = mergeGeometries([
+  bar(0, .39, -.498, 1.027, .104, .031),
+  bar(0, 2.791, -.5, 1.039, .111, .044),
+  bar(0, 2.76, .449, 1.016, .233, .069),
+  bar(0, 2.91, 0, 1.09, .166, 1.092),
+  ...signs.flatMap((s) => [
+    bar(s * .499, .39, -.002, .031, .104, .951),
+    bar(s * .496, 2.791, -.006, .042, .111, .984),
+    bar(s * .47, 1.38, 0, .082, .098, .4),
+    bar(s * .47, 2.24, 0, .082, .112, .4),
+    bar(s * .47, 1.81, .01, .038, .82, .019),
+    bar(s * .18, 1.35, .448, .038, 2.72, .046),
+  ]),
+]);
+const screen = join([
+  ...Array.from({ length: 9 }, (_, i) => bar(.47, 1.49 + i * .082, .01, .058, .052, .35)),
+  bar(0, .91, .45, .92, .116, .041),
+  ...Array.from({ length: 13 }, (_, i) => bar((i - 6) * .065, .44, .45, .013, .88, .021)),
+], 164);
+
+export function loggiaPlan(w, d, side, random) {
+  if (w < 13 || d < 13 || (w < 22 && random() > .32)) return null;
+  const width = Math.min(w * .43, 5.77 + 2.39 * random());
+  const depth = Math.min(d * .37, 4.72 + 1.95 * random());
+  const x = -side * (w * .5 - width * .5 - 1.13 - random() * .89);
+  const z = -d * .5 + depth * .5 + 1.07;
+  return { x, z, width, depth };
+}
+
+export default function roofTerrace(b, roof) {
   const lime = limeDeck(b.mats.plaster);
   const linenCloth = linen(b.mats.cloth);
   const deck = (roof) => (roof === 'ashlar' ? lime : roof);
@@ -161,6 +207,18 @@ export default function roofTerrace(b) {
     b.add('wood', lid, u, y, v, turn);
     b.add('bronze', straps, u, y, v, turn);
     if (random() < .68) b.add('ochreJar', jars, x, y, z + .34, random() * 6.28);
+    const room = loggiaPlan(w, d, side, random);
+    if (room) {
+      const scale = .94 + random() * .23;
+      const place = (mat, part) => b.add(mat, part, room.x, y, room.z, 0,
+        0, 0, room.width, scale, room.depth);
+      place(random() < .25 ? 'red' : 'plaster', walls);
+      place('ashlar', plinth);
+      place('wood', lintels);
+      place('wood', screen);
+      roof(room.x, y + 2.984 * scale, room.z, 1.1 * room.width, 1.1 * room.depth,
+        room.depth * (.153 + .127 * random()));
+    }
   }
   return { deck, furnish };
 }

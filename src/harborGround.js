@@ -89,6 +89,9 @@ export function harborGround(material, landUse) {
 }
 
 export const harborFinish = `
+  #ifdef STREET_PAVING
+    vec4 harborBed = vec4(0.);
+  #endif
   if (substrate.z < -.5 && length(vStone.xz) > 1350.) {
     vec2 coast = vStone.xz;
     float r = length(coast);
@@ -126,5 +129,9 @@ export const harborFinish = `
     groundTint *= .896+.23*smoothstep(.12,.5,wear);
     diffuseColor.rgb *= mix(vec3(1.),groundTint,traffic*(.62+.38*max(yard,apron)));
     diffuseColor.rgb *= 1.-lot.r*(.35+.18*traffic);
+    #ifdef STREET_PAVING
+      // Preserve the route, disturbed verge and planted parcels for foot-level wear.
+      harborBed = traffic * vec4(trade, lane, yard, lot.r);
+    #endif
   }
 `;

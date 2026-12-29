@@ -146,28 +146,6 @@ function curved(points, radius, divisions = 12, sides = 6) {
   ), divisions, radius, sides, false);
 }
 
-function marketShade(b) {
-  const sheet = document.createElement('canvas');
-  sheet.width = 96;
-  sheet.height = 96;
-  const pen = sheet.getContext('2d');
-  const blur = pen.createRadialGradient(48,48,0,48,48,48);
-  blur.addColorStop(0, '#170b05eb');
-  blur.addColorStop(.41, '#170b05af');
-  blur.addColorStop(.66, '#170b0530');
-  blur.addColorStop(1, '#170b0500');
-  pen.fillStyle = blur;
-  pen.fillRect(0,0,96,96);
-  const map = new THREE.CanvasTexture(sheet);
-  map.colorSpace = THREE.SRGBColorSpace;
-  const shade = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false });
-  const plane = new THREE.PlaneGeometry(1,1);
-  plane.userData.detailDistance = 28;
-  return (x,y,z,diameter) => {
-    b.add(shade, plane, x, y + .0024, z, 0, -Math.PI / 2, 0, diameter, diameter, 1);
-  };
-}
-
 // 每條桌旗的流蘇從原布面的最後一排頂點延伸。綁結各有長短，整排共用一次繪製。
 function hem(runner) {
   const { position } = runner.attributes;
@@ -195,7 +173,6 @@ function supplies(b, random) {
   };
   const stock = b.mats.plaster.map;
   const goods = craft(lathe, curved, stock);
-  const shadeAt = marketShade(b);
   const variety = seeded(4416);
   const fabrics = [
     textile('#94372a', '#e7c891', 0, stock),
@@ -241,7 +218,6 @@ function supplies(b, random) {
     };
     const hasHandles = random() < 0.82;
     const footed = h < 0.31 && variety() > 0.43;
-    shadeAt(x,y,z,footed ? .238 : w * .643);
     if (footed) {
       const count = Math.floor(1 + variety() * 3);
       repeat(count, (k) => {
@@ -261,7 +237,6 @@ function supplies(b, random) {
   function hamper(x, y, z, w, empty = false) {
     const yaw = variety() * TAU;
     const h = (0.82 + 0.41 * variety()) * w;
-    shadeAt(x,y,z,w * 1.04);
     b.add(reed, basket, x, y, z, yaw, 0, 0, w, h, w);
     b.add(reed, binding, x, y, z, yaw, 0, 0, w, h, w);
     if (w > 0.75 || variety() > 0.49) {

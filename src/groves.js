@@ -27,13 +27,16 @@ function leaves(random) {
       pen.translate(bend * t * t, t * length);
       pen.rotate((i % 2 ? 1 : -1) * random(.42, 1.11));
       if (depth > 0) {
-        branch(length * random(.39, .73), depth - 1, draw);
+        // Leave the first fork bare where the five fans meet. Still sample
+        // its full growth sequence, since the street layout shares this seed.
+        const covered = depth === 2 && i === 0;
+        branch(length * random(.39, .73), depth - 1, draw && !covered);
       } else {
         const light = random(.62, 1.1) * (.89 + t * .31);
         const width = random(2.1, 4.6);
         const height = random(10, 18);
         const yaw = random(-0.41, 0.41);
-        if (draw && i % 3 !== 2) {
+        if (draw && i % 3 !== 2 && Math.abs(yaw) > .065) {
           pen.fillStyle = `rgb(${(97 - 38 * yaw) * light},${133 * light},${(62 + 45 * yaw) * light})`;
           blade(pen, width * .79, height * .88, yaw, 'grove');
         }
@@ -65,8 +68,8 @@ function crowns(random, tips) {
   tips.forEach(([x, y, z], index) => {
     const angle = Math.atan2(x, z);
     const sway = random(-.092, .085);
-    const width = random(.301, .485);
-    const height = random(.312, .452);
+    const width = random(.268, .407);
+    const height = random(.268, .391);
     const tilt = random(-.47, .59);
     const variation = Array.from({ length: 4 }, () => random(.75, 1.19));
     for (let tip = 0; tip < 2; tip += 1) {
@@ -77,22 +80,25 @@ function crowns(random, tips) {
       for (let k = 0; k < position.count; k += 1) {
         const u = uv.getX(k) - .5;
         const v = uv.getY(k) - .5;
-        const sag = Math.sin(index * 1.76 + k * 2.315 + tip) * .041;
-        const depth = -.48 * u * u - .27 * v * v + (k === 4 ? 0 : sag) + v * sway;
-        position.setXYZ(k, u * width * variation[0] + v * sway,
+        // Each quadrant carries its own twig. Turn the lobes around the
+        // attachment, leaving skylight between successive flushes of leaves.
+        const swing = Math.sin(index * 1.76 + k * 2.315 + tip);
+        const edge = u * u + v * v;
+        const depth = edge * (.46 * swing - .41) + v * sway + u * v * tilt;
+        position.setXYZ(k, u * width * variation[0] * (1 + swing * .12) + v * sway,
           v * height * variation[1] + u * tilt * .12, width * depth);
       }
       sprig.rotateZ(tilt * 1.24 + tip * .73);
-      sprig.rotateX(-.24 - tip * .84 + .49 * tilt);
+      sprig.rotateX(-.24 - tip * .84 + .86 * tilt);
       sprig.rotateY(bearing);
       sprig.translate(x + tip * .073 * Math.sin(bearing), y + tip * (.094 + sway * .48),
         z + tip * .073 * Math.cos(bearing));
       for (let k = 0; k < position.count; k += 1) {
         p.fromBufferAttribute(position, k);
         const n = new THREE.Vector3(p.x, p.y - .54, p.z);
-        n.x += (p.x - x) * .78;
-        n.y += (p.y - y) * .82;
-        n.z += (p.z - z) * .78;
+        n.x += (p.x - x) * 1.38;
+        n.y += (p.y - y) * 1.36;
+        n.z += (p.z - z) * 1.38;
         n.normalize();
         normal.setXYZ(k, n.x, n.y, n.z);
         const light = variation[k % 4] * (.64 + .32 * y + .09 * tip + .11 * n.y);

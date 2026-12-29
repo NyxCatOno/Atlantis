@@ -41,7 +41,9 @@ function volume(species, seed) {
   const tint = [];
   const uv = [];
   const indices = [];
-  const size = pencil ? 6 : 9;
+  // The grove's distant silhouette is carried by the exposed forks. Move
+  // the hidden core's triangles to those forks instead of drawing flat quads.
+  const size = { grove: 3, cypress: 6, olive: 9 }[species];
   const path = pencil
     ? [[0.088, 0.004], [0.229, 0.083], [0.526, 0.084], [0.769, 0.057], [0.994, 0.004]]
     : [[0.344, 0.032], [0.536, 0.329], [0.704, 0.411], [0.894, 0.293], [1.044, 0.061]];
@@ -122,29 +124,35 @@ export function canopy(sprays, species) {
   for (let i = 0; i < sprays.length; i += skip) {
     const spray = sprays[i + (isGrove && i % 4 === 0 ? 1 : 0)];
     const { position, normal, color } = spray.attributes;
-    const card = new THREE.PlaneGeometry();
+    const card = new THREE.BufferGeometry();
     const center = 4;
-    const corners = [0, 2, 6, 8];
+    const corners = isGrove ? [0, 2, 6, 8, center] : [0, 2, 6, 8];
+    ['position', 'normal', 'uv', 'color'].forEach((attribute) => {
+      const { itemSize } = spray.attributes[attribute];
+      const values = new THREE.BufferAttribute(new Float32Array(corners.length * itemSize), itemSize);
+      card.setAttribute(attribute, values);
+    });
+    card.setIndex(isGrove ? [0, 2, 4, 2, 3, 4, 3, 1, 4, 1, 0, 4] : [0, 2, 1, 2, 3, 1]);
     corners.forEach((index, j) => {
-      const scale = isGrove ? 1.17 : 1.15;
+      const scale = isGrove ? 1.26 : 1.15;
       const p = new THREE.Vector3().fromBufferAttribute(position, index);
       const mid = new THREE.Vector3().fromBufferAttribute(position, center);
       p.sub(mid).multiplyScalar(scale).add(mid);
       if (isGrove) {
         const n = new THREE.Vector3().fromBufferAttribute(normal, center);
-        p.addScaledVector(n, 0.057);
+        p.addScaledVector(n, index === center ? .076 : .034);
       }
       card.attributes.position.setXYZ(j, p.x, p.y, p.z);
       card.attributes.normal.copyAt(j, normal, index);
+      card.attributes.uv.copyAt(j, spray.attributes.uv, index);
     });
-    const col = new THREE.Float32BufferAttribute(new Float32Array(12), 3);
+    const col = card.attributes.color;
     corners.forEach((index, j) => {
       const a = .74;
       col.setXYZ(j, a * color.getX(index) + (1 - a) * color.getX(center),
         a * color.getY(index) + (1 - a) * color.getY(center),
         a * color.getZ(index) + (1 - a) * color.getZ(center));
     });
-    card.setAttribute('color', col);
     distant.push(card);
   }
   near.userData.distant = mergeGeometries([...distant, body]);
@@ -228,7 +236,8 @@ export function leafLight(mat) {
       } else {
         float covered = smoothstep(.05,.49,needles.a);
         diffuseColor.rgb *= mix(leafBase, needles.rgb, covered * .86);
-        diffuseColor.a *= needles.a + farLeaf * (.145 + density * .14);
+        float coverage = needles.a * (.97 + .32 * density);
+        diffuseColor.a *= coverage + farLeaf * (.145 + density * .14);
       }
       diffuseColor.rgb *= shade * max(.49, 1. + density * .61);
     `;
@@ -258,7 +267,11 @@ export function leafLight(mat) {
         // 逆光只穿過薄葉；木枝和樹芯不透光。葉表蠟質反射隨太陽強度與遮蔽衰減。
         float membrane = float(abs(vCrown.w + .5) < 1.);
         float transmit = (.18 + .59 * halo * halo) * max(0., -side);
-        float scatter = (.054 + .038 * openSky + transmit) * membrane;
+        // Isolated leaves at the edge scatter more sunlight than overlapping
+        // foliage. Keep this term continuous as the textured tips recede.
+        float fringe = clamp(1. - needles.a + .43 * fleck.g, 0., 1.) * (1. - farLeaf);
+        float scatter = (.05 + .043 * openSky + transmit * (.78 + .53 * fringe)) * membrane;
+        scatter += fringe * (.158 + .32 * halo * halo) * membrane;
         ${cypress ? `
           float edge = (.28 + .72 * (1. - gap)) * (.72 + density * .47);
           scatter += edge * (.21 + .48 * halo * halo) * membrane;

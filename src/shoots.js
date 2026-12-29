@@ -14,11 +14,11 @@ export default function shoots(sprays, olive) {
   const tint = new THREE.Color(olive ? 0x556b45 : 0x527338);
   const silver = new THREE.Color(olive ? 0xaab18c : 0x94ab5a);
   const brown = new THREE.Color(0x66513e);
-  function add(p, n, color, gain) {
+  function add(p, n, color, gain, u = .501, v = color === brown ? .503 : .501) {
     points.push(p.x, p.y, p.z);
     normals.push(n.x, n.y, n.z);
     colors.push(color.r * gain, color.g * gain, color.b * gain);
-    uvs.push(0.501, color === brown ? .503 : .501);
+    uvs.push(u, v);
   }
   // 讓葉簇的枝柄從實際木質分岔長出。近處用錐形小枝，遠處僅保留貼圖中的枝柄。
   if (olive) {
@@ -39,6 +39,44 @@ export default function shoots(sprays, olive) {
         const k = first + (i + 1) % 3 * 2;
         indices.push(j, k, j + 1, j + 1, k, k + 1);
       }
+    }
+  }
+  // A second woody shoot follows each grove fork out beyond the large
+  // leaves. Curl its five-point tuft back around the twig in three axes.
+  // Keep the same draw call and spend fewer triangles on interior leaves.
+  if (!olive) {
+    const fan = [[0, 0], [1, 1], [-1, 1], [-1, -1], [1, -1]];
+    for (let i = 0; i < sprays.length; i += 2) {
+      const { position, color } = sprays[i].attributes;
+      const root = new Vector3().fromBufferAttribute(position, 4);
+      const outward = new Vector3(root.x, 0, root.z).normalize();
+      const across = up.clone().cross(outward);
+      const roll = Math.sin(i * 1.341);
+      const pitch = Math.cos(i * 4.584);
+      const axis = outward.clone().addScaledVector(across, roll * .94)
+        .addScaledVector(up, pitch * .71 - .32).normalize();
+      const end = root.clone().addScaledVector(axis, .098 + .041 * roll * roll);
+      for (const direction of [up, across]) {
+        const k = points.length / 3;
+        add(root.clone().addScaledVector(direction, .0028), direction, brown, .71);
+        add(root.clone().addScaledVector(direction, -.0028), direction, brown, .64);
+        add(end, axis, brown, .93);
+        indices.push(k, k + 1, k + 2);
+      }
+      const span = up.clone().cross(axis).normalize().applyAxisAngle(axis, roll * 2.31);
+      const rise = axis.clone().cross(span);
+      const scale = .124 + pitch * .032;
+      const gain = new THREE.Color().fromBufferAttribute(color, 4);
+      const apex = points.length / 3;
+      fan.forEach(([x, y], j) => {
+        const reach = j === 0 ? 0 : -.58 + .27 * Math.sin(j * 4.19 + i);
+        const side = span.clone().multiplyScalar(x).addScaledVector(rise, y * .93);
+        const p = end.clone().addScaledVector(side, scale).addScaledVector(axis, scale * reach);
+        const n = axis.clone().addScaledVector(side, .88).addScaledVector(up, .45).normalize();
+        const light = (j === 0 ? 1.25 : 1.02) + n.y * .25;
+        add(p, n, gain, light, .5 + x * .5, .5 + y * .5);
+        if (j) indices.push(apex, apex + j, apex + (j % 4) + 1);
+      });
     }
   }
   const stems = olive ? 14 : 18;
@@ -64,8 +102,9 @@ export default function shoots(sprays, olive) {
       add(p.clone().addScaledVector(dx, -width), up, brown, 0.85);
       if (i > 0) indices.push(v - 2, v - 1, v, v, v - 1, v + 1);
     }
-    for (let i = 0; i < 10; i += 1) {
-      const t = olive ? (Math.floor(i / 2) + 1) / 5 : (i + 1) / 10;
+    const count = olive ? 10 : 8;
+    for (let i = 0; i < count; i += 1) {
+      const t = olive ? (Math.floor(i / 2) + 1) / 5 : (i + 1) / count;
       const p = arc(t);
       const v = points.length / 3;
       const twist = Math.sin(i * 3.98 + j * 1.791);

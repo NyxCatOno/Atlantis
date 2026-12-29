@@ -84,6 +84,7 @@ export default function drawingPail(b) {
     [b.mats.bronze, fittings(), 63],
   ];
   for (const [, geometry, distance] of parts) geometry.userData.detailDistance = distance;
+  parts[0][1].userData.footRadius = radius(0);
   return (x, y, z, yaw = 0) => {
     for (const [material, geometry] of parts) b.add(material, geometry, x, y, z, yaw);
   };

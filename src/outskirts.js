@@ -105,7 +105,6 @@ export function streetside(mats) {
         float storeys = max(.001,metric.y-sunk)/(.84*dims.y-sunk);
         vec2 plane = vec2(vBlock.z+.5, storeys) * cells;
         vec2 uv = fract(plane);
-        vec2 hole = abs(uv-.5);
         float w = min(.23,max(.0016,fwidth(plane.x)*.61));
         float h = min(.23,max(.0016,fwidth(plane.y)*.61));
         float entry = floor(cells.x*(.23+family*.54));
@@ -116,10 +115,13 @@ export function streetside(mats) {
         float radius = mix(.108+.076*seed.x,.073,slitWindow);
         radius = mix(radius,clamp(cells.x*.98/dims.x,.147,.231),door);
         float top = mix(.133+.096*seed.y,.087,slitWindow)+.024*door;
+        // Set-out is shared with the projecting joinery. Take derivatives
+        // before the shift, so an irregular bay cannot blur the next one.
+        uv.x -= (1.-door)*((bay-.5)*.137+(family-.5)*.046);
+        uv.y -= slitWindow*.082+(1.-door)*(bay-.5)*.053;
+        vec2 hole = abs(uv-.5);
         float span = 1.-smoothstep(radius+.047,radius+.052+w,hole.x);
         float occupied = max(door,step(.08+.17*store,bay));
-        uv.y -= slitWindow*.082;
-        hole.y = abs(uv.y-.5);
         float lip = hole.y*(1.-door*step(uv.y,.5));
         float aperture = occupied*(1.-smoothstep(radius-w,radius+w,hole.x))*(1.-smoothstep(top-h,top+h,lip));
         float close = 1.-smoothstep(80.,232.,length(vViewPosition));
@@ -256,6 +258,7 @@ export function streetside(mats) {
             *(1.-smoothstep(radius*1.87-w,radius*1.87+w,hole.x));
           panel *= occupied*(1.-shut)*(1.-slitWindow)*step(.25,bay)
             *(1.-smoothstep(top-h,top+h,lip))*close;
+          panel *= smoothstep(69.,108.,length(vViewPosition));
           vec3 faded = mix(vec3(.95,.52,.26),vec3(.38,.61,.59),step(.71,family));
           stone = mix(stone,boards*faded*(1.-.65*bar)*(1.-.33*board),panel);
         }

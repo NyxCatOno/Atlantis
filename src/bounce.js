@@ -1,6 +1,11 @@
+import { groundLight, shadowField } from './groundLight.js';
+
 // At one third resolution, integrate diffuse returns from visible surfaces.
 // Work in linear HDR, before bloom, exposure, and tone mapping.
 export const gather = `
+#include <packing>
+${shadowField}
+${groundLight}
 uniform sampler2D image;
 uniform sampler2D surfaceDepth;
 uniform mat4 projectionInv;
@@ -59,7 +64,8 @@ void main() {
     light += (source/(1.+.28*peak))*weight*smoothstep(0.,.026,edge);
   }
   float blend = (1.-smoothstep(91.,164.,depth))*(1.-smoothstep(67.,119.,height));
-  gl_FragColor = vec4(light*(blend/20.),depth);
+  vec3 pavement = streetReturn(p,normal,seed);
+  gl_FragColor = vec4((light/20.+pavement)*blend,depth);
 }`;
 
 export const resolve = `

@@ -1,4 +1,5 @@
 import nightFires from './nightFires.js';
+import footings from './footings.js';
 import secondaryView from './secondaryView.js';
 import templeFloor from './templeFloor.js';
 import templeCeiling from './templeCeiling.js';
@@ -84,6 +85,7 @@ async function boot() {
   templeCeiling(b);
   procession(b, figures);
   b.flush();
+  scene.add(footings(b.batches));
   view.motion.push(nightFires(scene, b, view.renderer, view.cover.uniforms));
   progress(78, 'Preparing people and vessels');
   await new Promise(requestAnimationFrame);

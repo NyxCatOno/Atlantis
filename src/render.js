@@ -63,7 +63,7 @@ export default function createView(canvas) {
   const cover = skylight(renderer, scene, mobile);
   const floorMirror = reflection(renderer, scene, mobile);
   Object.assign(cover.uniforms, floorMirror.uniforms, { nightLight, silverTime: { value: 0 } });
-  const sea = ocean(scene, sunDirection, mobile, nightLight);
+  const sea = ocean(scene, sunDirection, mobile, nightLight, skyObjects.field, sun);
   Object.assign(cover.uniforms, sea.light, { tidalClock: sea.time, capillaries: sea.capillaries });
   const captureHall = sanctuary(scene, renderer, cover, sea.time, mobile);
   const environment = new HDRLoader().loadAsync('./textures/sky.hdr').then((texture) => {
@@ -111,7 +111,7 @@ export default function createView(canvas) {
   fxaa.uniforms.inverseProjection.value = camera.projectionMatrixInverse;
   composer.addPass(ao);
   composer.addPass(new Afterglow(scene, camera, ao));
-  const haze = new Haze(ao, sun, sunDirection, camera, mobile, nightLight);
+  const haze = new Haze(ao, sun, sunDirection, camera, mobile, nightLight, skyObjects.field);
   composer.addPass(haze);
   const dive = immersion(scene, camera, sunDirection, sea, ao, nightLight, mobile);
   composer.addPass(dive.pass);
@@ -202,7 +202,7 @@ export default function createView(canvas) {
     bloom.strength = .135 + .034 * dusk + .089 * night - .049 * clarity;
     bloom.threshold = .92 - .08 * night;
     haze.lightStrength = strength * (1 - .79 * THREE.MathUtils.smoothstep(dusk, 0, .74));
-    skyObjects(camera, sea.time.value, cycle);
+    skyObjects.update(sea.time.value, cycle);
   }
 
   let update;
@@ -267,6 +267,7 @@ export default function createView(canvas) {
     ao.configuration.intensity = THREE.MathUtils.lerp(3.12, 1.46, close);
     // The same pass handles short-range contact and reflected light after sunset.
     haze.enabled = budget.percent >= 50 && y >= .16 && y < 119 && !mobile;
+    if (haze.enabled) skyObjects.field.draw(renderer, budget.percent);
     const aperture = Math.max(camera.userData.zoom || 0, close);
     const framing = still || camera.userData.clean;
     focus.enabled = (still || budget.percent > 0) && (aperture > .02 || (framing && y < 100));

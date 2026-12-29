@@ -29,8 +29,11 @@ export function openings(w, h, sx, sz, front, upper, aperture) {
       const slit = store && family >= .4;
       const r = door ? min(.231, max(.147, .98 / pitch)) : slit ? .073 : .108 + .076 * sx;
       const dy = slit ? .087 : .133 + .096 * sz;
-      const x = ((i + .5) / cols - .5) * w;
-      const y = sunk + (j + .5 + (slit ? .082 : 0)) * tier;
+      // Match the shifted window coordinates on the distant facade.
+      const dx = door ? 0 : (bay - .5) * .137 + (family - .5) * .046;
+      const dySill = door ? 0 : (bay - .5) * .053;
+      const x = ((i + .5 + dx) / cols - .5) * w;
+      const y = sunk + (j + .5 + (slit ? .082 : 0) + dySill) * tier;
       const top = min(.805 * h, y + tier * (dy + (door ? .024 : 0)));
       const low = door ? sunk : y - tier * dy;
       if (abs(x) + pitch * r + .1 < .477 * w && top > low + .15) {
@@ -143,10 +146,20 @@ function fitOut(home, eye, wood, stone, goods) {
       } else if (bay >= .25 && bay < .64 && abs(u) + 2 * r + .056 < .477 * span) {
         const paint = family >= .71 ? 0x456561 : 0x81583d;
         for (const sign of sides) {
-          const panel = u + sign * (r * 1.48 + .054);
-          part(wood, panel, mid, .064, r * .87, top - low, .097, paint);
+          // Turn the crossbars with their shutter, around the fixed jamb.
+          // Ease it flat as the camera approaches the painted facade LOD.
+          const stop = fract(bay * 7.17 + side * .143 + sign * .214 + sz);
+          const angle = stop ** 2 * .98 * (1 - THREE.MathUtils.smoothstep(distance, 46, 102));
+          const hinge = u + sign * (r + .076);
+          const panel = hinge + sign * .435 * r * cos(angle);
+          const plane = edge + .082 + .435 * r * sin(angle);
+          const yaw = turn - sign * angle;
+          const px = x + c * panel + s * plane;
+          const pz = z - s * panel + c * plane;
+          wood(px, y + mid, pz, yaw, 0, r * .87, top - low, .097, paint);
           for (const q of sides) {
-            part(wood, panel, mid + q * (top - low) * .323, .133, r * .88, .083, .052, dark);
+            wood(px + .069 * sin(yaw), y + mid + q * (top - low) * .323,
+              pz + .069 * cos(yaw), yaw, 0, r * .88, .083, .052, dark);
           }
         }
       } else if (fine && bay >= .64) {

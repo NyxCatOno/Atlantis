@@ -99,6 +99,27 @@ function dwelling(terrace = false, detail = false) {
   return geo;
 }
 
+// The upper room follows the house axes, including the small turn on an
+// irregular plot. Keep its eaves inside the parapet on all four sides.
+export function terraceRoom(x, z, width, depth, turn) {
+  const fraction = (value) => value - Math.floor(value);
+  const u = fraction(x * .613 + z * .709);
+  const v = fraction(x * .224 - z * .347);
+  const w = (.395 + .225 * v) * width;
+  const d = (.47 + .285 * u) * depth;
+  const along = (u < .5 ? -1 : 1) * (.462 * width - w / 2) * (.54 + .46 * v);
+  const across = (v < .5 ? -1 : 1) * (.462 * depth - d / 2) * (.23 + .77 * u);
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  const tall = d > w * 1.17;
+  return {
+    x: x + c * along + s * across,
+    z: z - s * along + c * across,
+    w: tall ? d : w, d: tall ? w : d,
+    angle: tall ? turn + Math.PI / 2 : turn,
+  };
+}
+
 // 依街廓分批裁切，外圈只給空中和外港相機看，不參與城內碰撞與室內反射。
 export default function outerCity(scene, mats, terrain) {
   const random = seeded(32035);
@@ -322,8 +343,9 @@ export default function outerCity(scene, mats, terrain) {
             if (flat && random() < .58) {
               const loft = random() > .74;
               const cap = random() < .045 ? h * .85 + 12 : 3.7 + 2.57 * random();
-              place(loft ? roofs : houses, x + w * .16 * c, z - w * .16 * s, cap,
-                turn, w * .51, depth * .72, loft ? lime : hue, y + h - 1.36, true);
+              const room = terraceRoom(x, z, w, depth, turn);
+              place(loft ? roofs : houses, room.x, room.z, cap,
+                room.angle, room.w, room.d, loft ? lime : hue, y + h - 1.36, true);
             } else if (random() < .21 + .22 * (1 - gradient)) {
               const wing = random() < .5 ? roofs : houses;
               const side = random() < .5 ? -1 : 1;

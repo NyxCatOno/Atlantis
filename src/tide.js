@@ -1,4 +1,5 @@
 import { meniscus } from './meniscus.js';
+import { skyCoordinates } from './skyField.js';
 import * as THREE from 'three';
 import { breakwater, landings } from './breakwater.js';
 import { wake } from './wake.js';
@@ -238,7 +239,7 @@ uniform vec2 shoreOrigin;
 uniform float nightLight;
 uniform vec4 harborSources[16];
 uniform int harborCount;
-uniform vec2 skyAngle;
+uniform float keyPower;
 uniform bool mirrorsEnabled;
 varying vec3 waveFront;
 float frothCell(vec2 v) {
@@ -254,11 +255,7 @@ float foamField(vec2 p) {
   return mix(mix(frothCell(v),frothCell(v+h),f.x),
     mix(frothCell(v+h.yx),frothCell(v+1.),f.x),f.y);
 }
-vec3 skyRadiance(vec3 ray) {
-  vec2 skyUv = vec2((atan(ray.z,ray.x)+skyAngle.x)/6.2831853+.5,
-    asin(clamp(ray.y,-1.,1.))/3.1415926+.5);
-  return min(texture2D(distantSky,fract(skyUv)).rgb*skyAngle.y,vec3(2.7));
-}
+${skyCoordinates}
 // 節能檔略過整城倒影時，用反射線和兩道岸牆的第一個交點估計天光遮蔽。
 // 保留天空的明暗與受光石面的暖色，避免岸邊也反射出整片白天。
 vec3 shelter(vec3 sky, vec2 p, float r, vec3 ray, vec3 sun, float night) {
@@ -382,7 +379,7 @@ export const lagoon = `
   vec3 ray = reflect(-v,N);
   float facing = clamp(dot(v,N),0.,1.);
   float fresnel = .022 + .968*pow(1.-facing,5.);
-  vec3 reflected = skyRadiance(ray);
+  vec3 reflected = textureLod(distantSky,skyUV(ray),.38+1.56*unresolved).rgb;
   if (!mirrorsEnabled && eye.y < 260. && (r < 1350. || channel > .0)) {
     reflected = shelter(reflected,p,r,ray,sunDirection,nightLight);
   }
@@ -455,8 +452,13 @@ export const lagoon = `
     base = mix(base,underside,bent);
   }
   float shade = getShadowMask();
-  float sunHigh = smoothstep(.12,.52,sunDirection.y);
-  base *= mix(vec3(.58,.54,.53),vec3(1.),sunHigh);
+  // Low-frequency hemispherical light reaches the shelf even in shade.
+  // Use the same sky as the reflected horizon to avoid luminous turquoise
+  // sand after sunset. Actual refracted geometry already receives lights.
+  vec3 dome = textureLod(distantSky,vec2(.5,.6),7.).rgb;
+  vec3 skyFill = min(vec3(1.),sqrt(max(dome,vec3(.0))*vec3(1.97,1.74,1.35)));
+  vec3 seaLight = vec3(.14,.17,.21)+.44*skyFill+keyPower*sunColor*.49;
+  base *= mix(seaLight,vec3(1.),bent*.83);
   base *= (.74 + .58*max(0.,dot(N,sunDirection))) * (1.+.47*waveFront.z+(.42-.21*ocean)*eddy.y);
   base += vec3(.001,.026,.029)*max(0.,waveFront.z*5. + .27*n.y);
   float shoreAO = 1.-.46*exp(-shore*.39);
@@ -470,7 +472,9 @@ export const lagoon = `
   float denom = 1. - (1.-alpha2)*halfDot*halfDot;
   float sheen = alpha2/(3.14159*denom*denom);
   float sun = min(16.,sheen*(.027+.21*pow(1.-facing,4.)));
-  rgb += mix(vec3(1.35,.52,.19),vec3(1.25,1.10,.85),sunHigh)*sun*shade;
+  float transmissionSun = textureLod(distantSky,skyUV(sunDirection),1.).a;
+  float disk = mix(sqrt(keyPower),keyPower,nightLight);
+  vec3 glint = sunColor*(1.36*disk*sun*shade*(.37+.63*transmissionSun));
 
   // Breaking water sticks to real solids. Broad wakes and the thin meniscus
   // sample different mip levels, with wave fronts revealing intermittent foam.
@@ -566,5 +570,5 @@ export const lagoon = `
   }
   // 鏡頭向下的一側先進入水中，水線最後沿地平線滑過，海床由潛水相機接續繪製。
   float surfaceAlpha = smoothstep(-.011,.011,lensHeight(eye,-v,time));
-  gl_FragColor = vec4(mix(rgb,moonWater,nightLight),surfaceAlpha);
+  gl_FragColor = vec4(mix(rgb,moonWater,nightLight)+glint*(1.-white),surfaceAlpha);
 `;

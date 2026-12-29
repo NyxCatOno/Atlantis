@@ -136,5 +136,5 @@ export default function rooflines(b, random) {
     b.cyl(cap, 0, h + 8.78, 0, .48, 3.73, 2.02, 28);
     b.cyl('gold', 0, h + 10.27, 0, .07, .54, 1.53, 12);
   }
-  return { pavilion, roof, rotunda, ...roofTerrace(b) };
+  return { pavilion, roof, rotunda, ...roofTerrace(b, roof) };
 }

@@ -102,6 +102,46 @@ test('Grove leaf clusters grow at the actual woody tips after trunk rescaling', 
   }
 });
 
+test('Leaf fans at both distances sample a two-dimensional patch, never a stretched scanline', () => {
+  for (const species of ['grove', 'olive', 'cypress']) {
+    for (const near of variants.get(species)) {
+      for (const geometry of [near, near.userData.distant]) {
+        const { uv, color } = geometry.attributes;
+        const { array } = geometry.index;
+        assert.ok(color.array.every((value) => Number.isFinite(value) && value > 0));
+        for (let i = 0; i < array.length; i += 3) {
+          const a = array[i];
+          const b = array[i + 1];
+          const c = array[i + 2];
+          // The inner core, tiny solid leaves and twigs have reserved markers.
+          if (Math.abs(uv.getX(a) - .501) < 1e-5 || Math.abs(uv.getX(a) - .51) < 1e-5) continue;
+          const u = (k) => uv.getX(k) - uv.getX(a);
+          const v = (k) => uv.getY(k) - uv.getY(a);
+          assert.ok(Math.abs(u(b) * v(c) - u(c) * v(b)) >= .24, species);
+        }
+      }
+    }
+  }
+});
+
+test('Garden trees keep curved distant clusters and separate side shoots inside the mesh budget', () => {
+  for (const tree of variants.get('grove')) {
+    const far = tree.userData.distant;
+    assert.ok(tree.index.count / 3 < 2100);
+    assert.ok(far.index.count / 3 <= 154);
+    const count = (mesh) => {
+      const { uv } = mesh.attributes;
+      let centers = 0;
+      for (let j = 0; j < uv.count; j += 1) {
+        if (uv.getX(j) === .5 && uv.getY(j) === .5) centers += 1;
+      }
+      return centers;
+    };
+    assert.equal(count(tree), 32 * 3);
+    assert.equal(count(far), 32);
+  }
+});
+
 test('彎曲枝幹的樹皮接縫共用位置、法線及等價的環繞座標', () => {
   const geo = limb([[0, 0, 0], [0.16, 0.42, 0.17], [0.72, 0.61, 0.18]],
     [0.125, 0.069, 0.032], 9);

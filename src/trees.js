@@ -83,8 +83,10 @@ function form(olive, rng, broad = false) {
     for (let i = 0; i < position.count; i += 1) {
       const u = uv.getX(i) - 0.5;
       const v = uv.getY(i);
-      const flex = u * u * -0.55 + (v - 0.32) ** 2 * 0.258;
-      position.setZ(i, width * (flex + u * Math.sin(yaw * 7.37) * 0.116));
+      const twist = Math.sin(yaw * 7.37 + v * 3.64);
+      const flex = u * u * -.72 + (v - .32) ** 2 * .33;
+      position.setZ(i, width * (flex + u * twist * .44));
+      position.setX(i, width * (u + .082 * v * v * twist));
     }
     geo.rotateZ((rng() - 0.5) * (olive ? 1.41 : 0.79));
     geo.rotateX(tilt);
@@ -124,7 +126,7 @@ function form(olive, rng, broad = false) {
     const fork = [0.031, 0.22, 0];
     stem([[0, -0.011, 0], [0.003, 0.042, 0.013], [-0.003, 0.09, 0.006],
       [0.018, 0.18, 0.009], fork, [0.026, 0.27, 0]],
-    [0.072, 0.052, 0.041, 0.037, 0.038, 0.016], 9);
+    [0.072, 0.052, 0.041, 0.041, 0.046, 0.016], 9);
     wood.push(...rootFlare(0.053, 0.131, 7));
     for (let i = 0; i < 7; i += 1) {
       const a = (i * circle) / 7 + rng() * .49;
@@ -138,12 +140,15 @@ function form(olive, rng, broad = false) {
       const y = i === 6 ? 0.83 : 0.51 + (rng() * 0.22);
       const z = dz * reach;
       const offset = .024 * Math.sin(3.1 * a);
-      const flare = [.026 + dx * .041, .23 + offset, dz * .037];
+      // Pull each shoulder around its parent before the bough turns out.
+      // The joint and tips remain unchanged so the leaf stalks stay seated.
+      const spur = (broad ? -.024 : .022) * (.7 + .3 * twist);
+      const flare = [.026 + dx * .041 + dz * spur, .23 + offset, dz * .037 - dx * spur];
       const cross = .032 + .035 * twist;
       const elbow = [cross * dz + x * .69, joint[1] * .42 + .58 * y - twist * .031,
         z * .7 - dx * cross];
       const scale = .84 + .19 * Math.cos(5.1 * a);
-      const radii = [.027, .025, .016, .009, .002].map((r) => r * scale);
+      const radii = [.031, .024, .016, .009, .002].map((r) => r * scale);
       stem([[0.023, 0.174 + offset, 0.004], flare, joint, elbow, [x, y, z]], radii, 4);
       const tips = [new THREE.Vector3(x, y, z)];
       for (let p = -1; p <= 1; p += 2) {

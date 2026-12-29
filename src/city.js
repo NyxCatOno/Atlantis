@@ -6,6 +6,7 @@ import raceDistrict from './raceDistrict.js';
 import buildMarket, { marketWorkshop } from './market.js';
 import streetJars from './streetJars.js';
 import thresholds from './thresholds.js';
+import galleries from './houseGallery.js';
 import wayside from './wayside.js';
 import rooflines from './rooflines.js';
 import { terracotta } from './eaves.js';
@@ -32,6 +33,7 @@ function makeRandom(seed) {
 function makeFront([stucco, trim, wood, stories, bays], seed, materials) {
   const random = makeRandom(seed);
   const weather = makeRandom(seed + 2309);
+  const mason = makeRandom(seed * 619);
   const openings = [];
   const canvas = document.createElement('canvas');
   const width = 768;
@@ -81,7 +83,9 @@ function makeFront([stucco, trim, wood, stories, bays], seed, materials) {
       const door = level === stories - 1 && column === entrance;
       const w = Math.round(cell * (door ? 0.53 : random(0.29, 0.42)));
       const h = Math.round(floorHeight * (door ? 0.82 : random(0.36, 0.46)));
-      const x = Math.round((cell * (column + 0.5)) - (w / 2));
+      // The painted openings, joinery and light sources all use this layout.
+      const shift = door ? 0 : mason(-.102, .102);
+      const x = Math.round((cell * (column + .5 + shift)) - (w / 2));
       const y = door ? height - h : Math.round(y0 + (floorHeight * 0.26));
       const bay = {
         door, x: ((x + (w / 2)) / width) - 0.5, y: 1 - ((y + h) / height),
@@ -699,6 +703,7 @@ function house(b, style, w, d, options) {
   }
   if (!detail && !barracks && options.site) {
     style.thresholds(fronts[facade], w, h, d, options.site, hasPorch, wing);
+    style.galleries(fronts[facade], w, h, d, options.site, hasPorch, wing);
   }
   if (detail) {
     const count = Math.ceil(w / 1.55);
@@ -946,6 +951,7 @@ export function buildCity(b) {
     shade: wornPavement(),
     pot: streetJars(b, market.shop.glaze),
     thresholds: thresholds(b, market.shop),
+    galleries: galleries(b, market.shop),
   };
   arena(b);
   raceDistrict(b);

@@ -164,6 +164,7 @@ function pottery(lathe, curved, stock) {
       [0.074, 0.799], [0.177, 0.675], [0.211, 0.601], [0.227, 0.501], [0, 0.34],
     ];
     const body = lathe(profile, 72);
+    body.userData.footRadius = profile[1][0];
     const { uv, position } = body.attributes;
     for (let i = 0; i < position.count; i += 1) {
       const a = uv.getX(i) * TAU;
@@ -352,6 +353,7 @@ function flutedDish(lathe, segments = 128) {
     normal.setXYZ(j, n.x, n.y, n.z);
   }
   if (segments > 48) geo.userData.distant = flutedDish(lathe, 32);
+  geo.userData.footRadius = profile[3][0];
   return geo;
 }
 
@@ -360,6 +362,7 @@ export default function craft(lathe, curved, stock) {
     [0.374, 0.454], [0.376, 0.529], [0.349, 0.532], [0.337, 0.468],
     [0.321, 0.25], [0.23, 0.041], [0, 0.041]], 64);
   const { position, uv } = basket.attributes;
+  basket.userData.footRadius = .253;
   for (let i = 0; i < position.count; i += 1) {
     const a = uv.getX(i) * TAU;
     uv.setY(i, position.getY(i) * 1.85 + Math.sin(4 * a) * 0.007);

@@ -50,7 +50,7 @@ function wind() {
   return tex;
 }
 
-export default function ocean(scene, sunDirection, mobile, nightLight) {
+export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun) {
   const water = new Water(surfaceGrid(mobile), {
     textureWidth: mobile ? 640 : 1280, textureHeight: mobile ? 384 : 768,
     waterNormals: wind(), sunDirection, fog: true,
@@ -64,10 +64,10 @@ export default function ocean(scene, sunDirection, mobile, nightLight) {
   const oars = Array.from({ length: 2 * wake.length }, () => new THREE.Vector4());
   const berth = new THREE.Vector4(9e4, 9e4, 0, 1);
   const wakeLimit = { value: 390 };
-  const skyAngle = new THREE.Vector2();
+  const keyPower = { value: 0 };
   Object.assign(mat.uniforms, {
-    nightLight, mirrorsEnabled: { value: true }, distantSky: { value: null },
-    skyAngle: { value: skyAngle },
+    nightLight, mirrorsEnabled: { value: true }, distantSky: { value: sky.texture },
+    sunColor: { value: sun.color }, keyPower,
     shoreOrigin: { value: shore.center },
     vessels: { value: wake },
     vesselForms: { value: vesselForms },
@@ -88,8 +88,6 @@ export default function ocean(scene, sunDirection, mobile, nightLight) {
   let previous = '';
   // 船、行人與車馬會經過鏡面，固定視角也要更新。
   water.onBeforeRender = (renderer, root, camera) => {
-    mat.uniforms.distantSky.value = root.background;
-    skyAngle.set(root.backgroundRotation.y, root.backgroundIntensity);
     shore.update(camera.position);
     const scale = camera.userData.quality?.mirror ?? 1;
     mat.uniforms.mirrorsEnabled.value = scale > 0;
@@ -112,8 +110,10 @@ export default function ocean(scene, sunDirection, mobile, nightLight) {
   return {
     wake, vesselForms, wakeLimit, oars, berth, time: mat.uniforms.time,
     capillaries: mat.uniforms.normalSampler,
-    light: light.uniforms,
+    light: { ...light.uniforms, keyPower },
     transmit(renderer, camera, seconds) {
+      if (water.visible) sky.draw(renderer, camera.userData.quality.percent);
+      keyPower.value = Math.min(1, sun.intensity / 4.25);
       const { x,y,z } = camera.position;
       const atSpring = Math.abs(Math.abs(x)-135.5)<23 && y<42 && z>25 && z<133;
       light.update(renderer,seconds,atSpring || mat.uniforms.clarity.value > 0 || y < .31);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { sceneTexture } from './sceneTextures.js';
+import skyField from './skyField.js';
 
 // 在遠裁切面上依相機光線著色，保留天空深度為 1，讓山稜、建築和透空葉隙遮住天體。
 // 從本次繪製的投影矩陣取光線，包含水面鏡像與子像素取樣的偏移。
@@ -72,7 +73,14 @@ vec3 moon(vec3 d, float distanceMoon, float pixel, vec3 sky, float sight) {
 }
 
 void main() {
-  vec3 d = normalize(bearing);
+  #ifdef HEMISPHERE
+    float azimuth = PI*bearing.x;
+    float level = bearing.y*.5+.5;
+    float radius = sqrt(max(.0,1.-level*level));
+    vec3 d = vec3(radius*cos(azimuth),level,radius*sin(azimuth));
+  #else
+    vec3 d = normalize(bearing);
+  #endif
   float pixel = max(length(dFdx(d)),length(dFdy(d)));
   float height = max(0.,d.y);
   float horizon = exp(-height*6.5);
@@ -169,6 +177,11 @@ void main() {
   float setting = smoothstep(.05,.72,twilight);
   vec3 sky = mix(blue,sunset,mix(twilight,1.,setting))*(.156+.844*daylight);
   sky = mix(sky,night,darkness);
+  #ifdef HEMISPHERE
+    // The sea integrates the solar and lunar discs with its own roughness.
+    // A second, undersampled copy in the field would sparkle between texels.
+    gl_FragColor = vec4(sky,transmission);
+  #else
   float disk = smoothstep(-.54,.54,(radiusSun-distanceSun)/pixel);
   float air = smoothstep(.063,.36,sunRay.y);
   vec3 sunlight = mix(vec3(1.,.215,.036),vec3(1.,.876,.69),air);
@@ -186,6 +199,7 @@ void main() {
   gl_FragColor = vec4(sky,1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  #endif
 }
 `;
 
@@ -217,7 +231,8 @@ export default function celestial(scene, clouds) {
   sky.matrixAutoUpdate = false;
   sky.userData.dynamic = true;
   scene.add(sky);
-  return (camera, seconds, cycle) => {
+  const field = skyField(uniforms, fragmentShader);
+  function update(seconds, cycle) {
     uniforms.weather.value = scene.environment || scene.background;
     uniforms.darkness.value = cycle.night;
     uniforms.daylight.value = cycle.daylight;
@@ -227,5 +242,6 @@ export default function celestial(scene, clouds) {
     uniforms.moonRay.value.copy(cycle.moon).normalize();
     rotation.makeRotationAxis(axis, cycle.hour * Math.PI / 12);
     uniforms.sidereal.value.setFromMatrix4(rotation);
-  };
+  }
+  return { update, field };
 }

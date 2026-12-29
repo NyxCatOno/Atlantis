@@ -45,6 +45,7 @@ uniform bool bonded;
 uniform samplerCube vault;
 uniform float vaultActive;
 uniform float tidalClock;
+uniform float keyPower;
 uniform sampler2D capillaries;
 uniform sampler2D stoneGrain;
 uniform sampler2D weather;
@@ -286,9 +287,10 @@ export const illumination = `
     float streak = pow(1.-abs(a-b),15.);
     float wet = (1.-smoothstep(.12,.49,vStone.y+.23*swirl.y))*(1.-smoothstep(33.,66.,range));
     float beam = (.082+.46*streak)*exp(-max(0.,vStone.y)*.92)*(1.-smoothstep(28.,66.,range));
+    beam *= keyPower*(1.-.79*nightLight);
     reflectedLight.indirectDiffuse += vec3(.43,.78,.94)*diffuseColor.rgb*beam;
     reflectedLight.directDiffuse *= 1.-wet*.49;
-    reflectedLight.indirectSpecular += vec3(.011,.022,.025)*wet;
+    reflectedLight.indirectSpecular += vec3(.011,.022,.025)*wet*(.05+.95*keyPower);
   }
   float occlusion = 1.-.721*pow(cover,1.56);
   vec3 spill = mix(vec3(1.),vec3(1.17,.946,.778),cover*.79);

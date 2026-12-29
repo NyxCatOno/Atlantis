@@ -1,6 +1,6 @@
 import { registerTexture } from './textureBudget.js';
 import { craft } from './workshop.js';
-import { streetWear } from './streetWear.js';
+import { resetRelief, streetWear } from './streetWear.js';
 import { votiveFunctions, votiveLighting } from './votiveLights.js';
 import { fireVisibility } from './fireShadows.js';
 import { chamberLight } from './sanctuary.js';
@@ -135,7 +135,7 @@ export async function loadMaterials(cover, progress) {
       shader.fragmentShader = vary + volumeGLSL + ambientGLSL + reflectionGLSL + functions
         + fireVisibility + votiveFunctions + shader.fragmentShader
         .replace('#include <map_fragment>', height ? fragment + streetWear : fragment)
-        .replace('#include <normal_fragment_maps>', relief)
+        .replace('#include <normal_fragment_maps>', height ? relief + resetRelief : relief)
         .replace('#include <aomap_fragment>', illumination + galleryLight + lamplight + floorLight + chamberLight + votiveLighting);
     };
     mats[name] = m;

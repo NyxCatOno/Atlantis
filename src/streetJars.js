@@ -108,6 +108,7 @@ export function jar(decorated, close) {
     Object.entries(body.attributes).forEach(([name, data]) => shell.setAttribute(name, data));
   }
   if (close) shell.userData.distant = jar(decorated, false);
+  shell.userData.footRadius = base[1][0];
   return shell;
 }
 
