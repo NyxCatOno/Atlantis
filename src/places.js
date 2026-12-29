@@ -229,6 +229,14 @@ export const places = [
     portrait: { aim: [153.61, .62, 6389.43] }, restart: true,
   },
   { name: 'Κλάδοι ἐλαίας', english: 'Olive Branches', eye: [46.6, 17.54, 189.3], aim: [46.85, 18.03, 190.3], fov: 42 },
+  {
+    name: 'Φύλλα ἐλαίας', english: 'Olive Leaves', eye: [48.41, 18.37, 191.14],
+    aim: [48.9142, 19.1101, 191.9503], fov: 32,
+  },
+  {
+    name: 'Προσβολὴ τῶν κυμάτων', english: 'Wave Impact', eye: [154.97, .79, 6386.76],
+    aim: [153.71, .47, 6389.04], fov: 49, restart: true,
+  },
 ];
 
 // The two paved towpaths connect to the inner city. The coastal square

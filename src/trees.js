@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seeded } from './builder.js';
 import { bark, blade, limb, rootFlare } from './botany.js';
 import { canopy, leafLight, sprayMap } from './innerCanopy.js';
+import { frondPattern } from './frondPattern.js';
 
 const circle = Math.PI * 2;
 const olives = new WeakMap();
@@ -16,18 +17,21 @@ function frond(olive, rng) {
   const ctx = canvas.getContext('2d');
   ctx.translate(size / 2, size - 5);
   ctx.scale(size / 384, size / 384);
+  const pattern = frondPattern(ctx, size, olive ? 'olive' : 'cypress');
   const palette = olive
     ? ['#8e9a68', '#697e56', '#b2b898', '#566b45', '#788b5b', '#425e48']
     : ['#4d6f43', '#44704c', '#36583f', '#425f3c', '#70874b', '#809251'];
 
-  function branch(length, depth) {
+  function branch(length, depth, base = 0) {
     const bend = length * Math.sin(length * .93) * .075;
+    const rise = length > 260 ? 0 : length * Math.sin(length * .62) * .27;
     ctx.lineWidth = depth * (olive ? .86 : .69);
     ctx.strokeStyle = olive ? '#695737' : '#435232';
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.quadraticCurveTo(0, -length * .5, bend, -length);
     ctx.stroke();
+    pattern.twig(-length, bend, ctx.lineWidth, base, rise);
     const count = olive ? 22 : 14;
     for (let i = 0; i < count; i += 1) {
       const t = i / count;
@@ -40,20 +44,24 @@ function frond(olive, rng) {
         const len = length * (0.33 + (rng() * 0.2)) * (1.2 - (0.95 * t * t));
         // 下層枝束長短不一，縮短一部分側枝，讓後層針葉從縫隙穿出。
         const reach = olive ? 1 : .902 + .138 * Math.sin(i * 4.04 + length);
-        branch(len * reach, depth - 1);
+        branch(len * reach, depth - 1, base + rise * h);
       } else {
         const width = olive ? 1.31 + rng() * 1.62 : .57 + rng() * .89;
         const height = olive ? 9 + rng() * 9 : 3.6 + rng() * 4.9;
         ctx.fillStyle = palette[Math.floor(rng() * palette.length)];
-        blade(ctx, width, -height * (olive ? 1.16 : 1.65), (rng() - .5) * .63,
-          olive ? 'olive' : 'cypress');
+        const turn = (rng() - .5) * .63;
+        const reach = -height * (olive ? 1.16 : 1.65);
+        pattern.blade(width, reach, turn, base + rise * h);
+        blade(ctx, width, reach, turn, olive ? 'olive' : 'cypress');
       }
       ctx.restore();
     }
   }
   branch(olive ? 317 : 298, olive ? 2 : 3);
 
-  return sprayMap(ctx, size, olive ? 'olive' : 'cypress');
+  const map = sprayMap(ctx, size, olive ? 'olive' : 'cypress');
+  pattern.attach(map);
+  return map;
 }
 
 function leafMaterial(olive, rng) {

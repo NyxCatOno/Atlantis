@@ -183,6 +183,7 @@ function mole(b, side, works) {
   const mid = (fromZ + headZ) / 2;
   const length = headZ - fromZ;
   b.add(works.rock, works.foot, 0, -8.816, mid, 0, 0, 0, width, 22.368, length);
+  b.add(works.rock, works.facing, 0, 0, mid);
   b.box('dark', 0, 1.347, mid, width + .238, .32, length);
   b.box('limestone', 0, 2.474, mid, width + .222, .412, length);
   b.group(0, 0, headZ, PI, () => watch(b));
@@ -196,7 +197,7 @@ function mole(b, side, works) {
   for (let z = 6364; z < 6445; z += 5) {
     for (const s of sides) {
       const u = s * side * 5.645;
-      b.box('dark', u, 1.289, z, .63, 2.677, .613);
+      b.add(works.rock, works.ringStone, u, 1.289, z, 0, 0, 0, .63, 2.677, .613);
       b.add('bronze', mooring, u + .313 * s * side, 1.362, z, PI / 2 * side * s);
     }
     b.box('limestone', outer, 3.91, z, 1.394, .758, 2.719);

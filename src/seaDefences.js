@@ -5,6 +5,8 @@ import { ceramicMap } from './ceramic.js';
 import blockLibrary from './chamfer.js';
 import { breakwater } from './breakwater.js';
 import { seeded } from './builder.js';
+import { runnels, swash } from './washLine.js';
+import moleFacing from './moleFacing.js';
 
 const { PI, sin, cos } = Math;
 const sides = [-1, 1];
@@ -22,14 +24,16 @@ const seaGate = 0xb7a186;
 const bevel = 0xcbb494;
 const quoin = 0x635c54;
 const boltWood = 0x845234;
+const ringStone = 0x605e58;
 const block = blockLibrary();
 const finishes = new Map([
   [lookout, .12], [seaGate, .25], [timber, 1], [shadow, 2], [pale, 3], [oxblood, 3],
   [clay, 4], [strap, 5], [iron, 5], [bevel, 3.25], [quoin, 3.25], [boltWood, .78],
+  [ringStone, -.25],
 ]);
 
 // 海防設施是復原想像。依實際公尺攤平砌體，立面保持層理，背陰處及水線有不等高的潮痕。
-function finish(mats) {
+function finish(mats, tidal = false) {
   const stone = mats?.ashlar;
   const rock = new THREE.MeshStandardMaterial({
     name: 'sea defences', vertexColors: true, roughness: .83,
@@ -37,31 +41,50 @@ function finish(mats) {
     normalScale: new THREE.Vector2(.83, .83),
   });
   if (!rock.map) return rock;
+  const shoreDetail = { value: false };
+  if (tidal) {
+    rock.defines.SHORE_STONE = 1;
+    rock.onBeforeRender = (renderer, scene, camera) => {
+      shoreDetail.value = camera.userData.quality?.percent >= 50;
+    };
+  }
   rock.onBeforeCompile = (shader) => {
+    if (tidal) {
+      shader.uniforms.shoreDetail = shoreDetail;
+      shader.uniforms.time = mats.pool?.userData?.tidalClock ?? { value: 0 };
+      shader.uniforms.reefRelief = { value: mats.limestone.normalMap };
+    }
     shader.uniforms.lime = { value: mats.plaster.map };
     shader.uniforms.fired = { value: ceramicMap(mats) };
     shader.uniforms.beams = { value: mats.wood.map };
     shader.uniforms.trim = { value: mats.limestone.map };
-    const vary = 'varying vec2 vRampart; varying vec3 vCourse;\n';
+    const vary = 'varying vec2 vRampart, vShore; varying vec3 vCourse;\n';
     shader.vertexShader = vary + shader.vertexShader.replace('#include <uv_vertex>', `
       #include <uv_vertex>
+      vShore = (instanceMatrix*vec4(position,1.)).xz;
       vec3 scale = vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
       vec3 at = position*scale;
       float alt = at.y+instanceMatrix[3].y;
       vec2 shift = fract(instanceMatrix[3].xz*vec2(.1617,.874))*23.;
       float edge = abs(normal.z)>abs(normal.x) ? at.x : at.z;
-      if (uv.x<-.5) edge = atan(at.x,at.z)*${breakwater.radius.toFixed(1)};
+      if (uv.x<-.5 && uv.x>-1.5) edge = atan(at.x,at.z)*${breakwater.radius.toFixed(1)};
       vCourse = vec3(alt,uv.x,edge);
       vRampart = (abs(normal.y)>.55 ? at.xz : vec2(edge,alt)) + shift;
       if (uv.x>4.5 && alt<3.) vRampart = vec2(at.x+.29*at.z,alt+.13*at.z)+shift;
       vMapUv = vRampart/6.7;
       if (uv.x<-.5) vMapUv = vec2(edge/6.7,alt/6.7);
+      if (uv.x<-1.5) {
+        float ledge = abs(at.x)-${breakwater.width / 2};
+        vRampart = vec2(at.z+.36*ledge,alt+.21*ledge)+shift;
+        vMapUv = vec2(vRampart.x/6.7,uv.y);
+      }
       if (uv.x>3.5 && uv.x<4.5) vMapUv = vec2(edge/3.36,alt/.914);
       #ifdef USE_NORMALMAP
         vNormalMapUv = vMapUv;
       #endif
     `);
-    shader.fragmentShader = ashlarCourses + vary + 'uniform sampler2D lime, fired, beams, trim;\n' + shader.fragmentShader
+    shader.fragmentShader = ashlarCourses + vary + (tidal ? swash : '')
+      + 'uniform sampler2D lime, fired, beams, trim;\n' + shader.fragmentShader
       .replace('#include <map_fragment>', `
         vec2 mortar = vMapUv;
         vec2 bedDX = dFdx(mortar), bedDY = dFdy(mortar);
@@ -109,6 +132,18 @@ function finish(mats) {
           vec3 blocks = textureGrad(map,mortar,bedDX,bedDY).rgb*laid.z;
           float drip = texture2D(lime,vRampart*vec2(.547,.076)+stain.rg*.026).r;
           float y = vCourse.x;
+          // The ring is fixed into a single jamb. Twin green streaks run
+          // down from the sides of its bronze plate after each soaking.
+          if (vCourse.y<-.1 && vCourse.y>-.5) {
+            float below = 1.362-y;
+            float side = abs(vCourse.z);
+            float run = abs(side-.166+.39*(drip-.24)+.014*sin(8.1*y));
+            float trace = (1.-smoothstep(.013,.082,run))*smoothstep(.0,.19,below)
+              *(1.-smoothstep(.29,.93,below));
+            float rim = 1.-smoothstep(.245,.325,length(vec2(below,side)));
+            blocks = vec3(.69)*texture2D(trim,vRampart*.92).ggg;
+            blocks *= 1.-trace*vec3(.51,.11,.23)-.4*rim;
+          }
           float exposed = .28+.82*drip+1.36*stain.g;
           float height = y+.65*drip+.87*stain.r+.19*blocks.g;
           float wet = 1.-smoothstep(.68,2.15,height);
@@ -158,26 +193,30 @@ function finish(mats) {
             if (detail>.0) {
               // Pockets left by salt flaking have dark centres and a pale
               // crust on the lip. Damp stone between them is more reflective.
-              vec2 cell = vRampart*vec2(14.,19.)+1.71*crust;
+              vec2 cell = mat2(19.,8.,-7.,22.)*vRampart + 1.33*crust + 6.*stain.rg;
               vec2 id = floor(cell);
-              float seed = fract(52.982*fract(dot(id,vec2(.06711,.00584))));
-              vec2 chip = fract(cell)-.5+.38*(vec2(seed,fract(seed*31.1))-.5);
-              float r = length(chip);
+              vec3 hash = fract(id.xyx*vec3(.1031,.103,.0973));
+              hash += dot(hash,hash.yxz+33.33);
+              vec3 chips = fract((hash.xxy+hash.yzz)*hash.zyx);
+              vec2 chip = fract(cell)-.5+.54*(chips.xy-.5);
+              float r = length(chip*vec2(1.14-.31*chips.y,1.07))+.22*(crust.r-.22);
               float band = detail*(1.-smoothstep(.61,1.55,abs(line)));
-              float wear = band*smoothstep(.69,1.02,seed+.35*drip+.11*moss)
+              float wear = band*smoothstep(.78,1.04,chips.z+.22*drip)
+                *smoothstep(.26,.49,drip+.38*crust.g)
                 *(1.-smoothstep(.009,.044,max(length(bedDX),length(bedDY))*6.7));
-              float pit = wear*(1.-smoothstep(.08,.26,r));
+              float pit = wear*(1.-smoothstep(.04,.216,r));
               float lip = wear*(1.-smoothstep(.01,.079,abs(r-.216)));
               diffuseColor.rgb *= 1.-pit*.67;
-              diffuseColor.rgb += vec3(.069,.061,.041)*lip;
+              diffuseColor.rgb += vec3(.041,.039,.026)*lip;
               eroded -= chip*3.3*pit;
               wetGloss = .26*wet*detail-.18*lip;
+              ${tidal ? runnels : ''}
             }
           }
         }
       `).replace('#include <metalnessmap_fragment>', `
         float metalnessFactor = vCourse.y>4.5 ? .68-.48*oxidation : metalness;
-        roughnessFactor = clamp(roughnessFactor-wetGloss,.36,1.);
+        roughnessFactor = clamp(roughnessFactor-wetGloss,.29,1.);
         if (vCourse.y>4.5) roughnessFactor = .39+.32*oxidation;
       `).replace('#include <normal_fragment_maps>', `
         #ifdef USE_NORMALMAP_TANGENTSPACE
@@ -494,8 +533,10 @@ export function harbourWorks(mats) {
   const gate = gatehouse(true);
   gate.userData.distant = gatehouse(false);
   return {
-    rock: finish(mats),
+    rock: finish(mats, true),
     beaconFoot: beaconFoot(),
+    facing: moleFacing(),
+    ringStone: colored(block(.63, 2.677, .613, .023).clone(), ringStone),
     gate,
     wing: wing(),
     foot: colored(new THREE.BoxGeometry(), base),

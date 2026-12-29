@@ -29,7 +29,7 @@ Board again to draw a new schedule. Rewinding preserves the current voyage, so y
 
 ## Find a view
 
-Select the place name in the lower left and search by number or name. The 181 viewpoints have Ancient Greek names and English subtitles.
+Select the place name in the lower left and search by number or name. The 183 viewpoints have Ancient Greek names and English subtitles.
 
 | View | What to look for |
 | --- | --- |
@@ -55,6 +55,10 @@ Select the place name in the lower left and search by number or name. The 181 vi
 | 179 | Sunlight passing through petals at the edge of a garden bed |
 | 180 | Spray breaking against a bronze mooring ring |
 | 181 | Slender shoots and silver leaves above the garden path |
+| 182 | Backlit olive leaves and the small veins branching from each midrib |
+| 183 | Water breaking against the quay and draining from the stone |
+
+At 50% texture quality or above, nearby olive, cypress and garden trees open into individual leaves. On desktop, the same setting adds airborne spray at the harbor entrance. Try 182 at 09:00, then select 183 to watch a wave break and recede.
 
 Try **City and Plain** at 16:00 and **Blossom** at 09:00. Press **C** to save a photograph without the controls. GitHub and [luckyfish.app](https://www.luckyfish.app/) are in the header on wide screens and in the controls guide on smaller ones.
 

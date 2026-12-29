@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import shoots from './shoots.js';
 import { registerTips } from './crownDetail.js';
+import { leafRange, registerCards } from './nearLeaves.js';
 import { leafIrradiance } from './botany.js';
 
 const tau = Math.PI * 2;
@@ -191,6 +192,7 @@ export function canopy(sprays, species) {
   }
   near.userData.distant = mergeGeometries([...distant, body]);
   registerTips(near, sprays, species);
+  registerCards(near, sprays);
   return near;
 }
 
@@ -234,6 +236,7 @@ export function leafLight(mat) {
   mat.customProgramCacheKey = () => cypress ? 'needles' : 'broadleaf';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.grain = { value: noise };
+    shader.uniforms.leafRange = leafRange(mat);
     shader.uniforms.leafBase = { value: new THREE.Color(colors[species]) };
     const vertex = `
       vec3 origin = instanceMatrix[3].xyz;
@@ -242,6 +245,14 @@ export function leafLight(mat) {
       float distanceScale = (length(cameraPosition - origin) / max(1.,size));
       float core = float(all(lessThan(abs(uv - vec2(.51,.45)),vec2(.0001))));
       float sprout = float(abs(uv.x - .501) < .0001) * (uv.y > .502 ? 2. : 1.);
+      if (sprout>.5 && abs(abs(uv.y-.5)-.06)<.001 && leafRange>.01) {
+        // Open each fan in depth while approaching. Stems and their
+        // leaves use the same origin and settle back before the LOD swap.
+        float d = distance((instanceMatrix*vec4(transformed,1.)).xyz,cameraPosition);
+        vec3 offset = mat3(instanceMatrix)*twigOffset;
+        float spread = 1.-smoothstep(.21*leafRange,.71*leafRange,d);
+        transformed += twigOffset*spread*min(1.,.25*leafRange/max(.001,length(offset)));
+      }
       // 遠處樹梢受風面不同，分枝處保留原位。近處與投影共用同一輪廓。
       float lean = smoothstep(4.,15.,distanceScale) * position.y * position.y;
       transformed.xz += lean * (age - .5) * vec2(.067,-.031);
@@ -256,6 +267,18 @@ export function leafLight(mat) {
       vec2 groveUV = (vLeaf.xz + vLeaf.yy * vec2(.451,.698)) * .112;
       vec3 fleck = texture2D(grain, groveUV).rgb - .5;
       vec4 needles = texture2D(map, vMapUv, -.42);
+      float footprint = max(fwidth(vBlade.x), 1.8 * fwidth(vBlade.y));
+      if (abs(vCrown.w)<.5 && farLeaf<.01 && needles.a<.025) discard;
+      if (leafRange > .01) {
+        bool unfolded = vCrown.w < -.5 && abs(abs(vMapUv.y-.5)-.06)<.001;
+        if (unfolded || abs(vCrown.w)<.5) {
+          // Swap small groups of leaves together in world space. A slight
+          // overlap masks the curl between the physical and painted edges.
+          float boundary = leafRange*(.85+clamp(.25*fleck.r+.21*fleck.b,-.12,.10));
+          float reach = distance(vLeaf,cameraPosition);
+          if (unfolded ? reach > boundary+.045 : reach < boundary-.036) discard;
+        }
+      }
       float density = fleck.r * .94 + fleck.g * .72 + fleck.b * .48;
       ${cypress ? `
         // 讓靠近樹梢的嫩枝與枝叢內部在逆光時有不同的透射率。
@@ -285,19 +308,32 @@ export function leafLight(mat) {
       diffuseColor.rgb *= shade * max(.49, 1. + density * .61);
       float rib = 0.;
       float margin = 0.;
+      vec3 tissue = vec3(0.);
       float wholeBlade = float(abs(vCrown.w + 1.) < .5);
-      float footprint = max(fwidth(vBlade.x), 1.8 * fwidth(vBlade.y));
       if (wholeBlade > .5 && footprint < .39) {
         float s = abs(vBlade.x);
         float t = vBlade.y;
-        float mid = 1. - smoothstep(.013,.078 + footprint * .57,s);
-        float branch = t * 6.3 - .72 * s * s - .12 * vBlade.x + .14 * t * t;
-        float veins = 1. - smoothstep(.008,.112,abs(fract(branch) - .5));
-        rib = (.86 * mid * (1. - .57*t) + .39*veins*(1.-s)) * (1.-smoothstep(.04,.39,footprint));
+        // Filter the cuticle at its projected scale. Arc the secondary
+        // veins towards the tip and let them taper out before the margin.
+        float detail = 1.-smoothstep(.03,.21,footprint);
+        vec2 surface = vec2(vBlade.x*.22,t)+groveUV;
+        float mip = max(.0,log2(footprint*53.+.001));
+        tissue = (textureLod(grain,surface*.83,mip).rgb-.5)*detail;
+        vec3 cuticle = (textureLod(grain,3.67*surface,mip+1.43).rgb-.5)*detail;
+        float mid = 1. - smoothstep(.009,.056 + footprint * .66,s);
+        float branch = t*(9.6+2.67*fleck.b)-.91*s+.38*s*s+.75*t*t
+          + .19*vBlade.x+.28*tissue.b+.028*sin(62.*t);
+        float veins = 1. - smoothstep(.008,.087+footprint,abs(fract(branch) - .5));
+        float capillary = 1.-smoothstep(.01,.105,abs(fract(2.23*branch+2.37*s+.38*tissue.r)-.5));
+        rib = (.89 * mid * (1. - .64*t) + (.29*veins+.095*capillary*detail)*(1.-s))
+          * (1.-smoothstep(.04,.39,footprint));
         margin = smoothstep(.72,1.,s) * (1.-smoothstep(.16,.39,footprint));
-        float dry = smoothstep(.72,1.05,t + .36 * fleck.g + .08 * vCrown.x);
-        diffuseColor.rgb *= 1. + rib * vec3(.72,.53,.24) + margin * vec3(.34,.23,.11);
-        diffuseColor.rgb *= mix(vec3(1.),vec3(1.61,.84,.55),dry);
+        float dry = smoothstep(.89,1.14,t + .27 * fleck.g + .13*tissue.g);
+        float freckle = smoothstep(.28,.42,.82*tissue.g+.48*tissue.r+.22*cuticle.r);
+        diffuseColor.rgb *= 1. + rib * vec3(.76,.63,.31) + margin * vec3(.34,.39,.23);
+        diffuseColor.rgb *= 1. + dot(tissue,vec3(.27,.26,.19))+.31*cuticle.g-.41*freckle;
+        diffuseColor.rgb *= mix(vec3(1.),vec3(1.31,.77,.53),max(dry,freckle));
+        tissue += cuticle*.59;
       }
     `;
     const normals = `
@@ -309,8 +345,8 @@ export function leafLight(mat) {
       normal = normalize(normal + mat3(viewMatrix) * (fleck * (.81 + .44 * farLeaf)
         + clamp(veins,vec3(-.47),vec3(.47)) * width));
       if (wholeBlade > .5) {
-        normal *= faceDirection;
-        if (!gl_FrontFacing) diffuseColor.rgb *= vec3(1.17,1.13,1.41);
+        normal = normalize(normal*faceDirection + mat3(viewMatrix) * (tissue*.125));
+        if (!gl_FrontFacing) diffuseColor.rgb *= vec3(1.11,1.19,1.47);
       }
     `;
     const light = `
@@ -357,12 +393,16 @@ export function leafLight(mat) {
         vec3 halfRay = normalize(incidence + eye);
         float wax = pow(max(0.,dot(normal,halfRay)), 29.) * (.26 + .17 * halo);
         outgoingLight += reflectedLight.directDiffuse * wax * membrane * (1. - farLeaf) * openness;
+        float glancing = 1.-clamp(dot(normal,eye),.0,1.);
+        float sheen = pow(max(.0,dot(normal,halfRay)),68.)*(.035+.13*glancing*glancing);
+        outgoingLight += sunBeam*sheen*wholeBlade*max(.0,side)*(1.-rib*.76);
       #endif
     `;
-    shader.vertexShader = varyings + 'attribute vec2 bladeUV; attribute vec3 shelter;\n' + shader.vertexShader.replace(
+    const attributes = 'attribute vec2 bladeUV; attribute vec3 shelter; attribute vec3 twigOffset; uniform float leafRange;\n';
+    shader.vertexShader = varyings + attributes + shader.vertexShader.replace(
       '#include <project_vertex>', vertex + '\n#include <project_vertex>',
     );
-    shader.fragmentShader = varyings + 'uniform sampler2D grain; uniform vec3 leafBase;\n'
+    shader.fragmentShader = varyings + 'uniform sampler2D grain; uniform vec3 leafBase; uniform float leafRange;\n'
       + shader.fragmentShader.replace('#include <map_fragment>', fragment)
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n' + normals)
         .replace('#include <opaque_fragment>', light + '\n#include <opaque_fragment>');

@@ -3,7 +3,7 @@ import { skyCoordinates } from './skyField.js';
 import * as THREE from 'three';
 import { breakwater, landings } from './breakwater.js';
 import { wake } from './wake.js';
-import { swellPhase, waveSurface } from './surf.js';
+import { sprayFlight, swellPhase, waveSurface } from './surf.js';
 
 // The central 30 metres have closely spaced vertices for the camera at water level.
 // Logarithmic spacing farther out keeps the horizon continuous without LOD seams.
@@ -212,6 +212,8 @@ void main() {
 export const littoral = `
 ${meniscus}
 ${swellPhase}
+${sprayFlight}
+uniform bool sprayActive;
 uniform vec4 vessels[8];
 uniform vec4 vesselForms[8];
 uniform vec4 oarLines[16];
@@ -243,6 +245,49 @@ float foamField(vec2 p) {
   vec2 h = vec2(1.,0.);
   return mix(mix(frothCell(v),frothCell(v+h),f.x),
     mix(frothCell(v+h.yx),frothCell(v+1.),f.x),f.y);
+}
+// Resolve pockets of falling spray, not every microscopic drop. Local
+// coordinates retain millimetres of precision even at the harbour mouth.
+vec4 reentry(vec2 water, float seconds, float pixel) {
+  vec2 anchor = vec2(sign(water.x)*${breakwater.centerX.toFixed(1)},${breakwater.headZ.toFixed(1)});
+  vec2 local = water-anchor;
+  vec2 base = floor(local/.38-.5);
+  vec4 result = vec4(0.);
+  // A jittered centre stays within .34 cells of its nominal location.
+  // The closest omitted centre is .66 cells away, beyond the last ripple.
+  for (int i=0;i<4;++i) {
+    vec2 id = base+vec2(i%2,i/2);
+    vec3 seed = fract(vec3(id.xyx)*vec3(.1031,.103,.0973));
+    seed += dot(seed,seed.yzx+33.33);
+    seed = fract((seed.xxy+seed.yzz)*seed.zyx);
+    vec2 centre = (id+.5+.68*(seed.xy-.5))*.38;
+    vec2 delta = local-centre;
+    float r = length(delta);
+    if (r>.24) continue;
+    vec2 q = vec2(centre.x*sign(water.x),centre.y);
+    float radial = length(q);
+    vec2 wall = vec2(${breakwater.width / 2},clamp(q.y,-92.,-9.8));
+    vec2 head = q*(${breakwater.radius.toFixed(1)}/max(radial,.001));
+    if (distance(q,head)<distance(q,wall) && head.x>-.738*${breakwater.radius.toFixed(1)}
+      && head.y>-.09*${breakwater.radius.toFixed(1)}) wall = head;
+    float reach = distance(q,wall);
+    if (reach>2.5) continue;
+    vec2 launchPoint = anchor+wall*vec2(sign(water.x),1.);
+    float age = sprayAge(incoming(launchPoint,seconds),seed);
+    float force = sprayForce(launchPoint,seconds-age,seed.x);
+    float flight = 2.*sprayLift(force,seed.z)/9.81;
+    float t = age-flight;
+    if (t<.0 || t>.56) continue;
+    float energy = (.44+.56*force)*(1.-smoothstep(.16+.86*flight,.47+1.63*flight,reach))
+      *smoothstep(.0,.024,t)*(1.-smoothstep(.09,.56,t))*(1.-smoothstep(.18,.24,r));
+    float x = r-.011-t*(.38+.1*seed.x);
+    float width = .013+.04*t+pixel;
+    float crest = exp(-abs(x)/width);
+    float slope = sin(x*128.)*(crest-.36*exp(-abs(x+.05)/width));
+    float pit = 1.-smoothstep(.0,.041+.072*t,r);
+    result += energy*vec4(.42*slope*delta/max(.001,r),crest,pit);
+  }
+  return result;
 }
 ${skyCoordinates}
 // 節能檔略過整城倒影時，用反射線和兩道岸牆的第一個交點估計天光遮蔽。
@@ -370,6 +415,14 @@ export const lagoon = `
     vec2 film = textureLod(normalSampler,ripple,max(0.,log2(pixel*420.+.001))).rg-.5;
     float calm = smoothstep(-.28,.32,gust.y+.28*waveFront.x+.18*n.x);
     slope += film*mix(.014,.047,calm)*(1.-smoothstep(.005,.026,pixel))*(1.-smoothstep(12.,22.,d));
+  }
+  vec4 landing = vec4(0.);
+  float closeSpray = .0;
+  if (sprayActive && masonry>.0 && beach<3. && d<12. && pixel<.015) {
+    closeSpray = masonry*(1.-smoothstep(1.6,3.,beach))*(1.-smoothstep(5.,12.,d))
+      *(1.-smoothstep(.004,.015,pixel))*smoothstep(.31,.70,eye.y);
+    landing = closeSpray*reentry(p+.013*n+.009*gust,time,pixel);
+    slope += landing.xy;
   }
   vec3 N = normalize(vec3(slope.x,1.,slope.y));
   vec3 ray = reflect(-v,N);
@@ -558,6 +611,7 @@ export const lagoon = `
   ${wake}
   // 沿岸和船尾的白沫由一層破開的厚泡和散在邊緣的小氣泡組成。
   // 顯式取樣細節等級，分支邊界不依賴相鄰像素是否也有白沫。
+  float frothLight = 1.;
   if (white > .012 && pixel < .016 && d < 22.) {
     float detail = (1.-smoothstep(.003,.016,pixel))*(1.-smoothstep(12.,22.,d));
     vec2 drift = p + .026*gust + .014*n + vec2(-.078,.054)*time;
@@ -580,10 +634,23 @@ export const lagoon = `
       film = mix(1.,smoothstep(.27,.78,.45*ribbon+.57*cells+.22*bubbles),thin*masonry);
     }
     white = mix(white,min(1.,white*clamp(tint,.068,1.59)*film),detail);
+    if (closeSpray>.001) {
+      // Stretched rafts break into aerated edges. Keep reflections in the
+      // thinner centres and shade the raised, sun-facing rim of the foam.
+      vec2 curl = drift-vec2(sign(p.x)*.23,.11)*sin(incoming(p,time)-1.28*beach);
+      vec4 foamSkin = textureLod(normalSampler,(curl+.08*gust)*.38,max(0.,lod-1.3));
+      float edge = smoothstep(.23,.61,.54*foamSkin.a+.33*skin+.23*fine);
+      float rim = 1.-abs(2.*edge-1.);
+      float holes = 1.-smoothstep(.03,.5,edge+.34*fine);
+      white *= 1.-closeSpray*(.67*holes+.17*(1.-edge));
+      frothLight += closeSpray*(.13*rim-.17*(1.-edge)
+        +.34*dot(foamSkin.rg-.5,sunDirection.xz));
+    }
   }
+  white = mix(white,1.,clamp(.46*landing.z+.68*landing.w,.0,.9));
   vec3 diffuseFoam = vec3(.84,.935,.918)*(.053+.28*skyFill
     + .77*shade*keyPower*sunColor*(.62+.38*max(.0,dot(N,sunDirection))));
-  rgb = mix(rgb,diffuseFoam,white);
+  rgb = mix(rgb,diffuseFoam*frothLight,white);
   // 鏡面已經渲染了當晚的天色、月光和窗火，只需壓低水下漫射與日光。
   vec3 moonWater = rgb * vec3(.069,.102,.145);
   moonWater += reflected * fresnel * vec3(.927,.876,.843) * (1.-white);

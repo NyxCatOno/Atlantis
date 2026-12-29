@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { bark, blade, branchingTree } from './botany.js';
 import { canopy, leafLight, sprayMap } from './innerCanopy.js';
+import { frondPattern } from './frondPattern.js';
 
 // 枝條漸次分岔，葉片尖端較亮。外圍的疏葉在斜照時讓日光透入樹冠。
 function leaves(random) {
@@ -11,8 +12,10 @@ function leaves(random) {
   const pen = canvas.getContext('2d');
   pen.translate(size / 2, size / 2);
   pen.scale(2, 2);
-  function branch(length, depth, draw) {
+  const pattern = frondPattern(pen, size, 'grove');
+  function branch(length, depth, draw, base = 0) {
     const bend = length * .126 * Math.sin(length * 2.89);
+    const rise = length * .39 * Math.sin(length * .73);
     if (draw) {
       pen.beginPath();
       pen.strokeStyle = '#74613a';
@@ -20,6 +23,7 @@ function leaves(random) {
       pen.moveTo(0, 0);
       pen.quadraticCurveTo(0, length * .5, bend, length);
       pen.stroke();
+      pattern.twig(length, bend, pen.lineWidth, base, rise);
     }
     for (let i = 0; i < 8; i += 1) {
       const t = (i + .5) / 8;
@@ -30,7 +34,7 @@ function leaves(random) {
         // Leave the first fork bare where the five fans meet. Still sample
         // its full growth sequence, since the street layout shares this seed.
         const covered = depth === 2 && i === 0;
-        branch(length * random(.39, .73), depth - 1, draw && !covered);
+        branch(length * random(.39, .73), depth - 1, draw && !covered, base + rise * t);
       } else {
         const light = random(.62, 1.1) * (.89 + t * .31);
         const width = random(2.1, 4.6);
@@ -38,6 +42,7 @@ function leaves(random) {
         const yaw = random(-0.41, 0.41);
         if (draw && i % 3 !== 2 && Math.abs(yaw) > .065) {
           pen.fillStyle = `rgb(${(97 - 38 * yaw) * light},${133 * light},${(62 + 45 * yaw) * light})`;
+          pattern.blade(width * .79, height * .88, yaw, base + rise * t);
           blade(pen, width * .79, height * .88, yaw, 'grove');
         }
       }
@@ -57,7 +62,9 @@ function leaves(random) {
   pen.globalCompositeOperation = 'destination-in';
   pen.fillStyle = taper;
   pen.fillRect(-257, -257, 514, 514);
-  return sprayMap(pen, size, 'grove');
+  const map = sprayMap(pen, size, 'grove');
+  pattern.attach(map);
+  return map;
 }
 
 // Each woody fork carries a branching fan and a higher, off-centre flush.

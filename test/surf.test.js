@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { seaEdge } from '../src/tide.js';
-import { nearSpray, spray, sprayGeometry, updateSpray } from '../src/surf.js';
+import { lagoon, littoral, seaEdge } from '../src/tide.js';
+import { nearSpray, spray, sprayFlight, sprayGeometry, updateSpray } from '../src/surf.js';
 import { breakwater } from '../src/breakwater.js';
 import { breakwaterDistance } from '../src/navigation.js';
 import { harbourWorks } from '../src/seaDefences.js';
@@ -46,6 +46,44 @@ test('Both breakwaters release spray from the stone face, outside the channel', 
   }
   assert.equal(sides.size, 2);
   geometry.dispose();
+});
+
+test('Adjacent splash sections share one edge and contain their release anchors', () => {
+  const { centerX, headZ, radius } = breakwater;
+  const group = spray({});
+  for (const bank of group.children) {
+    const [sheet] = bank.children;
+    const { origin, launch } = sheet.geometry.attributes;
+    const ends = new Map();
+    for (let i = 0; i < origin.count; i += 1) {
+      const arc = launch.getY(i);
+      const start = launch.getZ(i);
+      const end = launch.getW(i);
+      assert.ok(end > start);
+      if (ends.has(arc)) assert.equal(start, ends.get(arc));
+      ends.set(arc, end);
+      const dx = Math.abs(origin.getX(i)) - centerX;
+      const dz = origin.getZ(i) - headZ;
+      const distance = arc ? radius * Math.atan2(dx, dz) : -dz;
+      assert.ok(distance >= start - .001 && distance <= end + .001);
+    }
+    assert.equal(ends.size, 2);
+    assert.ok(ends.get(1) > .5 * Math.PI * radius);
+    assert.ok(ends.get(0) > .85 * (headZ - breakwater.fromZ));
+  }
+});
+
+test('Surface returns and airborne spray share the launch phase, impulse and flight time', () => {
+  const group = spray({});
+  for (const bank of group.children) {
+    const [, drops] = bank.children;
+    assert.ok(drops.material.vertexShader.includes(sprayFlight));
+    assert.match(drops.material.vertexShader, /age\*\(vertical-4\.905\*age\)/);
+  }
+  assert.ok(littoral.includes(sprayFlight));
+  assert.match(littoral, /2\.\*sprayLift\(force,seed\.z\)\/9\.81/);
+  assert.match(lagoon, /if \(sprayActive && masonry>.*[\s\S]*?reentry\(/);
+  assert.ok(lagoon.indexOf('slope += landing.xy') < lagoon.indexOf('reflect(-v,N)'));
 });
 
 test('Spray only draws in a nearby surface view on medium quality or higher', () => {

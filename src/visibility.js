@@ -1,4 +1,5 @@
 import { detailLayer } from './crownDetail.js';
+import { nearLeaves } from './nearLeaves.js';
 
 // 只重排顯示用的實例。步行索引已在 controls 啟動時由完整矩陣建立。
 // 以街廓切換可見範圍，原始矩陣及顏色分開保存，回到原位能恢復每一棟建築。
@@ -75,6 +76,7 @@ function select(batch, x, z, limit, skip = 0) {
 }
 
 export default function visibility(scene) {
+  const unfold = nearLeaves(scene);
   const crowns = scene.children.filter((o) => o.isInstancedMesh)
     .map((o) => detailLayer(scene, o)).filter(Boolean);
   const batches = scene.children.filter((o) => o.isInstancedMesh && !o.userData.suburb)
@@ -99,8 +101,11 @@ export default function visibility(scene) {
     const lod = Math.floor(Math.max(0, eye.y - 160) * Math.tan(fov * Math.PI / 360) / 90);
     const closeX = Math.round(eye.x / 3) * 3;
     const closeZ = Math.round(eye.z / 3) * 3;
-    const key = [closeX, closeZ, x, z, Math.min(level, 30), lod, detail].join('/');
-    if (key === previous) return;
+    const key = [closeX, closeZ, x, z, Math.min(level, 30), lod, quality].join('/');
+    if (key === previous) {
+      unfold(eye, quality);
+      return;
+    }
     previous = key;
     const reach = level > 15 ? Infinity : 647 + level * 141;
     batches.forEach((batch) => {
@@ -144,5 +149,6 @@ export default function visibility(scene) {
       object.visible = object.count !== 0;
     });
     for (const update of crowns) update(eye, quality);
+    unfold(eye, quality);
   };
 }

@@ -18,6 +18,8 @@ test('視點依原編號跳轉，古希臘文可省略附加符號，英文可�
   assert.deepEqual(matchingViews(places, 'blossom'), [178]);
   assert.deepEqual(matchingViews(places, 'ΑΦΡΟΣ'), [179]);
   assert.deepEqual(matchingViews(places, 'olive branches'), [180]);
+  assert.deepEqual(matchingViews(places, 'φυλλα ελαιας'), [181]);
+  assert.deepEqual(matchingViews(places, 'wave impact'), [182]);
   assert.deepEqual(matchingViews(places, '  '), places.map((_, i) => i));
 });
 

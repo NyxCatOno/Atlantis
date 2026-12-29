@@ -67,7 +67,8 @@ export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun)
   const wakeLimit = { value: 390 };
   const keyPower = { value: 0 };
   Object.assign(mat.uniforms, {
-    nightLight, mirrorsEnabled: { value: true }, distantSky: { value: sky.texture },
+    nightLight, mirrorsEnabled: { value: true }, sprayActive: { value: false },
+    distantSky: { value: sky.texture },
     sunColor: { value: sun.color }, keyPower,
     shoreOrigin: { value: shore.center },
     vessels: { value: wake },
@@ -149,6 +150,7 @@ export default function ocean(scene, sunDirection, mobile, nightLight, sky, sun)
       mat.transparent = y < .31;
       mat.depthWrite = !mat.transparent;
       if (droplets) updateSpray(droplets, camera, water.visible);
+      mat.uniforms.sprayActive.value = Boolean(droplets?.visible);
       pool.update(camera, water.visible);
     },
   };
