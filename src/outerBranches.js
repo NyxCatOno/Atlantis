@@ -32,19 +32,23 @@ function branchlets() {
         }
       }
     };
-    for (let i = 0; i < 54; i += 1) {
-      const angle = i * 2.4 + rnd() * .3;
-      const r = (1 - i / 54) ** .59 * (72 + 15 * rnd());
+    // Leave gaps between groups of leaves. Overlapping branch tips fill the
+    // interior, while the outer groups break up the edge of each spray.
+    const groups = 42;
+    for (let i = 0; i < groups; i += 1) {
+      const angle = i * 2.4 + rnd() * .51;
+      const sway = Math.sin(3 * angle + kind) + .6 * Math.sin(5 * angle - kind);
+      const r = (1 - i / groups) ** .57 * (64 + 16 * rnd() + 10 * sway);
       const x = size / 2 + r * Math.cos(angle);
       const y = size / 2 + r * Math.sin(angle);
-      const tint = 177 - .66 * r + 37 * rnd();
-      const spread = 10 + 16 * rnd();
-      for (let j = 0; j < 86; j += 1) {
+      const tint = 133 + 72 * rnd() + 32 * Math.sin(3.4 * angle + kind);
+      const spread = 9 + 13 * rnd();
+      for (let j = 0; j < 66; j += 1) {
         const a = rnd() * tau;
-        const d = Math.sqrt(rnd()) * spread;
-        const lum = tint * (.62 + .61 * rnd()) - .48 * d + d * Math.sin(a);
+        const d = Math.sqrt(rnd()) * spread * (1 + .22 * Math.cos(a * 3 - angle));
+        const lum = tint * (.61 + .73 * rnd()) - .52 * d + d * Math.sin(a);
         leaf(x + Math.cos(a) * d, y + Math.sin(a) * d, a + rnd() * 1.34,
-          1.62 + 3.43 * rnd(), .66 + 1.37 * rnd(), lum);
+          1.52 + 3.38 * rnd(), .66 + 1.27 * rnd(), lum);
       }
     }
   }
@@ -100,17 +104,18 @@ function branches(kind) {
     const vertical = horizontal.clone().cross(out).normalize();
     const start = points.length / 3;
     const tile = Math.floor(rnd() * 4);
-    const shade = (.69 + rnd() * .41) * (.6 + .51 * centre.y);
+    const shade = (.79 + rnd() * .22) * (.67 + .46 * centre.y);
     for (let i = 0; i < 4; i += 1) {
       const dx = i % 2;
       const dy = Math.floor(i / 2);
       const ray = horizontal.clone().multiplyScalar((dx - .5) * 2)
         .addScaledVector(vertical, (dy - .5) * 2);
       const n = new Vector3(centre.x, (centre.y - .48) * 3, centre.z)
-        .addScaledVector(ray, .67).addScaledVector(out, .27).normalize();
-      ray.y *= upright ? .31 : .41;
+        .addScaledVector(ray, .44).addScaledVector(out, .13).normalize();
+      ray.y *= upright ? .235 : .41;
       const p = centre.clone().addScaledVector(ray, radius);
-      add(p, n, (tile % 2 + dx) / 2, (Math.floor(tile / 2) + dy) / 2, shade);
+      const skylight = shade * (.97 + .47 * ray.y + .09 * Math.cos(angle + i));
+      add(p, n, (tile % 2 + dx) / 2, (Math.floor(tile / 2) + dy) / 2, skylight);
     }
     indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3);
   };
@@ -129,22 +134,22 @@ function branches(kind) {
     const t = i / (n - 1);
     const angle = i * 2.4 + rnd() * .53;
     const footpoint = trunk.clone().lerp(tip, t * (upright ? .94 : .46));
-    const spread = upright ? .69 * (1 - .76 * t) : .64 * Math.sqrt(1 - t * t);
+    const spread = upright ? .61 * (1 - .79 * t) : .64 * Math.sqrt(1 - t * t);
     const radius = spread * (.68 + rnd() * .46);
-    const y = upright ? .194 + .754 * t : (umbrella ? .613 : .414) + t * (umbrella ? .221 : .447)
+    const y = upright ? .273 + .675 * t : (umbrella ? .613 : .414) + t * (umbrella ? .221 : .447)
       + .047 * Math.sin(angle + kind);
     const end = new Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
     const mid = footpoint.clone().lerp(end, .55);
     mid.y -= upright ? .025 : .049;
     limb(footpoint, mid, girth * .6, girth * .35);
     limb(mid, end, girth * .35, girth * .14, 3);
-    const size = upright ? .61 - .37 * t : .279 + .207 * rnd();
+    const size = upright ? .54 - .37 * t : .263 + .198 * rnd();
     for (let j = 0; j < 7; j += 1) {
       const bearing = j * 2.4 + angle;
       const fork = end.clone().add(new Vector3(Math.cos(bearing) * size * .48,
         (rnd() - .39) * size * .37, Math.sin(bearing) * size * .48));
       if (!upright && j % 2 === 0) limb(mid, fork, girth * .27, .006, 3);
-      const w = size * (.52 + rnd() * .46);
+      const w = size * (.48 + rnd() * .50);
       plume(fork, bearing, w, rnd() * .91);
       plume(fork, bearing + 1.32, w * .79, .91 + rnd() * .57);
     }

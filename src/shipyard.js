@@ -328,12 +328,23 @@ export default function shipyard(type, materials, detailed, docked = false, outf
     const edge = 1 - abs(x);
     const tensionFold = .071 * sin(41 * (v - edge * .86) + 1.69 * sin(13 * edge + v))
       * Math.exp(-3.93 * edge - 4.5 * v) * (1 - Math.exp(-15 * (v + edge)));
-    const ripple = .052 * sin(24 * PI * u + twist) + .021 * cos(35 * PI * u - v * 1.8)
-      + tensionFold;
-    return [x * w * (1 - .13 * (1 - v) ** 2 + .018 * loose),
-      height - .046 - hem * (1 - v) + (.186 - .38 * x * x + .021 * cos(24 * PI * u)) * (1 - v),
-      .32 + 1.09 * loose * tension + ripple * (.93 - .47 * v)
-        + (1 - v) * .31 + .017 * sin(49 * PI * u + .19) * loose];
+    // Cloth sags between the thirteen yard lashings. Below each attachment
+    // the load fans out on the bias and the short folds lose amplitude.
+    const top = 1 - v;
+    const head = sin(12 * PI * u) ** 2;
+    const gather = .5 - .5 * cos(24 * PI * u + top * (6 * x + 1.8 * twist));
+    const droop = (.046 + .014 * sin(29 * u + type)) * head * Math.exp(-8 * top);
+    const fan = .078 * (gather - .4) * Math.exp(-5 * top) * (1 - Math.exp(-22 * top));
+    const pocket = .088 * sin(8.4 * u + type) * sin(PI * v + x * .7) * loose;
+    const clew = (1 - Math.exp(-11 * (v + edge))) * Math.exp(-2.98 * edge - 3.25 * v);
+    const diagonal = .124 * clew * sin(17.1 * v - 9.3 * edge + .82 * twist);
+    const ripple = (.044 * sin(24 * PI * u + twist) + .021 * cos(35 * PI * u - v * 1.8)
+      + tensionFold) * (.93 - .47 * v);
+    return [x * w * (1 - .13 * top ** 2 + .018 * loose) + .058 * sin(type + 5 * v) * loose,
+      height - .046 - hem * top + (.186 - .38 * x * x + .021 * cos(24 * PI * u)) * top
+        - droop + .052 * sin(u * 9 + 3 * v) * top * edge,
+      .32 + 1.09 * loose * tension + ripple + pocket + diagonal + fan
+        + top * .31 + .017 * sin(49 * PI * u + .19) * loose];
   };
   const textile = docked ? skin(detailed ? 168 : 36, detailed ? 64 : 8, cloth)
     : skin(detailed ? 96 : 16, detailed ? 36 : 5, cloth);

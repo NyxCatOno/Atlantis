@@ -92,3 +92,46 @@ test('移動陰影與船體共用收帆程式，船身與帆面一致使用外�
   }
   assert.ok(movingDepth().vertexShader.includes(rigVertex));
 });
+
+test('The head of the mainsail sits on the yard at every lashing and sags between them', () => {
+  for (const type of [0, 1, 2, 3]) {
+    const ship = shipyard(type, materials, true);
+    const { uv, position } = ship.children[0].geometry.attributes;
+    const pins = [];
+    const loose = [];
+    for (let i = 0; i < uv.count; i += 1) {
+      if (uv.getY(i) !== 1 || uv.getX(i) > 1) continue;
+      const u = uv.getX(i) * 12;
+      if (Math.abs(u - Math.round(u)) < 1e-5) pins.push(position.getY(i));
+      if (Math.abs(u - Math.floor(u) - .5) < 1e-5) loose.push(position.getY(i));
+    }
+    assert.equal(pins.length, 13);
+    assert.equal(loose.length, 12);
+    assert.equal(Math.max(...pins), Math.min(...pins));
+    const sag = loose.map((y) => pins[0] - y);
+    assert.ok(sag.every((depth) => depth > .03 && depth < .062));
+    assert.ok(Math.max(...sag) - Math.min(...sag) > .02);
+  }
+});
+
+test('The rig, its depth pass and hull reflections use the same wave clock', (t) => {
+  t.mock.method(THREE.TextureLoader.prototype, 'load', () => new THREE.Texture());
+  const time = { value: 9 };
+  const { planks, sail } = riggingMaterials(time);
+  const hull = { ...THREE.ShaderLib.standard, uniforms: {} };
+  const linen = { ...THREE.ShaderLib.standard, uniforms: {} };
+  planks.onBeforeCompile(hull);
+  sail.onBeforeCompile(linen);
+  assert.equal(hull.uniforms.washTime, time);
+  assert.equal(linen.uniforms.clock, time);
+  const pass = movingDepth();
+  pass.onBeforeRender(null, null, null, null, { material: sail });
+  assert.equal(pass.uniforms.clock.value, time.value);
+  time.value = 17.1;
+  pass.onBeforeRender(null, null, null, null, { material: sail });
+  assert.equal(pass.uniforms.clock.value, hull.uniforms.washTime.value);
+  assert.equal(pass.uniforms.clock.value, linen.uniforms.clock.value);
+  assert.equal(pass.uniforms.hasSail.value, true);
+  pass.onBeforeRender(null, null, null, null, { material: planks });
+  assert.equal(pass.uniforms.hasSail.value, false);
+});

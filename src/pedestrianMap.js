@@ -1,3 +1,4 @@
+import { onTowpath } from './towpathLife.js';
 import { landings } from './breakwater.js';
 import { courtLevel } from './districtLife.js';
 import { palaceHeight } from './palace.js';
@@ -85,6 +86,7 @@ function carriageWidth(z) {
 
 function ground(x, z, fromY, margin) {
   if (fromY < 3) return fromY < 1 ? 0 : landing(x, z, true, margin);
+  if (onTowpath(x, z, margin)) return 12.006;
   const u = abs(x);
   const r = sqrt(x * x + z * z);
   if (z > 197 && u < 8) {
@@ -122,6 +124,7 @@ function ground(x, z, fromY, margin) {
 // 只提供街廓的主軸方向，不綁定車道或固定折返點。橫巷入口優先往徑向走，
 // 兩排屋之間則順著 city.street 排屋的位移曲線。左右與是否轉彎由行人決定。
 function bearing(x, z, y) {
+  if (y > 11 && onTowpath(x, z, 0)) return 0;
   if (z > 1365 && z < 1369 && abs(x) < 29) return PI / 2;
   if (y < 2 || y === 11.974) return landing(x, z, y < 2, 0, true);
   const u = abs(x);

@@ -109,6 +109,42 @@ export const transport = `
 // Broad highlights from the sanctuary and the lit aisle. Use the surface
 // normal and view direction to show the sculpted ridges on each gilt casting.
 export const galleryLight = `
+  // The bronze sun is set into the dark screen behind the team. Its recessed
+  // field receives less reflected light than the projecting gilt rays.
+  if (craft==5. && abs(vStone.z+43.11)<.09 && length(vStone.xy-vec2(0.,61.8))<5.38) {
+    vec3 oxide = mix(vec3(.23,.29,.34),vec3(.53,.5,.46),smoothstep(.14,.51,salt));
+    reflectedLight.indirectSpecular *= oxide;
+    reflectedLight.indirectDiffuse *= oxide;
+  }
+  if ((craft==6. || craft==5.) && abs(vStone.x)<6.65 &&
+      abs(vStone.z+33.5)<8.5 && vStone.y>53.995 && vStone.y<68.2) {
+    vec3 facet = inverseTransformDirection(normal,viewMatrix);
+    vec3 ray = reflect(-normalize(toEye),facet);
+    // Shape the diffuse vault return around the shoulders, brows, and muzzles.
+    // The open end of the hall lies along +Z. Its tall, narrow reflection
+    // spreads with the roughness of each casting and dies away after dusk.
+    float sky = smoothstep(-.53,.74,dot(facet,vec3(-.48,.71,.51)));
+    float access = .27+.73*alcoveAccess;
+    float returnLight = (.34+.59*sky)*(.69+.31*access);
+    reflectedLight.indirectSpecular *= returnLight;
+    reflectedLight.indirectDiffuse *= returnLight;
+    vec3 opening = normalize(-doorVec);
+    vec2 slit = (ray.xy-opening.xy)*vec2(1.,.55);
+    float width = .056+.37*roughnessFactor;
+    float portico = max(ray.z,0.)*exp(-dot(slit,slit)/(width*width));
+    vec3 glints = vec3(1.16,1.29,1.48)*portico*(1.-nightLight);
+    // Second pair of hanging lamps. The warm oblique reflections use the
+    // same odd-index lamp visibility as the hanging cups themselves.
+    if (nightLight>.001) {
+      vec3 left = normalize(vec3(-6.85,62.2134,-34.5)-vStone);
+      vec3 right = normalize(vec3(6.85,62.2134,-34.5)-vStone);
+      float spread = mix(98.,12.,roughnessFactor);
+      float lamps = pow(max(0.,dot(ray,left)),spread)*pendantReach.y
+        + pow(max(0.,dot(ray,right)),spread)*pendantReach.w;
+      glints += vec3(2.53,1.58,.81)*lamps*nightLight;
+    }
+    reflectedLight.indirectSpecular += glints*material.specularColor*access;
+  }
   if (inHall>.01 && vStone.y < 60. && vStone.z < -2.) {
     float side = sign(vStone.x);
     float inside = 1. - smoothstep(.61,1.25,abs(abs(vStone.x)-7.59));
@@ -125,6 +161,7 @@ export const galleryLight = `
     float carving = abs(fract((vStone.y-51.9)/2.471)-.5);
     alcove *= (.48+.68*alcoveAccess)*(1.-.29*smoothstep(.26,.5,carving));
     reflectedLight.indirectDiffuse += diffuseColor.rgb*warmth*alcove*(.018+.137*nl);
-    reflectedLight.indirectSpecular += material.specularColor*alcove*warmth*(.021+.213*nl+1.61*lobe);
+    reflectedLight.indirectSpecular *= 1.-.29*alcove*(1.-nl);
+    reflectedLight.indirectSpecular += material.specularColor*alcove*warmth*(.014+.177*nl+1.84*lobe);
   }
 `;

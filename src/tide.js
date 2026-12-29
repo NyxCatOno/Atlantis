@@ -360,7 +360,14 @@ export const lagoon = `
   n += .57*chop + .49*gust;
   // 水紋小於像素的部分轉為較寬的反光，避免逆光處在高空形成規則亮點。
   float pixel = max(length(dFdx(p)),length(dFdy(p)));
-  float unresolved = ocean*smoothstep(.48,7.6,pixel);
+  float unresolved = smoothstep(.37,6.,pixel);
+  // Broaden the highlight when a pixel covers many overlapping wavelets.
+  // Retain wind streaks instead of sampling the wave grid from the air.
+  if (unresolved > .001) {
+    vec2 wind = mat2(.82,.572,-.572,.82)*(p + .12*drift);
+    float windPatch = mirrorsEnabled ? foamField(wind*vec2(.0028,.0071) - time*vec2(.0011,.0024)) : .5;
+    n *= 1. - unresolved*(.65-.34*windPatch);
+  }
   vec2 slope = n*(.183 + .071*gust.x)*(1.-.24*unresolved) + waveFront.xy;
   slope *= 1.-.17*sheltering;
   slope.x *= 1.-channel*(.24+.29*gust.y);
@@ -394,11 +401,22 @@ export const lagoon = `
   vec3 path = refract(-v,N,.7502);
   vec2 bed = p + path.xz*min(6.,1.7+.17*shore)/max(.48,-path.y);
   // 不同尺度的泥沙渦紋沿不同流向偏移，避免同一張風浪圖形成交叉格線。
+  // Long curved streaks of sediment around the inner channels. Unlike the
+  // surface waves these contours stay registered to the seabed.
+  vec2 curlUV = mat2(.915,.403,-.403,.915) * bed * .0068;
+  vec2 banks = vec2(0.);
+  if (mirrorsEnabled) {
+    banks = vec2(foamField(curlUV),foamField(curlUV.yx*.57+vec2(1.82,16.9)))-.5;
+  }
+  bed += banks * vec2(51.,42.) * (1.-channel*.71);
   vec2 eddy = texture2D(normalSampler,(bed+drift)/1780.+.00013*time).rg-.5;
   vec2 silt = texture2D(normalSampler,(bed+vec2(drift.y,-drift.x)*.48)/489.+eddy*.038).rg;
   float shelf = texture2D(normalSampler,(bed+eddy*23.-.23*drift)/159.+silt*.037).r;
   float sand = clamp(.51*silt.x+.28*shelf+.25*silt.y+.34*eddy.y,0.,1.);
-  float depth = (1.65+min(15.,shore*.161))*(1.27-.59*sand-.37*eddy.x)/max(.51,-path.y);
+  float bar = smoothstep(-.16,.32,banks.x+ .45*banks.y+.28*eddy.x+.14*(silt.x-.5));
+  float rim = (1.-smoothstep(33.,137.,shore))*(1.-channel);
+  float deposit = .46*bar*rim*smoothstep(2.,22.,shore);
+  float depth = (1.-deposit)*(1.65+min(15.,shore*.161))*(1.27-.59*sand-.37*eddy.x)/max(.51,-path.y);
   // 主槽較深、岸邊積砂較亮。汊流的中心跟隨水下沙床的緩慢偏移。
   float trough = 1.-smoothstep(1.,20.,abs(p.x-1.7*sin(p.y*.021))+1.7*gust.x);
   depth += channel*(1.15+4.6*trough)*(.73+.53*silt.x);
@@ -412,6 +430,8 @@ export const lagoon = `
   vec3 volume = mix(vec3(.001,.019,.046),vec3(.003,.075,.096),clamp(.55+silt.x*.62+eddy.y-.43,0.,1.));
   vec3 swellTint = mix(vec3(.001,.024,.052),vec3(.002,.069,.095),mixing);
   volume = mix(volume,swellTint,.59*ocean);
+  volume *= mix(vec3(.75,.87,1.01),vec3(1.03,1.13,1.02),bar);
+  bottom = mix(bottom,vec3(.084,.366,.294)*(.71+.5*sand),deposit);
   vec3 base = mix(volume,bottom,transmit);
   float bent = 0.;
   // 同一組魚群、浮動的海草和岸下石腳透過水面可見。細波只折射最後一小段光路。

@@ -67,7 +67,10 @@ void main(){
     float direct = oceanAccess(pos);
     float spread = textureLod(lightSheet,pos/16.+.5,2.25+t*1.31).r;
     float fine = textureLod(currents,pos*vec2(.041,.023) + .002*seconds,1.57).g;
-    float density = (.61 + .85*fine)*(.15+5.87*spread);
+    // Narrow caustic ridges focus the shafts. Sampling in the refracted
+    // light plane keeps their axes fixed as the diver turns.
+    float density = (.49 + 1.01*fine)*(.11 + 5.9*spread);
+    density *= .69 + .85 * smoothstep(.083,.222,spread);
     float drop = exp(-max(.0,depth-span*t*D.y)*.046-span*t*.062);
     clear += direct;
     light += density*density*drop*direct;
@@ -102,7 +105,7 @@ export const integrate = `
     clear = beam.y;
   }
   float forward = .16+.43*pow(facing,3.)+.82*pow(facing,18.);
-  vec3 shafts = vec3(.113,.397,.473)*light*(1.-exp(-span*.091))*forward*lightPower;
+  vec3 shafts = vec3(.133,.368,.467)*light*(1.-exp(-span*.091))*forward*lightPower;
   water *= 1.-.49*lightPower*(1.-clear);
   float focus = mix(1.,focusedLight(q),.19+.81*penetration);
   float caustics = mix(.86,1.97,exp(-below*.065))*scatter*focus;

@@ -1,3 +1,4 @@
+import { ashlarCourses } from './ashlar.js';
 import { harborFinish } from './harborGround.js';
 import { cuttingPlane, craftFunctions, handFinish } from './workshop.js';
 import { porticoReflection } from './portico.js';
@@ -39,6 +40,8 @@ export const vertex = `
 
 export const functions = `
 ${craftFunctions}
+${ashlarCourses}
+uniform bool bonded;
 uniform samplerCube vault;
 uniform float vaultActive;
 uniform float tidalClock;
@@ -113,7 +116,17 @@ export const fragment = `
   bool flatCut = vStock.z>.9999;
   vec2 cutTex = vStock.xy*finish.x + vSalt.xy;
   if (craft == 4.) cutTex *= vec2(1.27,.87);
-  vec3 albedo = flatCut ? texture2D(map,cutTex).rgb : projectStone(map,p,w);
+  bool course = bonded && flatCut && w.y<.01;
+  vec2 uncut = cutTex;
+  vec2 bedDX = dFdx(cutTex), bedDY = dFdy(cutTex);
+  vec3 albedo;
+  if (course) {
+    vec3 laid = laidStone(cutTex, abs(bedDX)+abs(bedDY));
+    cutTex = laid.xy;
+    albedo = textureGrad(map,cutTex,bedDX,bedDY).rgb*laid.z;
+  } else {
+    albedo = flatCut ? texture2D(map,cutTex).rgb : projectStone(map,p,w);
+  }
   float value = dot(albedo,vec3(.30,.54,.16))*finish.y;
   vec3 stained = mix(vec3(value),albedo*finish.y,.23);
   diffuseColor.rgb *= mix(vec3(1.),clamp(stained,.065,2.24),finish.z);
@@ -237,8 +250,8 @@ export const relief = `
   vec3 bumpWorld;
   vec2 by;
   if (flatCut) {
-    vec2 cutN = texture2D(normalMap,cutTex).rg*2.-1.;
-    bumpWorld = sawnNormal(vStone,cutTex,f,cutN);
+    vec2 cutN = textureGrad(normalMap,cutTex,bedDX,bedDY).rg*2.-1.;
+    bumpWorld = sawnNormal(vStone,uncut,f,cutN);
     by = bumpWorld.xz;
   } else {
     vec2 bx = w.x>.001 ? texture2D(normalMap,p.zy).rg*2.-1. : vec2(0.);

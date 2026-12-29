@@ -31,7 +31,15 @@ export const billow = `
   float gust = 1.46 * breeze + 5.29 * uv.x - 2.87 * uv.y;
   float flutter = 2.67 * breeze - 17. * uv.x + 8.1 * uv.y;
   float pressure = .043 * sin(gust) + .015 * sin(flutter);
-  transformed.z += canvasDepth * panel * panel * draft * pressure;
+  // The whole mainsail takes a gust before the individual panels flutter.
+  // Its corner ropes, head lashings and rolled cloth remain pinned.
+  float mainsail = (1. - step(1.5, uv.x)) * (1. - step(1.5, uv.y));
+  float yardYaw = mainsail * sailPlans[int(floor(owner+.5))].x;
+  float push = .086 * sin(.83 * breeze + floor(owner+.5)*1.711)
+    + .047 * sin(1.71*breeze - .43);
+  float span = max(0., 4.*uv.x*(1.-uv.x))*mainsail;
+  float deflection = canvasDepth*draft*(panel*panel*pressure + span*push);
+  transformed.xz += vec2(yardYaw,sqrt(1.-yardYaw*yardYaw)) * deflection;
 `;
 
 function dressRig(source) {
@@ -85,8 +93,27 @@ const surface = `
   float coarse = texture2D(oak, washUV).r;
   float grain = texture2D(oak, timberUV).r;
   float scour = texture2D(oak, scourUV).g;
-  float wet = 1. - smoothstep(.045,.39,level + .14 - .47 * coarse + .078 * sin(3.6*timber.z));
-  float salt = (1. - smoothstep(.00,.064,abs(level - .38 * coarse - .018))) * scour;
+  // Dried salt and marine growth belong to the timber. The moving wet front
+  // follows the three largest swells of the water mesh in world space.
+  float waterLevel = level;
+  float washLight = 0.;
+  if ((hullSide || kind == ${finish.wale}. || kind == ${finish.blade}.) && level < 1.15) {
+    vec2 site = (cameraPosition - vViewPosition * mat3(viewMatrix)).xz;
+    float nearHull = 1. - smoothstep(29.,92.,length(site-cameraPosition.xz));
+    if (nearHull > 0.) {
+      vec3 waves = vec3(dot(site,vec2(.89,-.456)),dot(site,vec2(.69,.724)),
+        dot(site,vec2(-.452,.892))) * vec3(.58,.917,1.609)
+        - washTime * sqrt(9.81*vec3(.58,.917,1.609)) + vec3(.1,.75,1.82);
+      waterLevel -= nearHull * dot(sin(waves),vec3(.115,.063,.031));
+      float wavelet = sin(dot(site, vec2(4.1,-3.2)) + 8.7*waterLevel - 3.31*washTime);
+      float lens = sin(waves.y*3.+wavelet)+sin(waves.z*1.7+wavelet*.57);
+      float glint = pow(max(0.,1.-.66*abs(lens)),3.);
+      washLight = nearHull * (1.-smoothstep(.05,1.15,waterLevel))
+        * smoothstep(-.44,.013,waterLevel) * (.19+glint+.09*wavelet);
+    }
+  }
+  float wet = 1. - smoothstep(.045,.39,waterLevel + .14 - .47 * coarse + .078 * sin(3.6*timber.z));
+  float salt = (1. - smoothstep(.00,.064,abs(timber.y - .38 * coarse - .018))) * scour;
   float gloss = .75 - .38 * wet + .58 * (grain - .39);
   float metal = 0.;
   vec2 chip = (texture2D(normalMap,timberUV).xy * 2. - 1.) * .63;
@@ -191,7 +218,9 @@ const surface = `
       float visible = 1.-smoothstep(.019,.062,pixelWidth);
       float plug = (1.-smoothstep(.011,.015+pixelWidth,length(rivet)))*visible;
       float cut = (1.-smoothstep(.003,.007+pixelWidth,abs(fract((run+.062)/5.04+.5)-.5)*5.04))*visible;
-      diffuseColor.rgb *= 1.-.49*cut;
+      float stain = (1.-smoothstep(.005,.033+pixelWidth,rivet.x+.017*age))
+        * (1.-smoothstep(.39,.67,fitting.y)) * visible;
+      diffuseColor.rgb *= (1.-.49*cut) * mix(vec3(1.),vec3(.68,.51,.38),stain);
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.089,.049,.022),plug);
       chip += plug*vec2(sin(run*143.),(fitting.y-.5)*3.)*.29;
     }
@@ -251,12 +280,12 @@ const surface = `
     diffuseColor.rgb *= mix(vec3(1.),vec3(.35,.44,.39),wet);
     diffuseColor.rgb += vec3(.072,.081,.064) * salt;
     // 乾溼交界薄薄的海藻附在捻縫與毛糙的瀝青上。浸入水中的木面不再反射白色天光。
-    float immersed = 1.-smoothstep(-.18,.026,level);
-    if (hullSide && level < .24) {
+    float immersed = 1.-smoothstep(-.18,.026,waterLevel);
+    if (hullSide && timber.y < .29) {
       float joint = 1.-smoothstep(.0,.216,seam);
-      float belt = 1.-smoothstep(.058,.278,abs(level+.44*coarse+.25*age-.049));
+      float belt = 1.-smoothstep(.058,.278,abs(timber.y+.44*coarse+.25*age-.049));
       float moss = smoothstep(.035,.308,age+scour*.27+joint*.12);
-      float stain = clamp(moss*(belt*.74 + immersed*.23),0.,.89);
+      float stain = clamp(moss*(belt*.74 + .23*(1.-smoothstep(-.14,.04,timber.y))),0.,.89);
       vec3 fouling = mix(vec3(.017,.019,.007),vec3(.098,.097,.027),scour);
       diffuseColor.rgb = mix(diffuseColor.rgb,fouling,stain);
       chip += vec2(.64*age,.72*(scour-.39))*stain;
@@ -266,8 +295,9 @@ const surface = `
   }
 `;
 
-function plankShader(shader, grain) {
+function plankShader(shader, grain, time) {
   shader.uniforms.oak = { value: grain };
+  shader.uniforms.washTime = time;
   shader.vertexShader = vesselVertex + plankVary + 'attribute float boatFinish;\n' + dressRig(shader.vertexShader).replace(
     '#include <begin_vertex>', `
       #include <begin_vertex>
@@ -281,11 +311,18 @@ function plankShader(shader, grain) {
       vLatch = vec3(uv,(modelMatrix * afloat).y);
     `,
   );
-  shader.fragmentShader = vesselColor + plankVary + netting + 'uniform sampler2D oak;\n' + shader.fragmentShader
+  shader.fragmentShader = vesselColor + plankVary + netting + 'uniform sampler2D oak; uniform float washTime;\n' + shader.fragmentShader
     .replace('void main() {', 'void main() {\n seaFade();')
     .replace('#include <color_fragment>', '#include <color_fragment>\n' + surface)
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gloss,.23,.97);')
     .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metal;')
+    .replace('#include <opaque_fragment>', `
+      #if NUM_DIR_LIGHTS > 0
+        vec3 bounce = diffuseColor.rgb*vec3(.22,.53,.51)+vec3(.003,.008,.009);
+        outgoingLight += washLight*bounce*directionalLights[0].color;
+      #endif
+      #include <opaque_fragment>
+    `)
     .replace('#include <normal_fragment_maps>', `
       if (kind == ${finish.rope}. || kind == ${finish.clay}. || kind == ${finish.handle}.
           || kind == ${finish.seal}. || tackle) {
@@ -329,7 +366,7 @@ function flax() {
 function sailShader(shader, linen, time) {
   shader.uniforms.clock = time;
   shader.uniforms.flax = { value: linen };
-  const vary = 'varying vec2 weave, sailSlope; varying float boundCloth, clothType;\n';
+  const vary = 'varying vec2 weave, sailSlope; varying float boundCloth, clothType; varying vec3 spar;\n';
   shader.vertexShader = vesselVertex + vary + 'uniform float clock;\n' + dressRig(shader.vertexShader).replace(
     '#include <begin_vertex>', `
       #include <begin_vertex>
@@ -344,7 +381,15 @@ function sailShader(shader, linen, time) {
         + vec2(-17.,8.1) * .015 * cos(flutter);
       vec2 slope = vec2(50.265482 * panel * cos(ribs) * draft,
         panel * panel * 3.14159265 * cos(uv.y*3.14159265));
-      sailSlope = canvasDepth * (slope * pressure + tension * panel * panel * draft) / vec2(7.35,4.74);
+      vec2 pressureGradient = vec2(4.*(1.-2.*uv.x)*draft*mainsail,span*PI*cos(PI*uv.y));
+      sailSlope = canvasDepth * (slope * pressure + tension * panel * panel * draft
+        + pressureGradient*push) / vec2(7.35,4.74);
+      vec3 radial = vec3(transformed.x,0.,transformed.z-.12);
+      #ifdef USE_INSTANCING
+        radial = mat3(instanceMatrix)*radial;
+      #endif
+      float yardHeight = position.y - .001*rigTie.y + .063;
+      spar = vec3((mat3(modelMatrix)*radial).xz, yardHeight + .4 - transformed.y);
     `,
   );
   shader.fragmentShader = vesselColor + vary + 'uniform sampler2D flax;\n' + shader.fragmentShader
@@ -375,16 +420,29 @@ function sailShader(shader, linen, time) {
       vec2 threads = sin(linen * 6.2831853);
       float yarn = mix(threads.x,threads.y,.5 + .5 * sin(linen.x * PI) * sin(linen.y * PI));
       float slub = (warp + weft) * .37 + closeUp * .18 * yarn + weather.b * .33;
-      float seam = abs(fract(weave.x*12.+.5)-.5);
-      float rim = abs(fract(weave.y*4.+.5)-.5);
-      float seamEdge = 1. - smoothstep(.006,.033,seam);
-      float hem = 1. - smoothstep(.011,.026,rim);
-      float stitching = 1. - smoothstep(.006,.013,abs(seam - .035));
+      vec2 joints = weave*vec2(12.,4.);
+      vec2 texel = min(vec2(.5),fwidth(joints));
+      float seam = abs(fract(joints.x+.5)-.5);
+      float rim = abs(fract(joints.y+.5)-.5);
+      float seamEdge = (1. - smoothstep(.006,.033+texel.x*.5,seam)) * (.041/(.041+texel.x*.5));
+      float hem = (1. - smoothstep(.011,.026+texel.y*.5,rim)) * (.037/(.037+texel.y*.5));
+      float stitching = (1. - smoothstep(.006,.013+texel.x*.5,abs(seam - .035)))
+        * (1.-smoothstep(.018,.083,texel.x));
       float thread = smoothstep(-.7,.1,cos(weave.y*782.)) * (1. - smoothstep(.002,.011,fwidth(weave.y)));
       float curl = weave.x*75.398 + .22 * sin(weave.y*8. + weave.x*5.);
       float stain = smoothstep(.034,.31,weather.a + weather.b * .61 + .15 * (1. - weave.y));
       // 帆角有兩層斜裁襯布。斜邊的壓線和針腳隨像素尺寸淡出。
       float workingSail = (1.-boundCloth) * (1.-step(.5,clothType));
+      // The yard pulls at discrete points in the head, the sheets pull at the clews.
+      // Use the same spacing as the eyelets in the mesh and filter per pixel.
+      float top = 1.-weave.y;
+      float headFold = joints.x + .65*top*(weave.x-.5) + .21*top*sin(joints.x*2.7);
+      float clench = (1.-smoothstep(.004,.18+top*.6,abs(fract(headFold+.5)-.5)))
+        * exp(-9.*top) * workingSail * (1.-smoothstep(.09,.57,texel.x));
+      float fanPhase = 91.*(weave.y-.84*folded)+6.*sin(folded*6.+.89*weave.y)+weather.b;
+      float fan = workingSail*(1.-smoothstep(.053,.63,folded*1.26+weave.y))
+        * (1.-smoothstep(.24,2.5,fwidth(fanPhase)));
+      float ridgeShade = fan*pow(.5+.5*cos(fanPhase),3.);
       float diagonal = folded * 1.58 + weave.y + .009*weather.b;
       float doubleCloth = (1. - smoothstep(.232,.235+filterWidth,diagonal))*workingSail;
       float foldLine = abs(abs(diagonal-.218)-.009);
@@ -403,13 +461,16 @@ function sailShader(shader, linen, time) {
       diffuseColor.rgb *= 1.-.172*crease-.132*doubleCloth-.243*tack*(.64+tackThread)
         -.123*ropeSeat-.214*brine;
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.681,.543,.338),colored * .196 * polish);
-      diffuseColor.rgb *= (.963 + slub + .075*sin(curl)) * (1. - .32 * seamEdge - .12 * hem);
+      diffuseColor.rgb *= (.963 + slub + .075*sin(curl)) * (1. - .36 * seamEdge - .12 * hem)
+        * (1.-.39*clench-.22*ridgeShade);
       diffuseColor.rgb *= (1. - .31 * stitching * thread) * mix(vec3(1.), vec3(.79,.71,.64),stain);
     `)
     .replace('#include <normal_fragment_maps>', `
       vec2 fibers = vec2(weft,warp) * .68 + threads * closeUp * .116;
       fibers -= sailSlope * (1.-smoothstep(.02,.12,fwidth(weave.x)));
       fibers += vec2(.105*sign(weave.x-.5),.078) * (stress*dart-.76*tack);
+      fibers += vec2(.123*sign(weave.x-.5),.216)*sin(fanPhase)*fan;
+      fibers.x -= .29 * clench * sign(fract(headFold+.5)-.5);
       fibers.x += .086 * cos(curl) + .18 * seamEdge * sign(fract(weave.x*12.+.5)-.5);
       fibers.y += .39*sin(folds)*boundCloth*tie;
       normal = normalize(tbn * vec3(fibers,1.));
@@ -419,8 +480,15 @@ function sailShader(shader, linen, time) {
         vec3 sunray = directionalLights[0].direction;
         float through = max(0.,-dot(sunray,normal));
         float halo = max(0.,-dot(sunray,normalize(vViewPosition)));
+        vec3 ray = inverseTransformDirection(sunray,viewMatrix);
+        float path = -dot(spar.xy,ray.xz)/max(.001,dot(ray.xz,ray.xz));
+        float beam = length(spar.xy+ray.xz*path);
+        float penumbra = .022 + .065 * max(0.,path) + min(.14,fwidth(beam));
+        float sparMask = (1.-smoothstep(.066,.102+penumbra,beam))*workingSail
+          * smoothstep(.02,.28,path)*smoothstep(.0,.16,spar.z-ray.y*path);
         float flux = (.036 + .158 * through + .073 * halo * halo) * (1. - .56 * seamEdge - .19 * hem);
         flux *= (1.-.53*doubleCloth-.34*ropeSeat)*(1.-.43*mend-.29*binding);
+        flux *= (1.-.83*sparMask)*(1.-.41*clench-.29*ridgeShade);
         outgoingLight += diffuseColor.rgb * directionalLights[0].color * flux * vec3(1.,.95,.81) * (1.-.95*boundCloth);
       #endif
       #include <opaque_fragment>
@@ -434,7 +502,7 @@ export function riggingMaterials(time) {
   const shared = { side: THREE.DoubleSide, vertexColors: true, normalMap };
   const planks = new THREE.MeshStandardMaterial({ ...shared, roughness: .69 });
   planks.defaultAttributeValues = { rigTie: [0, 0, 0, 0] };
-  planks.onBeforeCompile = (shader) => plankShader(shader, grain);
+  planks.onBeforeCompile = (shader) => plankShader(shader, grain, time);
   const sail = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, normalMap, roughness: .93 });
   sail.userData.sailClock = time;
   sail.onBeforeCompile = (shader) => sailShader(shader, linen, time);

@@ -45,9 +45,11 @@ try {
   await loaded();
   assert.equal(await page.locator('#quality').inputValue(), '0');
   assert.equal(await progress(), 0);
+  const settings = page.getByRole('button', { name: /^Settings/ });
+  assert.equal(await settings.locator('use').getAttribute('href'), '#settings');
   await capture('passage');
   const min = await stats();
-  await page.click('#population');
+  await settings.click();
   await capture('settings');
   const results = [];
   for (const n of [50, 100, 0, 25, 75, 0]) {

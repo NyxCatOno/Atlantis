@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Group, ImageLoader, Texture, TextureLoader } from 'three';
+import { Group, ImageLoader, RepeatWrapping, Texture, TextureLoader } from 'three';
+import { cloudAtlas } from '../src/atmosphere.js';
 import { portraits } from '../src/people.js';
 import { sceneTexture, texturesReady } from '../src/sceneTextures.js';
 import seabed from '../src/seabed.js';
@@ -88,4 +89,53 @@ test('人物檔案遇到 HTTP 錯誤時中止載入', async (t) => {
     status: url.pathname.endsWith('visages.bin') ? 404 : 200,
   }));
   await assert.rejects(portraits(), /visages\.bin.*404/);
+});
+
+test('cloud brightness matches on both repeating edges', () => {
+  const atlas = cloudAtlas();
+  const { data, width, height } = atlas.image;
+  assert.equal(atlas.wrapS, RepeatWrapping);
+  assert.equal(atlas.wrapT, RepeatWrapping);
+  assert.ok(data.some((value) => value !== data[0]));
+  const gaps = [];
+  for (let x = 0; x < width; x += 1) {
+    gaps.push(Math.abs(data[x] - data[(height - 1) * width + x]));
+  }
+  for (let y = 0; y < height; y += 1) {
+    gaps.push(Math.abs(data[y * width] - data[(y + 1) * width - 1]));
+  }
+  // Each axis can introduce one level of rounding at the shared corners.
+  const largest = Math.max(...gaps);
+  assert.ok(largest <= 2, `Cloud seam differs by ${largest} levels`);
+});
+
+test('diving adds stable seagrass without growing the mesh pool', (t) => {
+  t.mock.method(TextureLoader.prototype, 'load', () => new Texture());
+  const root = new Group();
+  const refresh = seabed(root, { value: 0 });
+  const grass = () => root.children.filter((mesh) => mesh.geometry?.attributes.blade);
+  const batches = grass();
+  assert.equal(batches.length, 2);
+  const origin = { x: 0, z: 4000 };
+  const visit = (position, compact, diving) => {
+    refresh(position, compact, diving);
+    const current = grass();
+    assert.equal(current.length, batches.length);
+    return current.reduce((sum, mesh, index) => {
+      assert.equal(mesh, batches[index]);
+      assert.ok(mesh.count <= mesh.instanceMatrix.count);
+      assert.ok(mesh.count <= mesh.geometry.attributes.bankSlope.count);
+      return sum + mesh.count;
+    }, 0);
+  };
+  const compact = visit(origin, true, false);
+  const baseline = visit(origin, false, false);
+  const full = visit(origin, false, true);
+  assert.ok(full > baseline && full > compact);
+  const transforms = () => batches.map((mesh) => mesh.instanceMatrix.array.slice(0, mesh.count * 16));
+  const before = transforms();
+  visit({ x: 320, z: 7200 }, false, true);
+  assert.equal(visit(origin, false, true), full);
+  assert.deepEqual(transforms(), before);
+  assert.equal(visit(origin, false, false), baseline);
 });

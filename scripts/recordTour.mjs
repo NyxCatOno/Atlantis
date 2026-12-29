@@ -88,6 +88,7 @@ try {
     const response = await route.fetch();
     const code = await response.text();
     const body = code.replace('  enter();', '  window.tourView = view;')
+      .replace('footpaths(walk, Math.floor(Math.random() * 1e9))', 'footpaths(walk, 8296)')
       .replace('fleet(scene, view.sea)', 'fleet(scene, view.sea, 6317)');
     await route.fulfill({ response, body });
   });

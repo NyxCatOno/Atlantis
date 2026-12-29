@@ -1,26 +1,5 @@
 import * as THREE from 'three';
-import { cloudAtlas } from './atmosphere.js';
 import { sceneTexture } from './sceneTextures.js';
-
-// 原有雲影只在地面取一塊。天空使用多個尺度，接近邊界時須讓相鄰邊緣平滑相接。
-function skyClouds() {
-  const map = cloudAtlas();
-  const { data, width } = map.image;
-  function blend(a, b, gain) {
-    const offset = Math.round((data[a] - data[b]) * gain);
-    data[a] -= offset;
-    data[b] += offset;
-  }
-  for (let i = 0; i < 24; i += 1) {
-    const gain = .5 * (1 - THREE.MathUtils.smoothstep(i, 0, 24));
-    const other = width - 1 - i;
-    for (let j = 0; j < width; j += 1) {
-      blend(j * width + i, j * width + other, gain);
-      blend(i * width + j, other * width + j, gain);
-    }
-  }
-  return map;
-}
 
 // 在遠裁切面上依相機光線著色，保留天空深度為 1，讓山稜、建築和透空葉隙遮住天體。
 // 從本次繪製的投影矩陣取光線，包含水面鏡像與子像素取樣的偏移。
@@ -210,7 +189,7 @@ void main() {
 }
 `;
 
-export default function celestial(scene) {
+export default function celestial(scene, clouds) {
   const lunarMap = typeof Image === 'undefined' ? null
     : sceneTexture('./textures/lroc_color_2k.jpg');
   if (lunarMap) lunarMap.colorSpace = THREE.SRGBColorSpace;
@@ -218,7 +197,7 @@ export default function celestial(scene) {
   const rotation = new THREE.Matrix4();
   const uniforms = {
     lunarMap: { value: lunarMap },
-    cloudMap: { value: skyClouds() },
+    cloudMap: { value: clouds },
     weather: { value: null },
     sidereal: { value: new THREE.Matrix3() },
     sunRay: { value: new THREE.Vector3() },

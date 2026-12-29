@@ -24,6 +24,8 @@ const greens = [
   [0x435c32, 0x71824b, 0x5b733c, 0x385034],
   [0x9c9d46, 0x879c46, 0x637835, 0xb4aa58],
 ];
+const crocusBlades = [0x647339, 0x445631, 0x3b5b36, 0x6c8345];
+const leafWidths = [.025, .018, .058];
 
 // ribs 記錄各片的左右、根尖及組織類型。近景以此在著色器補上細脈。
 function tissue() {
@@ -65,25 +67,40 @@ function tissue() {
       return [p.applyQuaternion(rotation).add(origin), .48 + .93 * t];
     });
   }
-  function leaf(root, angle, rise, reach, width, sag, twist, color, tone, near, folded = false) {
+  function leaf(root, angle, rise, reach, width, sag, twist, color, tone, near, folded = false, plant = -1) {
     const forward = axis(angle);
     const across = side(angle);
     const blade = folded && width < .018;
-    const segments = near ? (blade ? 7 : 10) : 2;
+    const steps = width < (folded ? .025 : .013) ? 7 : 10;
+    const segments = near ? steps : 2;
+    const crocus = plant === 3;
+    const cleft = plant === 2;
+    const turn = sin(6.71 * angle + rise * 40);
+    const skew = cos(3.33 * angle - reach * 26);
     grid(segments, near ? 2 : 1, blade ? 3 : 1, color, (t, s) => {
       const u = t ** (folded ? .53 : 1.23);
       const tooth = 1 + .063 * sin(t * 19 + 3 * angle + s)
         + (blade ? 0 : .11) * sin(t * 28 + 6 * angle + .61 * s);
       const curl = Math.abs(s) * Math.sin(PI * t) * sin(14 * t + 3 * angle + 2 * s);
-      const w = width * (.021 + sin(PI * u) ** (folded ? .68 : .79)) * tooth;
-      const roll = twist * (t - .25) + .35 * sin(t * 5 + 6 * angle);
-      const y = rise * t - sag * t * t - Math.abs(s) * w * .24 + s * w * sin(roll)
+      // Crocus leaves are folded straps. Anemone leaves carry lobes on a slender petiole.
+      let span = (.021 + sin(PI * u) ** (folded ? .68 : .79)) * tooth;
+      if (crocus) span = (.79 + .21 * t) * (1 - .91 * t ** 9);
+      if (cleft) {
+        const lobes = .64 + .34 * sin(23.5 * (t - .215) + .38 * skew * s);
+        span = .04 + lobes * Math.min(1, Math.max(0, (t - .19) * 6)) * sin(PI * t) ** .41;
+      }
+      const w = width * span * (1 + .115 * skew * s);
+      const roll = twist * (t - .25) + .35 * sin(t * 5 + 6 * angle) + turn * .31 * t;
+      const edge = crocus ? .66 : -.24;
+      const y = rise * t - sag * t * t + Math.abs(s) * w * edge + s * w * sin(roll)
         + w * .09 * sin(t * 10 + angle) - t ** 4 * sag * (.11 + .13 * cos(angle));
-      const p = root.clone().addScaledVector(forward, reach * t * (blade ? .53 + .47 * t : 1))
-        .addScaledVector(across, s * w * cos(roll) + width * twist * t * t);
+      const p = root.clone().addScaledVector(forward,
+        reach * t * (blade ? .53 + .47 * t : 1) + (cleft ? .53 * w * Math.abs(s) : 0))
+        .addScaledVector(across, s * w * cos(roll) + width * twist * t * t
+          + .12 * reach * skew * sin(PI * t));
       p.y += y + curl * w * .16;
       return [p, tone * (.49 + .66 * t) * (1.1 - .14 * Math.abs(s) + s * .08)];
-    });
+    }, plant + 1);
   }
   function finish() {
     const geometry = new THREE.BufferGeometry();
@@ -127,22 +144,34 @@ function blossom(work, kind, point, normal, opening, rng, level) {
     const tint = bud && j % 2 === 0 ? 0x729040 : color;
     const columns = near ? (kind === 1 ? 4 : 10) : 2;
     const mature = bud ? 0 : opening;
+    // Stagger the upper and lower whorls. The exposed lip rolls out at maturity.
+    const inset = j % 2 === 0 ? -1 : 1;
+    const twist = .079 * sin(6.31 * phi) + .038 * inset;
+    const turn = cos(5.12 * phi + first);
+    const unfurl = mature * mature * (.091 + .074 * turn - .049 * inset);
+    const crimp = kind === 3 ? .14 : .44;
     work.grid(near ? 8 : 2, columns, 2, tint, (t, s) => {
-      const profile = .026 + sin(PI * t ** 1.25 * (1 - .143 * mature)) ** (kind === 3 ? .76 : .42);
+      const shoulder = kind === 3 ? .053 : .12 + .037 * turn;
+      const profile = .026 + sin(PI * t ** 1.25 * (1 - shoulder * mature)) ** (kind === 3 ? .64 : .42);
       const wave = sin(s * 8 + phi + 5 * t);
-      const w = s * profile * width * len * (.27 + .73 * opening) * (1 + .053 * wave);
+      const w = profile * width * len * (.27 + .73 * opening)
+        * (s * (1 + .053 * wave) + t * twist);
       const notch = kind === 3 ? 0 : .037 * (1 - Math.abs(s)) ** 9;
       const reach = .046 + t * opening + (1 - opening) * .21 * sin(PI * t)
-        - mature * t ** 4 * (.13 * s * s + notch + .021 * sin(phi + s * 9));
+        - mature * t ** 4 * (.12 * s * s + notch + .03 * sin(phi + s * 9)
+          - .041 * turn + .044 * inset);
       const lip = (.043 * sin(7 * s + phi) * t ** 4 + .03 * wave * t
         + .023 * sin(15 * s + 2 * phi) * t ** 3
-        + .029 * t * sin(3 * phi + 5.6 * s) + .012 * sin(13 * t + phi) * s ** 4) * profile;
+        + .029 * t * sin(3 * phi + 5.6 * s) + .012 * sin(13 * t + phi) * s ** 4)
+        * (1 + crimp) * profile;
       const lift = (1 - opening) * t + opening * bowl * t ** 1.79
-        + .124 * sin(PI * t) + .107 * s * s * profile + lip + (j % 2 ? .032 : -.026);
+        + .124 * sin(PI * t) + .107 * s * s * profile + lip + .026 * inset
+        + mature * t * (s * twist + .039 * inset) - unfurl * t ** 4;
       const p = point.clone().addScaledVector(outward, len * reach)
         .addScaledVector(lateral, w).addScaledVector(normal, len * lift);
-      const edge = .68 + .34 * t + .081 * wave + .14 * Math.abs(s);
-      return [p, edge * (kind === 2 && t < .33 ? .26 : 1)];
+      const edge = .66 + .34 * t + .081 * wave + .14 * Math.abs(s) + .095 * turn;
+      const shadow = .84 + .16 * t + inset * .11 * (1 - t);
+      return [p, edge * shadow];
     }, kind);
   }
   if (bud) return;
@@ -209,11 +238,23 @@ export function wildflowers(kind, variation = 0, level = 0) {
     if (far) {
       work.grid(1, 1, 0, 0x849052, (t, s) => [path(t).addScaledVector(side(a), s * .009), .7]);
     } else {
-      work.stalk(path, .0047, 0x647637, near ? 6 : 3, near ? 5 : 3);
+      const crocus = kind === 3;
+      work.stalk(path, crocus ? .0056 : .0047, crocus ? 0x889549 : 0x647637, near ? 6 : 3, near ? 5 : 3);
+      const form = seeded(base + i * 43131);
       for (let j = 0; j < 4; j += 1) {
-        const t = .17 + j * .11;
-        work.leaf(path(t), a + j * golden, .115, .133 * (1.2 - t), .028, .048, .58,
-          choose(rng, greens[0]), .95 * (1 + t), near);
+        const direction = a + j * golden + .81 * form();
+        if (crocus) {
+          work.leaf(path(.019), direction, h * (.62 + form() * .55), .095 + .17 * form(),
+            .005 + .007 * form(), .067 + .16 * form(), form() * 2 - 1,
+            choose(rng, crocusBlades), 1.32, near, true, kind);
+        } else {
+          const t = kind === 2 ? .51 + .14 * form() : .12 + .135 * j + .083 * form();
+          const length = (.095 + .073 * form()) * (1.37 - t);
+          const width = leafWidths[kind] * (.75 + .48 * form());
+          work.leaf(path(t), direction, length * (.62 + .67 * form()), length, width,
+            length * (.36 + .31 * form()), 1.43 * (form() - .5),
+            choose(rng, greens[kind]), .95 * (1 + t), near, false, kind);
+        }
       }
     }
     blossom(work, kind, head, normal, opening, seeded(base + i * 1867), level);
@@ -222,8 +263,11 @@ export function wildflowers(kind, variation = 0, level = 0) {
     const rng = seeded(base + 330);
     for (let i = 0; i < (near ? 39 : 18); i += 1) {
       const a = i * golden;
-      work.leaf(axis(a).multiplyScalar(.17 * rng()), a + .5 * rng(), .22 + .37 * rng(),
-        .08 + rng() * .24, .015 + .026 * rng(), .12, .66 * sin(a), choose(rng, greens[0]), 1.16, near, true);
+      const width = kind === 3 ? .006 + .006 * rng() : .018 + .025 * rng();
+      const rise = .26 + .37 * rng();
+      work.leaf(axis(a).multiplyScalar(.17 * rng()), a + .5 * rng(), rise,
+        .08 + rng() * .24, width, .11 + .054 * sin(2 * a), .84 * sin(a),
+        choose(rng, kind === 3 ? crocusBlades : greens[kind]), 1.22, near, true, kind);
     }
   }
   const geo = work.finish();
@@ -239,16 +283,31 @@ function spikelet(work, p, angle, rise, color, tuft, near) {
   const start = tuft ? .014 : .009;
   const reach = tuft ? .014 : .026;
   const lip = tuft ? .036 : .023;
-  const spread = tuft ? .0047 : .0082;
-  work.grid(near ? 3 : 2, near ? 5 : 3, tuft ? 3 : 2, color, (t, s) => {
-    const lobe = sin(PI * s * 5 + angle) * .0022 * t ** 3;
-    const r = spread * (tuft ? .09 + sin(t * PI) : .44 + t * .53);
-    const offset = tuft ? 0 : lobe - .005 * Math.cos(PI * s) * t ** 3;
-    const point = p.clone().addScaledVector(radial, scale * (reach * t + offset + r * cos(PI * s)))
-      .addScaledVector(lateral, r * sin(PI * s));
-    point.y += scale * (lip * t - r * cos(PI * s));
-    return [point, .43 + .77 * t];
-  }, tuft ? 0 : 3);
+  if (tuft) {
+    work.grid(near ? 3 : 2, near ? 5 : 3, 3, color, (t, s) => {
+      const r = .0047 * (.09 + sin(t * PI));
+      const point = p.clone().addScaledVector(radial, scale * (reach * t + r * cos(PI * s)))
+        .addScaledVector(lateral, r * sin(PI * s));
+      point.y += scale * (lip * t - r * cos(PI * s));
+      return [point, .43 + .77 * t];
+    });
+  } else {
+    // The lowest florets flare first. The upper ones still close around the bud.
+    // Ten points around the rim resolve the five lobes. Using fewer rows on
+    // narrow leaves keeps the triangle count below the previous plant model.
+    const open = THREE.MathUtils.smoothstep(1 - rise + .18 * sin(4.1 * angle), .12, .71);
+    work.grid(2, near ? 10 : 3, 2, color, (t, s) => {
+      const a = PI * s;
+      const fold = cos(a);
+      const flare = open * t ** 4;
+      const r = (.0032 + .0017 * sin(PI * t) + flare * (.0067 + .0024 * cos(5 * a))) * scale;
+      const run = reach * t * (.72 + .28 * open) + .0057 * flare * fold;
+      const point = p.clone().addScaledVector(radial, scale * run + .72 * r * fold)
+        .addScaledVector(lateral, r * sin(a));
+      point.y += scale * lip * (t - .31 * flare) - .81 * r * fold;
+      return [point, .48 + .38 * t + .49 * flare];
+    }, 4);
+  }
   if (!near) return;
   work.grid(tuft ? 2 : 1, 1, tuft ? 3 : 1, tuft ? 0xe1bc76 : 0x686548, (t, s) => {
     const k = tuft ? .89 + 1.31 * t : .5 * t;
@@ -301,12 +360,13 @@ export function undergrowth(kind, level = 0) {
       work.leaf(path(.998), a, .096, .044, .017, .026, flex, color, 1.26, near);
     }
     if (spike) {
-      const n = near ? 13 : 6;
+      const n = near || !tuft ? 13 : 6;
       for (let j = 0; j < n; j += 1) {
-        const t = j / n;
-        const a1 = j * golden + a;
-        const p = path(.828 + .175 * t);
         const flower = tuft ? 0xc6a663 : choose(rng, [0x735989, 0x9a77ae, 0xb295c1]);
+        if (!near && !tuft && (j === 0 || j % 2)) continue;
+        const t = tuft ? j / n : (Math.floor(j / 3) * 3 + .61 * sin(8.31 * j + a)) / n;
+        const a1 = tuft ? j * golden + a : j * tau / 3 + a + Math.floor(j / 3) * golden;
+        const p = path(.828 + .175 * t);
         spikelet(work, p, a1, t, flower, tuft, near);
       }
     }

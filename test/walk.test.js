@@ -2,6 +2,7 @@ import { flightFloor, landscapeHeight } from '../src/flight.js';
 import { highlands } from '../src/hinterland.js';
 import footpaths from '../src/footpaths.js';
 import strolling from '../src/strolling.js';
+import streetView from '../src/streetView.js';
 import cartClearance from '../src/cartClearance.js';
 import pedestrianMap from '../src/pedestrianMap.js';
 import assert from 'node:assert/strict';
@@ -231,7 +232,7 @@ test('從金像觀景點沿中央走道能走到前台座，不能穿過馬蹄�
 test('王島、浴場和四個住宅區的行人全程避開實際建物及水道', () => {
   const base = footpaths();
   const people = footpaths(walk);
-  const newer = people.slice(base.length);
+  const newer = people.filter((p) => !p.towpath).slice(base.filter((p) => !p.towpath).length);
   const island = people.filter((p) => p.island);
   assert.ok(newer.some((p) => p.talk));
   assert.ok(newer.some((p) => p.look));
@@ -328,6 +329,57 @@ test('城門、廊柱、賽場、浴場、巷道與碼頭的自主行人會轉�
   }
   assert.ok(changed > 30);
   assert.ok(pairs > 1);
+});
+
+test('從運河中央看，兩岸人流隨人口與時段變化，最低畫質保留同一批行人', () => {
+  const { eye, aim, fov } = places.find((place) => place.english === 'Canal Banks');
+  const camera = new THREE.PerspectiveCamera(fov, 1.8, .15, 18000);
+  camera.position.fromArray(eye);
+  camera.lookAt(...aim);
+  const people = footpaths().filter((p) => p.towpath);
+  const view = streetView(people, 158);
+  function visible(percent, population, hour) {
+    camera.userData.quality = { percent };
+    view.update(camera, 0, { population, hour });
+    assert.ok(view.near.length <= (percent === 0 ? 54 : 158));
+    return new Set([...view.near, ...view.distant]);
+  }
+  const day = visible(100, 1, 10);
+  const minimum = visible(0, 1, 10);
+  const half = visible(0, .5, 10);
+  assert.equal(day.size, minimum.size);
+  for (const p of day) assert.ok(minimum.has(p));
+  for (const side of [-1, 1]) {
+    const bank = [...day].filter(({ position }) => side * position.x > 0);
+    assert.ok(bank.some((p) => p.look) && bank.some((p) => p.companion));
+    const reduced = bank.filter((p) => half.has(p));
+    assert.ok(reduced.length > 10 && reduced.length < bank.length);
+  }
+  assert.equal(visible(100, 1, 0).size, 0);
+  assert.equal(visible(0, 0, 10).size, 0);
+});
+
+test('兩岸堤頂行人能沿水道雙向步行，途中留在石道上層', () => {
+  const eye = new THREE.Vector3(0, 25, 2151);
+  const locals = footpaths(walk, 371).filter((p) => p.towpath && Math.abs(p.position.z - eye.z) < 100);
+  const map = pedestrianMap(walk);
+  const move = strolling(locals, map);
+  const start = locals.map((p) => {
+    p.distance = eye.distanceToSquared(p.position);
+    p.coverage = 1;
+    return p.position.z;
+  });
+  for (let step = 1; step <= 192; step += 1) {
+    move(locals, 1 / 16, eye, step / 16, { hour: 10 });
+    for (const { position: { x, y, z }, yaw } of locals) {
+      assert.ok(Number.isFinite(yaw) && Math.abs(y - 12) < .02);
+      assert.ok(Math.abs(x) > 25.3 && Math.abs(x) < 27.8 && map.height(x, z, y, .32));
+    }
+  }
+  for (const side of [-1, 1]) {
+    const delta = locals.map(({ position: { x, z } }, i) => (side * x > 0 ? z - start[i] : 0));
+    assert.ok(Math.min(...delta) < -4 && Math.max(...delta) > 4);
+  }
 });
 
 test('橋上行人在貨車經過時與馬頭和車輪保持間隔', () => {

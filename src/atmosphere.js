@@ -18,6 +18,18 @@ export function cloudAtlas() {
     }
     buffer[i] = THREE.MathUtils.clamp(.5 + light, 0, 1) * 255;
   }
+  // Match opposite edges before filtering both sky and ground projections.
+  function blend(a, b, gain) {
+    const offset = Math.round((buffer[a] - buffer[b]) * gain);
+    buffer[a] -= offset;
+    buffer[b] += offset;
+  }
+  for (let i = 0; i < 24; i += 1) {
+    const gain = .5 * (1 - THREE.MathUtils.smoothstep(i, 0, 24));
+    const other = n - 1 - i;
+    for (let j = 0; j < n; j += 1) blend(j * n + i, j * n + other, gain);
+    for (let j = 0; j < n; j += 1) blend(i * n + j, other * n + j, gain);
+  }
   const texture = new THREE.DataTexture(buffer, n, n, THREE.RedFormat);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
@@ -37,6 +49,7 @@ uniform mat4 inverseProjection;
 uniform float retention;
 uniform float shutter;
 uniform float nightLight;
+uniform vec3 solarRay;
 `;
 
 export const grade = `
@@ -65,15 +78,32 @@ export const grade = `
     movingWater = max(1.-smoothstep(.35,.72,abs(ground.y)),
       (1.-smoothstep(.04,.102,basin))*smoothstep(.022,.08,rgb.b-rgb.r));
     if (high > 0.) {
-      vec2 uv = ground.xz - ground.y*vec2(1.2,.42);
-      float light = texture2D(atmosphere,uv/7890.+.5).r;
-      float cover = smoothstep(.465,.84,light) * smoothstep(290.,730.,length(uv));
-      float haze = smoothstep(1800.,6700.,length(vp.xyz/vp.w));
-      float cloudShade = cover*high*(1.-haze*.96);
-      rgb *= mix(vec3(1.045,1.039,1.032),vec3(.727,.797,.89),cloudShade);
-      rgb += vec3(.016,.030,.047)*cloudShade;
-      rgb += (.045-light*.086)*high*(.45+.55*luma);
-      rgb = mix(rgb,vec3(.55,.665,.735),haze*.21*high*(1.-nightLight));
+      // A higher camera looks through less dense air when looking down.
+      // Across the plain the long horizontal path instead softens each ridge.
+      vec3 ray = ground - eyeToWorld[3].xyz;
+      float run = length(ray.xz);
+      float valley = exp(-max(ground.y-80.,0.)*.0021);
+      float forward = max(0.,dot(normalize(ray),solarRay));
+      float warmth = (1.-smoothstep(-.03,.41,solarRay.y))*daylight;
+      float air = smoothstep(880.,8180.,run);
+      float depthFog = high*air*(.053+.117*valley+.093*forward*forward);
+      vec3 mist = mix(vec3(.587,.697,.796),vec3(.916,.636,.459),warmth*(.27+.73*forward));
+      mist = mix(mist,vec3(.11,.167,.249),nightLight);
+      // Project a low, broken deck along the solar vector. Broader, softer
+      // penumbrae near sunset keep minute-long sunsets free from strobing.
+      vec2 slope = solarRay.xz/max(.4,solarRay.y);
+      vec2 uv = (ground.xz + (806.-ground.y)*slope)/9240.;
+      vec2 coarse = mat2(.759,.651,-.651,.759)*uv;
+      float billow = texture2D(atmosphere,coarse*.44+.39,1.).r;
+      float cloud = texture2D(atmosphere,uv*.87+.35+billow*.038,1.25+warmth).r;
+      float cover = smoothstep(.47,.81,billow*.52+cloud*.48);
+      float direct = smoothstep(-.01,.24,solarRay.y);
+      float shadeMix = high*direct*(1.-air*.81);
+      float cloudShade = cover*shadeMix;
+      rgb *= 1.+vec3(.044,.036,.031)*shadeMix - vec3(.327,.26,.184)*cloudShade;
+      rgb += vec3(.013,.028,.043)*cloudShade;
+      rgb = mix(rgb,mist,depthFog);
+      rgb += vec3(.045,.022,.009)*high*warmth*pow(forward,4.)*smoothstep(200.,3250.,run);
     }
   }
   vec2 fromCenter = vUv - .5;

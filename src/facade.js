@@ -1,3 +1,4 @@
+import { sillWash } from './ashlar.js';
 import * as THREE from 'three';
 
 // 屋身沿用門窗繪圖的座標。石材、木紋與表面蝕痕以公尺取樣，避免隨窗格拉長。
@@ -69,14 +70,20 @@ const wallFragment = `
     float wash = textureGrad(lime, wallP * streak + vWall.zw, wallDX * streak, wallDY * streak).r;
     float runoff = (1. - smoothstep(.02, .23, abs(inset.x) + (wash - .28) * .29))
       * (1. - smoothstep(.0, 1.5, abs(q.y))) * (1. - step(.0, q.y));
+    float wet = smoothstep(.145,.372,.74*wash+.26*limeGrain);
+    float drip = (1.-door)*sillStreak(q,extent.x+6.*brush.x,wet,limeGrain);
     float damage = .43 * (1. - smoothstep(.0, .32, corner)) + .38 * damp
-      + .32 * runoff + (.3 - limeGrain) * 2.15 + (.27 - wash) * 1.37;
+      + .32 * runoff + .23 * drip + (.3 - limeGrain) * 2.15 + (.27 - wash) * 1.37;
     float spall = smoothstep(.64, .76, damage);
     float footing = 1. - smoothstep(-wallAA, wallAA,
       wallP.y - wallSize.y * .13 + (wash - .27) * .07);
     float stone = max(footing, spall) * (1. - frame);
     vec3 finish = diffuseColor.rgb * clamp(.76 + .9 * wash, .68, 1.2);
+    float flake = 1.-smoothstep(.002,.076,abs(.68-damage));
+    float age = .47+.42*vWall.z;
     finish *= 1. - .25 * runoff - .22 * spall * (1. - spall);
+    finish *= 1.-age*drip*vec3(.39,.48,.53);
+    finish += vec3(.086,.078,.062)*flake*age;
     vec3 finishN = wallN;
     finishN.xy += (textureGrad(normalMap, wallP * 1.62 + vWall.wz,
       wallDX * 1.62, wallDY * 1.62).xy - .5) * .66;
@@ -128,7 +135,7 @@ const wallFragment = `
     finishN.y += .52 * chamfer * (1. - smoothstep(.0, .028, abs(sill))) * sign(q.y + 2. * brush.y) * (1. - door);
     wallN = mix(wallN, finishN, wallDetail);
     diffuseColor.rgb = mix(diffuseColor.rgb, finish, wallDetail);
-    wallRough = mix(wallRough, mix(.92 - wash * .16, .69 - fibre * .082, frame), wallDetail);
+    wallRough = mix(wallRough, mix(.92 - wash * .16 - .18*drip, .69 - fibre * .082, frame), wallDetail);
   }
 `;
 
@@ -152,7 +159,7 @@ export default function makeFacade(map, openings, stories, bays, { plaster, ashl
     shader.vertexShader = varyings + shader.vertexShader.replace(
       '#include <project_vertex>', `${wallVertex}\n#include <project_vertex>`,
     );
-    shader.fragmentShader = varyings + uniforms + shader.fragmentShader
+    shader.fragmentShader = sillWash + varyings + uniforms + shader.fragmentShader
       .replace('#include <map_fragment>', wallFragment)
       .replace('#include <normal_fragment_maps>', `
         normal = normalize(tbn * wallN);

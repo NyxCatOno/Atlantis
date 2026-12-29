@@ -41,7 +41,7 @@ export default function populationControl(camera, onOpen, onChange, applyQuality
     detail.value = n;
     percentage.value = `${n}%`;
     detail.setAttribute('aria-valuetext', n ? `${n}%` : '0% · Minimum');
-    button.title = `Population · ${slider.value}% / Texture quality · ${n}%`;
+    button.title = `Settings · Population ${slider.value}% / Texture quality · ${n}%`;
     levels.forEach((level) => {
       level.setAttribute('aria-pressed', String(level.dataset.quality === detail.value));
     });
@@ -62,7 +62,7 @@ export default function populationControl(camera, onOpen, onChange, applyQuality
     slider.value = percent;
     const label = percent ? `${percent}%` : '0% · No people';
     slider.setAttribute('aria-valuetext', label);
-    button.title = `Population · ${label} / Texture quality · ${detail.value}%`;
+    button.title = `Settings · Population ${label} / Texture quality · ${detail.value}%`;
     output.value = `${percent}%`;
     presets.forEach((preset) => {
       preset.setAttribute('aria-pressed', String(preset.dataset.density === slider.value));

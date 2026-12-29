@@ -1,3 +1,4 @@
+import { towpathLife } from './towpathLife.js';
 import islandLife from './islandLife.js';
 import wharfLife from './wharfLife.js';
 import districtLife from './districtLife.js';
@@ -27,7 +28,7 @@ function path(x, y, z, end, radius, east, speed) {
   return { sample, half, speed };
 }
 
-export default function footpaths(walk) {
+export default function footpaths(walk, seed = 8296) {
   const random = sequence(34928);
   const actors = [];
   let kind = 'street';
@@ -211,6 +212,7 @@ export default function footpaths(walk) {
   kind = 'fleet';
   wharfLife(tools);
   if (walk) districtLife(tools, walk);
+  towpathLife(tools, seed);
   // 合用抵達編號的家人、朋友在看得到彼此時一同移動。
   for (let i = 1; i < actors.length; i += 1) {
     const p = actors[i];

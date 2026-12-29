@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
 import { seeded } from './builder.js';
 import { sandLevel, seabedTile } from './navigation.js';
+import { runners, shootsPerTile } from './seagrass.js';
 import quayStone from './quayStone.js';
 import { sceneTexture } from './sceneTextures.js';
 import { sediment, shingle, waterworn } from './seabedFinish.js';
@@ -228,7 +229,7 @@ export default function seabed(root, time) {
   const blocks = new THREE.InstancedMesh(shingle(3, noise), looseStone, 700);
   // 兩組葉片共用同一種子。近處的葉尖圓滑彎曲，遠處只保留輪廓。
   // 遠處只保留四段葉曲線，抵銷石邊新增的草叢。近葉保留十七段。
-  const plants = meadow(4, seagrass, 49 * 11);
+  const plants = meadow(4, seagrass, 49 * 11 + 25 * shootsPerTile);
   const shoots = meadow(17, seagrass, 9 * 11);
   const pebbles = new THREE.InstancedMesh(shingle(1, noise), looseStone, 9 * 176);
   const cluster = Array.from({ length: 11 }, () => ({ x: 0, size: 0, z: 0 }));
@@ -239,10 +240,10 @@ export default function seabed(root, time) {
   const foundations = quayStone(root, maps, time);
   let stamp = '';
   let atSurface;
-  return ({ x, z }, compact = false) => {
+  return ({ x, z }, compact = false, diving = false) => {
     const u = Math.round(x / 16);
     const v = Math.round(z / 16);
-    const key = u + '/' + v + '/' + compact;
+    const key = u + '/' + v + '/' + compact + '/' + diving;
     const above = Boolean(root.userData.throughSurface);
     if (stamp !== key || above !== atSurface) {
       foundations(16 * u, 16 * v, compact);
@@ -289,9 +290,13 @@ export default function seabed(root, time) {
           });
           if (fringe.length === 2) break;
         }
+        // Reuse the existing low-detail blade batch for trailing colonies.
+        if (diving && Math.abs(i - u) <= 2 && Math.abs(j - v) <= 2) {
+          fringe.push(...runners(i, j, bed));
+        }
         for (const p of bed.concat(fringe)) {
           if (compact && (p.x - 16 * u) ** 2 + (p.z - 16 * v) ** 2 > 54 ** 2) continue;
-          const batch = p.grass ? meadowBatch : blocks;
+          const batch = p.grass ? (p.hue == null ? meadowBatch : plants) : blocks;
           if (batch.count >= batch.instanceMatrix.count) continue;
           const floor = bedHeight(p.x, p.z);
           const y = p.grass ? floor : Math.min(p.y, floor - p.w * .18);
@@ -307,7 +312,13 @@ export default function seabed(root, time) {
           } else {
             deposits.imprint(p.x, p.z, p.w * 1.73, p.d * 1.73, p.yaw, 232);
           }
-          batch.setColorAt(batch.count, tone.setScalar(p.grass ? .47 + .86 * p.shade : p.shade));
+          tone.setScalar(p.shade);
+          if (p.grass) {
+            const gold = p.hue ?? (.5 + .5 * Math.sin(p.x * .67 + p.z * .41));
+            const value = .41 + .84 * p.shade;
+            tone.setRGB(value * (.62 + 1.17 * gold), value * (1.2 - .28 * gold), value * (1.43 - .9 * gold));
+          }
+          batch.setColorAt(batch.count, tone);
           batch.setMatrixAt(batch.count, obj.matrix);
           batch.count += 1;
         }

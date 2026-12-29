@@ -27,7 +27,10 @@
       <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6M3 15v6h6m6 0h6v-6m0-6V3h-6"/></symbol>
       <symbol id="reduce" viewBox="0 0 24 24"><path d="M9 3v6H3m18 0h-6V3M3 15h6v6m6 0v-6h6"/></symbol>
       <symbol id="eye" viewBox="0 0 24 24"><path d="m3 3 18 18M10 5.5A12 12 0 0 1 22 12a17 17 0 0 1-3.5 4.2M6.5 7a16 16 0 0 0-4.5 5c3.5 6 9 8 15 5M10 10a3 3 0 0 0 4 4"/></symbol>
-      <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="7.6" r="3.6"/><path d="M2 20v-1.5c0-3 3-5 7-5s7 2 7 5V20M15 4.4a3.55 3.55 0 0 1 0 6.5m2 3c3 .5 5 2.3 5 4.9V20"/></symbol>
+      <symbol id="settings" viewBox="0 0 24 24">
+        <path d="M10.5 2h3l.64 2.35 1.72.72 2.13-1.21 2.15 2.15-1.21 2.13.72 1.72L22 10.5v3l-2.35.64-.72 1.72 1.21 2.13-2.15 2.15-2.13-1.21-1.72.72L13.5 22h-3l-.64-2.35-1.72-.72-2.13 1.21-2.15-2.15 1.21-2.13-.72-1.72L2 13.5v-3l2.35-.64.72-1.72-1.21-2.13 2.15-2.15 2.13 1.21 1.72-.72Z"/>
+        <circle cx="12" cy="12" r="3.45"/>
+      </symbol>
       <symbol id="mouse" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="6.5"/><path d="M12 6v4"/></symbol>
       <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.5"/></symbol>
     </svg>
@@ -35,12 +38,16 @@
     <canvas id="still" aria-hidden="true"></canvas>
     <main id="hud" hidden>
       <header>
-        <div class="brand"><img src="./trident.svg" alt=""><div><span lang="grc">Ἀτλαντὶς</span><small>Atlantis</small></div></div>
+        <div class="brand">
+          <img src="./trident.svg" alt="">
+          <div><span lang="grc">Ἀτλαντὶς</span><small>Atlantis</small></div>
+          <a class="repository" href="https://github.com/NyxCatOno/Atlantis" target="_blank" rel="noopener noreferrer" aria-label="Atlantis on GitHub (opens in a new tab)">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
         <nav aria-label="Camera controls">
           <button id="mode" title="Switch between walking and flight (F)"><svg><use href="#wing"/></svg><span>Fly</span></button>
           <button id="clock" title="Pause time of day (P)" aria-label="Pause time of day"><span id="hour">09:00</span><svg><use href="#pause"/></svg></button>
           <button id="light" title="Next time of day (L)" aria-label="Next time of day"><svg><use href="#sun"/></svg></button>
-          <button id="population" title="Population and texture quality" aria-label="Population and texture quality" aria-controls="population-panel" aria-expanded="false"><svg><use href="#people"/></svg></button>
+          <button id="population" title="Settings" aria-label="Settings, population and texture quality" aria-controls="population-panel" aria-expanded="false"><svg aria-hidden="true"><use href="#settings"/></svg></button>
           <div id="population-panel" role="group" aria-label="Population and texture quality" hidden>
             <div>
               <label for="density"><span lang="grc">Πλῆθος</span><small>Population density</small></label>
@@ -140,8 +147,11 @@
         <p>Next time of day<span>Sun / Moon</span></p><p>Pause / Resume time<span>Clock</span></p>
         <p>Show controls<span>Tap anywhere</span></p>
       </section>
-      <small>One day lasts two minutes. Tap the clock to hold the light while the city keeps moving. Fly over a canal and descend to dive. Choose Walk to return to shore. Choose Canal Voyage to sail to sea. Look around on board, or move to leave the ship. Adjust textures and population with the people button.</small>
-      <a href="./hundred/">Browse all 100 statues ↗</a>
+      <small>One day lasts two minutes. Tap the clock to hold the light while the city keeps moving. Fly over a canal and descend to dive. Choose Walk to return to shore. Choose Canal Voyage to sail to sea. Look around on board, or move to leave the ship. Open Settings to adjust texture quality and population.</small>
+      <div class="guide-links">
+        <a href="./hundred/">Browse all 100 statues ↗</a>
+        <a class="repository" href="https://github.com/NyxCatOno/Atlantis" target="_blank" rel="noopener noreferrer" aria-label="Atlantis on GitHub (opens in a new tab)">GitHub <span aria-hidden="true">↗</span></a>
+      </div>
     </dialog>
     <div id="status" role="status">
       <img src="./trident.svg" alt="">

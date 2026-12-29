@@ -213,6 +213,7 @@ export const places = [
   { name: 'Ὑπὸ τὴν πύλην', english: 'Under the Gate', eye: [10.8, -4.1, 1348], aim: [15.4, -4, 1357], fov: 64, restart: true },
   { name: 'Παράπλους', english: 'Passing Sails', eye: [17, 4, 6280], aim: [1, 4.5, 6339], fov: 48, restart: true },
   { name: 'Πέλαγος', english: 'Open Sea', eye: [117, 178, 6210], aim: [0, 4, 6588], fov: 49, restart: true },
+  { name: 'Ὄχθαι', english: 'Canal Banks', eye: [0, 25, 2093], aim: [0, 7.3, 2151], fov: 36, restart: true },
 ];
 
 // 運河旁的牽道延伸到海門。只開放已鋪石且和城內相連的兩岸，不跨入外城遠景房屋。

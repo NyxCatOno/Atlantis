@@ -32,6 +32,18 @@ async function sweep(width, height, hour, density, indices) {
   assert.deepEqual(errors, []);
   assert.equal(await page.locator('#menu button').count(), places.length);
   assert.equal(await page.locator('#density-value').textContent(), density + '%');
+  if (mobile) await page.tap('#guide');
+  const sourceLink = page.getByRole('link', { name: /Atlantis on GitHub/ });
+  assert.equal(await sourceLink.count(), 1);
+  assert.equal(await sourceLink.getAttribute('href'), 'https://github.com/NyxCatOno/Atlantis');
+  assert.equal(await sourceLink.getAttribute('target'), '_blank');
+  assert.match(await sourceLink.getAttribute('rel'), /\bnoopener\b/);
+  // Check hit testing without leaving the local preview.
+  await sourceLink.click({ trial: true, timeout: 4000 });
+  if (process.env.SHOTS) {
+    await page.screenshot({ path: process.env.SHOTS + '/github-' + width + '.jpg', quality: 94 });
+  }
+  if (mobile) await page.tap('#close');
   const checks = await page.evaluate(async (views) => {
     const source = document.getElementById('world');
     const list = document.getElementById('menu').children;

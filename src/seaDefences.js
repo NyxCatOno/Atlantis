@@ -1,3 +1,4 @@
+import { ashlarCourses } from './ashlar.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ceramicMap } from './ceramic.js';
@@ -56,11 +57,10 @@ function finish(mats) {
         vNormalMapUv = vMapUv;
       #endif
     `);
-    shader.fragmentShader = vary + 'uniform sampler2D lime, fired, beams, trim;\n' + shader.fragmentShader
+    shader.fragmentShader = ashlarCourses + vary + 'uniform sampler2D lime, fired, beams, trim;\n' + shader.fragmentShader
       .replace('#include <map_fragment>', `
-        float alternate = 0.;
         vec2 mortar = vMapUv;
-        vec2 shifted = vMapUv;
+        vec2 bedDX = dFdx(mortar), bedDY = dFdy(mortar);
         vec2 eroded = vec2(0.);
         float oxidation = 0.;
         if (vCourse.y>4.5) {
@@ -98,12 +98,10 @@ function finish(mats) {
           diffuseColor.rgb *= clamp(.31+4.7*wood,.23,1.66)*(1.-.71*smoothstep(.45,.498,joint));
           eroded.x = .21*(wood.g-.15);
         } else {
-          // 同層石塊沿水平方向拉伸長度，保留連續灰縫。法線和顏色使用相同位移。
           vec3 stain = texture2D(lime,vRampart*vec2(.086,.042)).rgb;
-          mortar.x += .059*sin(.62*vRampart.x+.054*vRampart.y)+.138*sin(.167*vRampart.x);
-          shifted = mortar + vec2(.371+.054*sin(.33*vRampart.y),0.);
-          alternate = smoothstep(.16,.31,stain.g+.083*sin(.46*vRampart.x+.45*vRampart.y));
-          vec3 blocks = mix(texture2D(map,mortar).rgb,texture2D(map,shifted).rgb,alternate);
+          vec3 laid = laidStone(mortar,abs(bedDX)+abs(bedDY));
+          mortar = laid.xy;
+          vec3 blocks = textureGrad(map,mortar,bedDX,bedDY).rgb*laid.z;
           float drip = texture2D(lime,vRampart*vec2(.547,.076)+stain.rg*.026).r;
           float y = vCourse.x;
           float exposed = .28+.82*drip+1.36*stain.g;
@@ -121,6 +119,21 @@ function finish(mats) {
             float trace = 1.-smoothstep(.035,.35+.038*run,abs(dx-(gate ? .87 : .65))+.27*(drip-.25));
             float damp = smoothstep(-.23,.3,sill-y)*(1.-smoothstep(.1,3.8+5.*stain.g,run));
             exposed *= 1.-damp*(.14+.37*trace)*(1.-smoothstep(.51,1.46,dx));
+          }
+          // A salt bloom and a wicking front above the landing. The wall
+          // stays darker where rain reaches the water in narrow rivulets.
+          float detail = 1.-smoothstep(24.,82.,length(vViewPosition));
+          if (detail>0.) {
+            vec2 track = vRampart*vec2(.69,.051)+vec2(.54,.16);
+            float wash = texture2D(lime,track).g;
+            float pits = texture2D(trim,vRampart*vec2(.26,.41)).r;
+            float seepage = smoothstep(.21,.51,.54*wash+.49*drip+.13*pits);
+            float front = y-2.57-.94*stain.r-.94*drip-.34*pits+.43*wash;
+            float damp = 1.-smoothstep(-.42,.42,front);
+            float deposit = 1.-smoothstep(.015,.16,abs(front));
+            float stainDepth = .42*damp+seepage*(.25+.55*damp);
+            blocks *= 1.-detail*stainDepth*vec3(.63,.57,.48);
+            blocks += detail*deposit*smoothstep(.12,.38,pits)*vec3(.093,.08,.062);
           }
           float shadow = max(exp(-abs(29.8-y)*.84),exp(-abs(37.31-y)*1.49));
           shadow = max(shadow,exp(-abs(33.49-y)*1.65));
@@ -145,7 +158,7 @@ function finish(mats) {
       `).replace('#include <normal_fragment_maps>', `
         #ifdef USE_NORMALMAP_TANGENTSPACE
           if (vCourse.y<.5) {
-            vec3 n = mix(texture2D(normalMap,mortar).xyz,texture2D(normalMap,shifted).xyz,alternate);
+            vec3 n = textureGrad(normalMap,mortar,bedDX,bedDY).xyz;
             normal = normalize(tbn*((n*2.-1.)*vec3(normalScale,1.)+vec3(eroded,0.)));
           } else if (vCourse.y>3.5 && vCourse.y<4.5) {
             vec2 relief = texture2D(fired,vMapUv).ba*2.-1.;

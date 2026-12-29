@@ -55,12 +55,12 @@ float focusedLight(vec3 p) {
   vec3 beam = refractedSun();
   float depth = max(0.,-p.y);
   vec2 at = p.xz + depth*beam.xz/beam.y;
-  float blur = clamp(.58 + .22*abs(depth-3.1),.62,3.8);
+  float blur = clamp(.62 + .123*abs(depth-3.1),.62,3.8);
   vec2 uv = at/16.+.5;
   float energy = textureLod(lightSheet,uv,blur).r;
   float extra = textureLod(lightSheet,uv,blur+1.).r;
   float focused = mix(energy,extra,.26)*6.897;
-  float sharp = smoothstep(.04,1.88,depth)*(1.-.86*smoothstep(4.,16.,depth));
+  float sharp = smoothstep(.04,1.88,depth)*(1.-.75*smoothstep(5.,21.,depth));
   return mix(1.,clamp(focused,.26,4.8),lightPower*sharp*.68);
 }
 `;

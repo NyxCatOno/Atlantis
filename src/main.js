@@ -88,7 +88,7 @@ async function boot() {
   progress(78, 'Preparing people and vessels');
   await new Promise(requestAnimationFrame);
   const walk = createWalk(b.batches);
-  const actors = footpaths(walk);
+  const actors = footpaths(walk, Math.floor(Math.random() * 1e9));
   const pedestrians = await citizens(scene, actors, walk);
   view.motion.push(pedestrians, audience(scene, pedestrians.crowd), fleet(scene, view.sea),
     carriages(scene), shoals(view.underwater));

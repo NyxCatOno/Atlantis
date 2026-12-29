@@ -31,22 +31,25 @@ void main() {
   vec3 q = eye + D*path;
   float noon = smoothstep(.04,.49,sun.y);
   float scatter = .52 + .48*noon;
-  vec3 water = mix(vec3(.002,.035,.065),vec3(.011,.258,.408),smoothstep(-.93,.95,D.y));
+  vec3 water = mix(vec3(.0015,.027,.066),vec3(.015,.285,.482),smoothstep(-.74,1.08,D.y));
   float canal = smoothstep(1310.,1410.,eye.z)*(1.-smoothstep(6325.,6405.,eye.z))
     *(1.-smoothstep(22.,36.,abs(eye.x)));
   // 懸浮砂使內河的透射距離略短、色澤偏綠，海口逐漸回到外海的藍色。
   water *= mix(vec3(1.),vec3(1.27,1.066,.872),canal);
-  water *= scatter * exp(-depth*.059);
+  // The sunward cone stays brighter than the water behind the observer.
+  water *= scatter * exp(-depth*.067);
   vec2 normal = swell(q.xz) + .67*swell(q.zx*2.35);
   vec3 skyRay = refractedSun();
   float facing = max(0.,dot(D,skyRay));
+  water *= .88 + .39 * facing * facing;
+  water += vec3(.002,.039,.058)*pow(facing,6.)*scatter;
   // 散射只積分到 68 公尺。超出這個距離的天空和山稜不應穿過海水。
-  vec3 transmittance = exp(-path * (vec3(.17,.069,.059)+canal*vec3(.012,.005,.015)))
+  vec3 transmittance = exp(-path * (vec3(.133,.065,.055)+canal*vec3(.012,.005,.015)))
     * (1.-smoothstep(38.,68.,path));
   vec3 base = texture2D(tDiffuse,vUv).rgb;
   float below = max(0.,-q.y);
   ${integrate}
-  vec3 filterColor = mix(vec3(1.),vec3(.46,.82,.93),smoothstep(0.,8.,below));
+  vec3 filterColor = mix(vec3(1.),vec3(.54,.84,.96),smoothstep(0.,10.,below));
   vec3 sea = base * filterColor * caustics;
   if (D.y > .001 && dist > air+.057) {
     float lace = lightField(pool);
@@ -105,7 +108,8 @@ export default function immersion(scene, camera, sun, sea, ao, nightLight, mobil
         u.shadowReady.value = Number(Boolean(u.stoneDepth.value));
         u.sunSpace.value = lamp.shadow.matrix;
       }
-      bed(position, !pass.enabled && camera.userData.quality?.percent === 0);
+      const minimum = camera.userData.quality?.percent === 0;
+      bed(position, !pass.enabled && minimum, pass.enabled && !minimum);
       pass.uniforms.depths.value = ao.beautyRenderTarget.depthTexture;
     },
   };

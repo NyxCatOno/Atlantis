@@ -78,7 +78,8 @@ function foliageAtlas() {
           const ny = a.ny * w + b.ny * u + d.ny * v;
           image[q] = THREE.MathUtils.clamp(128 + nx * 105 + (leaf[r] - 128) * .36, 2, 253);
           image[q + 1] = THREE.MathUtils.clamp(128 + ny * 105 + (leaf[r + 1] - 128) * .36, 2, 253);
-          image[q + 2] = wood ? 12 : THREE.MathUtils.clamp(leaf[r + 2] * occ * a.light, 43, 255);
+          const lightAtLeaf = a.light * w + b.light * u + d.light * v;
+          image[q + 2] = wood ? 12 : THREE.MathUtils.clamp(leaf[r + 2] * occ * lightAtLeaf, 43, 255);
           image[q + 3] = 255;
         }
       }

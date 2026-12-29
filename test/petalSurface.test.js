@@ -38,7 +38,8 @@ test('花瓣、花藥、葉與芒使用固定的逐片色紋，各層級保留�
     }
   }
   assert.equal(tissues.size, 5);
-  assert.equal(species.size, 4);
+  // Lavender has its own throat and lip color, separate from the crocus.
+  assert.deepEqual([...species].sort(), [0, 1, 2, 3, 4]);
 });
 
 test('花瓣透射使用套入陰影後的日月光，無須額外貼圖或材質通道', () => {

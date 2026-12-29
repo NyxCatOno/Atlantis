@@ -7,10 +7,14 @@ export const wake = `
       vec2 delta = p-vessel.xy;
       if (dot(delta,delta) > 1370.) continue;
       vec4 hull = vesselForms[i];
+      // Its speed also carries the offshore fade. Leave no stationary white
+      // outline at the moment a vessel drops below the visibility threshold.
+      if (hull.z <= .001) continue;
       float along = -dot(delta,vessel.zw);
       float across = dot(delta,vec2(vessel.w,-vessel.z));
       if (along < -hull.y-.39 || abs(across) > hull.x+1.45+.36*(along+hull.y)) continue;
-      float visible = 1.-smoothstep(.75*wakeLimit,wakeLimit,length(eye-vec3(vessel.x,0.,vessel.y)));
+      float visible = (1.-smoothstep(.75*wakeLimit,wakeLimit,length(eye-vec3(vessel.x,0.,vessel.y))))
+        * smoothstep(.0,.71,hull.z);
       if (visible < .001) continue;
 
       // 由 shipyard 的木板剖面反求浪面和船身相接的高度、半寬與首尾位置。
@@ -69,6 +73,23 @@ export const wake = `
       rgb *= 1.+visible*.22*(crest-trough)*ripple;
       rgb += visible*ripple*crest*vec3(.029,.065,.064)*(.32+.68*shade);
 
+      // Transverse crests trail the stern. The phase is stationary relative
+      // to the ship while foam drifts across it with the surface current.
+      // Short wavelengths on slow launches fall below pixel size first.
+      float wavelength = .64049*hull.z*hull.z;
+      float resolved = 1.-smoothstep(.106,.37,pixel/max(.21,wavelength));
+      if (resolved > 0. && stern > 0.) {
+        float offsetY = .23*across*across/(1.2+stern);
+        float phase = 6.2831853*(stern+offsetY+.173*disorder)/max(.21,wavelength);
+        float ribbon = sin(phase);
+        float train = smoothstep(.0,.84,stern) * (1.-smoothstep(.8,5.6,age))
+          * (1.-smoothstep(.36*diverge,diverge,width)) * resolved;
+        float flash = train*(.12+.88*speed)*(.19+.81*coarse);
+        rgb *= 1.+visible*flash*(.31*ribbon+.08*cos(phase*2.));
+        rgb += visible*flash*pow(max(0.,ribbon),4.)*vec3(.058,.109,.103)*(.32+.68*shade);
+        breaker = max(breaker,flash*fringe*smoothstep(.45,.98,ribbon)*.52);
+      }
+
       // 舵槳沿斜桿入水。波峰越高，碰水點越靠近船身，槳葉間保留水色。
       if (d < 36. && along > .58*hull.y && along < 1.26*hull.y) {
         vec4 line = oarLines[2*i+(across>0.?1:0)];
@@ -86,7 +107,7 @@ export const wake = `
 
       // 船艉水流向內捲入又擴散，中央仍能看到較深的海水。
       float fringeWidth = .61+.211*age;
-      float join = .34*hull.x+.082*age+.58*disorder;
+      float join = .34*hull.x+.14*age+.58*disorder;
       float vortex = width-join+(.23+.07*age)*sin(1.58*along+5.2*eddyA+.96*across);
       float wash = smoothstep(.42,.95,along/reach)*(1.-smoothstep(.0,fringeWidth,abs(vortex)))
         * exp(-.278*age);
@@ -97,7 +118,11 @@ export const wake = `
       float fade = visible*(1.-smoothstep(10.,14.,age));
       rgb = mix(rgb,vec3(.108,.269,.255)*(.39+.61*shade),
         fade*(.26+.45*speed)*bubbles);
-      float foamMask = max(breaker,max(churn,lip*flank*.59));
+      // Broken shoulders at the bow merge with the divergent waves further aft.
+      float shoulder = 1.-smoothstep(.019,.39+.154*speed,abs(gap-.16*head+.11*disorder));
+      float bead = smoothstep(.37,.76,foam+.12*head+.052*speed);
+      float spray = shoulder * head * smoothstep(-.11,.42,run) * (.23+.77*bead) * (.54+.46*speed);
+      float foamMask = max(max(breaker,spray),max(churn,lip*flank*.76));
       float porous = .34+.66*smoothstep(.09,.61,pores);
       white = max(white,fade*(.68+.31*speed)*min(1.,foamMask)*porous);
     }

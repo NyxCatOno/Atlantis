@@ -29,7 +29,7 @@ Board again to draw a new schedule. Rewinding preserves the current voyage, so y
 
 ## Find a view
 
-Select the place name in the lower left and search by number or name. The 171 viewpoints have Ancient Greek names and English subtitles.
+Select the place name in the lower left and search by number or name. The 172 viewpoints have Ancient Greek names and English subtitles.
 
 | View | What to look for |
 | --- | --- |
@@ -43,8 +43,11 @@ Select the place name in the lower left and search by number or name. The 171 vi
 | 169 | The submerged gate foundations |
 | 170 | Passing sails at the sea gate |
 | 171 | Departures spreading out beyond the breakwaters |
+| 172 | Walkers on both canal banks and stevedores on the lower wharves |
 
-To open a scene directly, append `?view=171&hour=10&hold=1&population=100&quality=0` to the local URL. This holds the morning light while traffic continues to move. If your device requests reduced motion, start the voyage with the play button.
+![The two raised canal paths in the morning](art/canal/banks.jpg)
+
+To open Canal Banks directly, append `?view=172&hour=10&hold=1&population=100&quality=0` to the local URL. This holds the morning light while traffic continues to move. If your device requests reduced motion, start the voyage with the play button.
 
 ## Controls
 
@@ -68,7 +71,7 @@ On a touch screen, drag to look around, use the left stick to move and the arrow
 
 ## Performance
 
-The people icon opens two independent controls. The browser remembers your choices locally.
+Open **Settings** using the gear in the upper right. You can adjust the two sliders independently. The browser remembers your choices locally.
 
 - **Texture quality** starts at **Minimum**. Five levels adjust image resolution, shadow maps, water reflections, post-processing and frame rate. At 0%, most surface textures are limited to 128 pixels on the long edge. Original images still load so you can raise quality without reloading the page.
 - **Population density** ranges from 0% to 100%. At zero, pedestrians, spectators, horses, chariots and sailing traffic stop. The 36 moored boats, fish and statues remain. You can still follow the voyage as a camera path.
@@ -107,7 +110,7 @@ The checks exercise boarding, replay, quality changes and saved preferences, rea
 <details>
 <summary>Reproduce the canal gallery and lighting data</summary>
 
-With the development server running on port 5173, use the Playwright setup above to capture frames from the live scene. The recording script fixes the traffic seed for repeatable images.
+With the development server running on port 5173, use the Playwright setup above to capture frames from the live scene. The recording script fixes the seeds for ships and pedestrians along the canal for repeatable images.
 
 ```sh
 CANAL=1 SAMPLE=1 node scripts/recordTour.mjs http://127.0.0.1:5173/ "$workdir/frames"

@@ -44,16 +44,23 @@ const tissue = `
     tissueHeight = .000066 * pollen * detail;
     petalRoughness = .96;
   } else if (kind > 2.5) {
+    float crocusBlade = step(3.5,cultivar);
     float dry = smoothstep(.64,.96,t + .14 * sin(phase));
     float straw = sin(23. * s + .75 * sin(t * 8. + phase));
-    float crease = 1. - smoothstep(.02,.16,abs(s));
+    float crease = 1. - smoothstep(.02,.16 + .085 * crocusBlade,abs(s));
+    dry *= 1. - .82 * crocusBlade;
     diffuseColor.rgb *= mix(vec3(.94,1.,.89),vec3(1.54,.96,.61),dry);
     diffuseColor.rgb *= 1. + detail * (.13 * straw + .38 * crease);
-    tissueHeight = (.00029 * crease + .000065 * straw) * detail;
-    petalRoughness = .69 + .21 * dry;
+    // A pale channel runs down the inward fold of a crocus blade.
+    float stripe = crocusBlade * crease * detail * smoothstep(.06,.36,t);
+    diffuseColor.rgb += vec3(.12,.14,.089) * stripe;
+    tissueHeight = (.00029 * crease + .000065 * straw) * detail - .00045 * stripe;
+    petalRoughness = .69 + .21 * dry - .13 * crocusBlade;
     thin = .37 * (1. - .42 * crease * detail);
   } else if (kind > 1.5) {
-    float crocus = step(2.5,cultivar);
+    float lavender = step(3.5,cultivar);
+    float crocus = step(2.5,cultivar) - lavender;
+    float anemone = step(1.5,cultivar) - step(2.5,cultivar);
     float root = smoothstep(.035,.53,t);
     float edge = smoothstep(.74,.99,max(abs(s),t));
     float stain = 0.;
@@ -71,11 +78,16 @@ const tissue = `
       fold += .109 * sin(16. * u + phase) + .067 * sin(37. * drift) + .056 * fibre * fine;
       tissueHeight = (.00119 * fold + .00009 * stain) * detail;
     }
+    // The dark basal blotch follows the veins and has an uneven border.
+    float eye = anemone * (1. - smoothstep(.198,.37,t + .059*s*s - .085*stain + .038*sin(phase)));
     vec3 throat = mix(vec3(.59,.27,.148),vec3(.98,.47,.076),crocus);
+    throat = mix(throat,vec3(.45,.44,.72),lavender);
     diffuseColor.rgb *= mix(throat, vec3(.94,.92,.98),root);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.036,.009,.028), .94 * eye);
+    diffuseColor.rgb *= 1. + vec3(.042,.11,.16) * sin(phase) * root;
     diffuseColor.rgb *= 1. + fold * detail + .12 * edge;
     diffuseColor.rgb *= 1. - stain * mix(vec3(.17,.25,.26),vec3(.46,.6,.19),crocus);
-    thin = (.29 + .27 * root + .16 * edge) * (1. - .52 * stain);
+    thin = (.29 + .27 * root + .16 * edge) * (1. - .52 * stain) * (1. - .75 * eye);
     scatterTint = mix(vec3(1.07,.91,.73),vec3(1.05,.83,1.),crocus);
     float pigment = smoothstep(.3,.8,stainMask + (cell-.5)*.27);
     float whiteSpot = max(0.,pigment-.6)*edge*(1.-crocus);

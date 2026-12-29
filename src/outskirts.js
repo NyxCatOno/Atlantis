@@ -1,3 +1,4 @@
+import { sillWash } from './ashlar.js';
 import * as THREE from 'three';
 import { tileShader } from './ceramic.js';
 import { interior } from './windowInterior.js';
@@ -86,7 +87,7 @@ export function streetside(mats) {
       vBlock.w = step(0.,instanceColor.r)*(1.+step(.99,normal.z));
       vColor.rgb = abs(vColor.rgb);
     `);
-    shader.fragmentShader = vary + 'uniform sampler2D chipped, limeNormal, chisel, shutters;\n'
+    shader.fragmentShader = sillWash + vary + 'uniform sampler2D chipped, limeNormal, chisel, shutters;\n'
       + interior + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       vec2 surfaceSlope = vec2(0.);
@@ -193,19 +194,39 @@ export function streetside(mats) {
           float erosion = smoothstep(.047,.142,.245-lime+.043*corner+.071*damp);
           float wet = smoothstep(.27,.47,leaks*.47+streaks*.62+trails*.26);
           float rim = (1.-smoothstep(.022,.12,abs(hole.x-radius)))*occupied;
-          float drip = rim * smoothstep(.13,.45,lip)*(1.-step(.5,uv.y));
+          vec2 bayScale = vec2(dims.x,.84*dims.y-sunk)/cells;
+          vec2 under = (uv-vec2(.5,.482-top))*bayScale;
+          float run = sillStreak(under, (radius+.027)*bayScale.x, wet, trails);
+          float drip = (1.-door)*occupied*run;
+          float wideRun = rim*smoothstep(.13,.45,lip)*(1.-step(.5,uv.y));
           float age = max(.26, .89-.87*family);
           stone *= mix(vec3(1.),vec3(.41,.33,.28),age*wet*(.64*damp+.48*drip+.37*corner));
-          stone *= 1.-(.36*drip+.17*damp)*wet;
-          stone = mix(stone,stone*exposed*vec3(1.34,1.24,1.06),
-            close*max(base,erosion*(.42*age+.51*damp+.16*corner)));
+          stone *= 1.-(.36*wideRun+.17*damp)*wet;
+          float fineWall = 1.-smoothstep(29.,76.,length(vViewPosition));
+          // Lifted lime reveals individual stones. Vary the drips by bay and
+          // taper them to zero before reaching the next opening below.
+          float rain = drip*(.23+.54*age)*(.56+.44*bay);
+          float waterMark = above-.67-.94*leaks-.76*mortar+.46*trails;
+          float rising = 1.-smoothstep(-.46,.39,waterMark);
+          float salt = 1.-smoothstep(.021,.182,abs(waterMark));
+          float trace = (1.-smoothstep(.01,.33,corner))*.52+.48;
+          float scratch = .58*grain+.31*leaks+.11*trails;
+          float injury = (.264-scratch)*4.+.34*corner+.24*damp+.32*rain+.36*salt;
+          float chippedArea = smoothstep(.43,.61,injury)*(.27+.73*age);
+          float flake = 1.-smoothstep(.004,.095,abs(injury-.51));
+          float wear = max(erosion*(.42*age+.51*damp+.16*corner),fineWall*chippedArea);
+          stone = mix(stone,stone*exposed*vec3(1.34,1.24,1.06),close*max(base,wear));
+          stone *= 1.-fineWall*(vec3(.82,.94,1.)*rain+vec3(.23,.21,.17)*rising);
+          stone += fineWall*(salt*trace+.43*flake)*vec3(.088,.078,.062)*(.6+.9*age);
+
           stone *= .76+.24*smoothstep(.03,.84,above);
           // 門楣的窄陰影和受水洗的灰泥邊，落在窗洞外。
           float apron = smoothstep(.032,.152, .5-top-uv.y);
           float deposit = smoothstep(.16,.4,leaks*.47 + mortar*.39 + trails*.31);
           stone *= 1.-close*occupied*span*apron*(1.-door)*(.073+.127*deposit);
           stone *= 1.-.16*close*occupied*span*(1.-smoothstep(.01,.145,abs(uv.y-.49-top)));
-          surfaceSlope = (texture2D(limeNormal,metric*.21+seed).rg*2.-1.) * (.88*close*(1.-aperture));
+          surfaceSlope = (texture2D(limeNormal,metric*.21+seed).rg*2.-1.)
+            * ((.88+.74*wear+.42*fineWall*flake)*close*(1.-aperture));
           float depth = smoothstep(-w,w,gap);
           vec3 boards = texture2D(shutters,(metric.yx-shift.yx)*.51+seed).rgb;
           vec3 timber = boards*vec3(.96,.58,.37)*(1.-.51*board)*(1.-.43*bar);

@@ -108,14 +108,18 @@ export function poseidon(b, statue) {
   const body = treasury(b.mats.gold, 'colossus');
   body.name = 'chryselephantine';
   body.vertexColors = true;
-  body.color.setHex(0xf2b356);
-  body.roughness = .321;
+  // Burnished gold leaf over the cast, with a less polished copper-rich skirt.
+  // The scan's baked vertex occlusion still roughens the recessed areas.
+  body.color.setHex(0xf4bc6a);
+  body.roughness = .264;
+  body.metalness = .937;
   const chased = body.clone();
   chased.vertexColors = false;
   chased.side = THREE.DoubleSide;
   chased.onBeforeCompile = body.onBeforeCompile;
-  chased.color.setHex(0xcb8840);
-  chased.roughness = .416;
+  chased.color.setHex(0xbb7d40);
+  chased.roughness = .432;
+  chased.metalness = .84;
   const enamel = b.mats.teal;
   altar(b);
   b.group(0, 55.59, -37, 0, () => {

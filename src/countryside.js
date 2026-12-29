@@ -58,11 +58,11 @@ export const airPerspective = `
       #ifdef USE_FOG
         float distanceToEye = length(cameraPosition-vHill);
         float plainsFog = 1.-exp(-fogDensity*fogDensity*vFogDepth*vFogDepth);
-        float horizon = 1.-exp(-pow(distanceToEye*.000096,1.92));
+        float horizon = 1.-exp(-pow(distanceToEye*.000082,1.92));
         float valley = exp(-max(.0,vHill.y-53.)*.0027);
-        float farHaze = clamp(horizon*(.84 + .22*valley)-.087*(1.-valley),0.,.91);
+        float farHaze = clamp(horizon*(.82 + .27*valley)-.095*(1.-valley),0.,.91);
         float blend = smoothstep(6360.,7790.,length(vHill.xz));
-        vec3 air = fogColor * mix(vec3(.797,.877,.957),vec3(1.016,1.014,1.),valley);
+        vec3 air = fogColor * mix(vec3(.694,.795,.926),vec3(1.016,1.014,1.),valley);
         gl_FragColor.rgb = mix(gl_FragColor.rgb,mix(fogColor,air,blend),
           mix(plainsFog,farHaze,blend));
       #endif

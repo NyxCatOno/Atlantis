@@ -56,7 +56,8 @@ export default function createView(canvas) {
   const skyLight = new THREE.HemisphereLight(0xd1e6ff, 0xffdab1, .79);
   scene.add(sun, sun.target, skyLight);
   const clock = dayClock();
-  const skyObjects = celestial(scene);
+  const clouds = cloudAtlas();
+  const skyObjects = celestial(scene, clouds);
   const sunDirection = clock.cycle.sun.clone();
   const nightLight = { value: 0 };
   const cover = skylight(renderer, scene, mobile);
@@ -91,7 +92,8 @@ export default function createView(canvas) {
       retention: { value: 0 },
       shutter: { value: 0 },
       nightLight: { value: 0 },
-      atmosphere: { value: cloudAtlas() },
+      atmosphere: { value: null },
+      solarRay: { value: null },
       viewDepth: { value: null },
       eyeToWorld: { value: null },
       inverseProjection: { value: null },
@@ -100,6 +102,10 @@ export default function createView(canvas) {
       'gl_FragColor = ApplyFXAA( tDiffuse, resolution.xy, vUv );', grade,
     ),
   });
+  // ShaderPass clones constructor uniforms. Share the sky texture and the
+  // live solar vector only after the pass has made its private copies.
+  fxaa.uniforms.atmosphere.value = clouds;
+  fxaa.uniforms.solarRay.value = clock.cycle.sun;
   fxaa.uniforms.nightLight = nightLight;
   fxaa.uniforms.eyeToWorld.value = camera.matrixWorld;
   fxaa.uniforms.inverseProjection.value = camera.projectionMatrixInverse;
@@ -230,7 +236,7 @@ export default function createView(canvas) {
       + shedShade(camera.position) * (.22 + 1.18 * cycle.night);
     scene.userData.updateCity(camera.position, budget.percent);
     cover.refresh(camera.position);
-    scene.fog.density = (.000158 - .000063 * THREE.MathUtils.smoothstep(y, 45, 960))
+    scene.fog.density = (.000151 - .000083 * THREE.MathUtils.smoothstep(y, 50, 1130))
       * (1 - .127 * cycle.dusk + .35 * cycle.night);
     camera.near = Math.max(y < .68 ? .045 : .16, Math.min(12, (y - 85) * .04));
     camera.updateProjectionMatrix();

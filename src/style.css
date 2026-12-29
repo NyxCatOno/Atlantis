@@ -42,7 +42,7 @@ button {
   -webkit-backdrop-filter: blur(14px);
   touch-action: manipulation;
 }
-button:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+:is(button, a):focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 button:active { color: var(--gold); }
 @media (hover:hover) {
   button:hover { color: var(--gold); background: rgb(10 24 27 / 78%); border-color: var(--gold); }
@@ -217,7 +217,40 @@ dialog small { display: block; margin-top: 18px; font-size: 13px; color: #d7dacf
 #places { min-width: 0; }
 #menu { overscroll-behavior: contain; }
 #menu button { gap: 13px; padding: 7px 12px; }
-dialog a { display: block; margin-top: 15px; color: var(--gold); text-underline-offset: 4px; }
+.guide-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  margin-top: 7px;
+}
+.guide-links a, .brand .repository {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  color: var(--gold);
+  text-underline-offset: 4px;
+}
+.brand .repository {
+  font: 500 14px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: .02em;
+  color: #fff7e7;
+  text-decoration: none;
+  pointer-events: auto;
+  text-shadow: 0 1px 4px #071517, 0 1px 10px #071517b3;
+}
+.brand .repository::before {
+  content: "";
+  height: 22px;
+  margin: 0 11px 0 5px;
+  border-left: var(--line);
+}
+.brand .repository span { color: var(--gold); font-size: 16px; }
+.brand .repository:hover { color: var(--gold); text-decoration: underline; }
+@media (width > 920px) { .guide-links .repository { display: none; } }
+@media (max-width: 920px) { .brand .repository { display: none; } }
 @media (pointer: coarse) {
   #stick, body:not(.walking) #lift { bottom: calc(138px + env(safe-area-inset-bottom)); }
   #hud:has(#current[aria-expanded=true]) #lift { visibility: hidden; }

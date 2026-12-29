@@ -109,6 +109,7 @@ export async function loadMaterials(cover, progress) {
       const silver = name === 'argent';
       shader.uniforms.cavities = { value: silver ? textures.portico : arm || map };
       shader.uniforms.displacement = { value: height || textures.workshop };
+      shader.uniforms.bonded = { value: name === 'ashlar' };
       shader.uniforms.craft = { value: craft[name] || 0 };
       shader.uniforms.surface = {
         value: new THREE.Vector4(height ? .008 : 0, arm && !silver ? 1 : 0,

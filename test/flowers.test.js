@@ -4,6 +4,58 @@ import * as THREE from 'three';
 import { overhang, undergrowth, wildflowers } from '../src/wildflowers.js';
 import flowerbeds from '../src/flowerbeds.js';
 
+test('Crocus blades start at soil level and differ in span from the anemone leaves', () => {
+  const nearBudget = [14398, 14070, 15458, 13380];
+  for (const variant of [0, 1]) {
+    nearBudget.forEach((ceiling, kind) => {
+      const mesh = wildflowers(kind, variant);
+      const { ribs, position, pigment } = mesh.attributes;
+      const roots = [];
+      const spans = [];
+      const edge = new THREE.Vector3();
+      const opposite = new THREE.Vector3();
+      for (let i = 0; i < position.count; i += 1) {
+        if (ribs.getZ(i) !== 1 && ribs.getZ(i) !== 3) continue;
+        assert.equal(pigment.getX(i), kind + 1);
+        if (!ribs.getX(i) && !ribs.getY(i)) roots.push(position.getY(i));
+        if (ribs.getX(i) !== -1) continue;
+        edge.fromBufferAttribute(position, i);
+        opposite.fromBufferAttribute(position, i + 2);
+        spans.push(edge.distanceTo(opposite));
+      }
+      assert.ok(mesh.index.count <= ceiling * 3);
+      assert.equal(roots.length, 71);
+      if (kind === 3) {
+        assert.ok(roots.every((y) => Math.abs(y) < .01));
+        assert.ok(Math.max(...spans) < .025);
+      } else {
+        assert.ok(roots.some((y) => y > .36));
+        assert.ok(Math.max(...spans) > .07);
+      }
+    });
+  }
+});
+
+test('Distant lavender keeps the same floret attachments as the close-up', () => {
+  function florets(level) {
+    const mesh = undergrowth(1, level);
+    const { ribs, position, pigment } = mesh.attributes;
+    const points = [];
+    for (let i = 0; i < position.count; i += 1) {
+      if (ribs.getZ(i) !== 2 || ribs.getX(i) !== -1 || ribs.getY(i) !== 0) continue;
+      assert.equal(pigment.getX(i), 4);
+      points.push(new THREE.Vector3().fromBufferAttribute(position, i));
+    }
+    assert.ok(mesh.index.count / 3 <= (level ? 1504 : 10448));
+    return points;
+  }
+  const close = florets(0);
+  const mid = florets(1);
+  assert.equal(close.length, 8 * 13);
+  assert.equal(mid.length, 8 * 6);
+  for (const root of mid) assert.ok(close.some((point) => point.equals(root)));
+});
+
 test('花蕾、半開與全開花朵共用著生座標，近處有花瓣曲率和立體花心', () => {
   for (let kind = 0; kind < 4; kind += 1) {
     const close = wildflowers(kind);
