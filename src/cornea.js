@@ -51,9 +51,19 @@ export default `
     #if NUM_DIR_LIGHTS > 0
       pupil += .12-.173*smoothstep(.09,2.35,directionalLights[0].color.r);
     #endif
+    // 角膜折射後，下半虹膜的纖維會接到較多上方入射光。
+    // 保持色調沿用該角色的虹膜，在眨眼和拉遠時退去。
+    float crescent = (1.-smoothstep(-.71,.04,q.y))
+      * (1.-smoothstep(.13,.32,abs(radius-.66)));
+    pigment *= 1.+.64*closeEye*crescent*cove*(.81+.49*spokes);
     pigment = mix(vec3(.0019,.0014,.0012),pigment,smoothstep(pupil-aa*.6,pupil+aa*.58,radius));
     vec3 white = diffuseColor.rgb*vec3(.59,.594,.613);
     float limbus = 1.-smoothstep(.88,1.24,radius);
+    irisLight = limbus*closeEye*cove;
+    // 避免半閉眼時眼白和瞳孔之間出現硬邊。虹膜邊緣由角膜下方的
+    // 色素向灰藍鞏膜過渡，瞳孔不受這層邊緣散射影響。
+    float rimScatter = portrait*closeEye*smoothstep(.77,.95,radius);
+    pigment += vec3(.015,.018,.022)*rimScatter;
     float underLid = 1.-smoothstep(-.01,.38,high-cornea.y);
     white *= vec3(1.-.23*limbus)*(1.-.29*underLid);
     float canthus = smoothstep(1.27,1.92,towardNose+.054*sin(19.*cornea.y));
@@ -67,7 +77,7 @@ export default `
     white *= 1.-vec3(.047,.26,.284)*border*(1.+.77*red);
     white = mix(white,vec3(.34,.103,.076),canthus);
     float fringe = radius + .018*closeEye*(crypt-.5);
-    diffuseColor.rgb = mix(pigment,white,smoothstep(.898-aa*.45,1.044+aa*.55,fringe))*light;
+    diffuseColor.rgb = mix(pigment,white,smoothstep(.898-aa*.45,1.044+aa*.55+.047*rimScatter,fringe))*light;
     // 在原有眼球上重建角膜曲率，讓反射沿弧面移動。只改變光學法線，
     // 眼球幾何仍與六種頭型的眼皮密合，眨眼時不會穿出眼皮。
     float corneal = 1.-smoothstep(.74,1.16,radius);
@@ -86,7 +96,7 @@ export default `
     #ifdef USE_ENVMAP
       if (facialDetail && closeEye>.02) {
         vec3 env = getIBLRadiance(eyeRay,normal,.099);
-        corneaLight = env / (1.+env*.56) * (.067+.32*fresnel) * closeEye
+        corneaLight = env / (1.+env*.56) * (.091+.34*fresnel) * closeEye
           * (.34+.66*skyLight) * (.39+.61*corneal) * shade;
       }
     #endif
@@ -100,11 +110,16 @@ export default `
     vec2 aperture = vec2(side+.154-.17*sky,sky-.311+.16*side);
     float opening = length(aperture*vec2(.86,1.33));
     float ribbon = (1.-smoothstep(.006,.087+aa,opening))*(.49+.51*smoothstep(.0,.4,gap));
-    highlights = shade*(.29*rimLight+.56*ribbon*closeEye)*(.18+.82*corneal);
+    float penumbra = (1.-smoothstep(.032,.29,opening))*(.46+.54*skyLight);
+    sunGlint = shade*rimLight*(.18+.82*corneal);
+    highlights = shade*(.57*ribbon+.048*penumbra)*closeEye*(.18+.82*corneal);
     float lash = 1.-smoothstep(.014,.062+aa*.36,abs(gap-.076));
     float meniscus = 1.-smoothstep(.008,.058+aa*.51,abs(cornea.y-low-.054));
     float tearFilm = meniscus*(1.-.76*border)*(.22+.78*grain(vec2(cornea.x*9.,cornea.y*2.)));
+    // 近拍以實體瞼緣決定積液位置。估測曲線僅保留在眼角，避免一條
+    // 亮線橫過低垂的虹膜，或在眼瞼形狀不同時浮在眼白中間。
+    float film = 1.-portrait*(1.-.47*innerEdge);
     eyeWetness = (.007+.013*skyLight)*skyLight*shade*(1.-lash*.66)
-      + .145*tearFilm + .04*fresnel*shade;
+      + (.145+.071*closeEye)*tearFilm*film + .04*fresnel*shade;
     roughnessFactor = mix(.35,.235,corneal)+.032*border;
 `;

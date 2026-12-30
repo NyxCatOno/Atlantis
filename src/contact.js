@@ -32,6 +32,8 @@ vec3 localLight(vec3 point, float distanceEye, vec3 inputLight) {
   vec3 across = dFdx(point);
   vec3 along = dFdy(point);
   if (distanceEye > 35. || distanceEye < .083 || relief <= .0) return inputLight;
+  float peak = max(inputLight.r,max(inputLight.g,inputLight.b));
+  if (peak >= 2.24) return inputLight;
   vec3 n = cross(across,along);
   n *= inversesqrt(max(1.e-24,dot(n,n)));
   vec2 dims = vec2(textureSize(surfaceDepth,0));
@@ -81,7 +83,7 @@ vec3 localLight(vec3 point, float distanceEye, vec3 inputLight) {
     * smoothstep(.043,.27,dot(inputLight,vec3(.21,.72,.07)));
   float sunBlock = 0.;
   if (gain>.015) sunBlock = sunContact(point,light,pixel,phase,closeFace)*gain;
-  float emissive = smoothstep(.76,2.24,max(inputLight.r,max(inputLight.g,inputLight.b)));
+  float emissive = smoothstep(.76,2.24,peak);
   vec3 occlusion = vec3(2.61,2.81,2.95)*darken + vec3(.86,.77,.64)*sunBlock;
   return inputLight * exp(-occlusion*(1.-emissive));
 }

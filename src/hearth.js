@@ -3,7 +3,7 @@ import { spill } from './windowLight.js';
 import processionLight, { onAxis } from './processionLight.js';
 import * as THREE from 'three';
 import { seeded } from './builder.js';
-import { fireVisibility } from './fireShadows.js';
+import { fireVisibility, shadowStarts } from './fireShadows.js';
 
 // 保留原有材質的水光、日照和室內漫射。只在鄰近石面上疊加距離及法線衰減的火光。
 function extend(material, name, edit) {
@@ -20,6 +20,14 @@ export function illumination(scene, b, uniforms, lamps, rooms) {
   const axis = processionLight(lamps);
   const sources = Array.from({ length: 16 }, () => new THREE.Vector4(0, 0, 0, 0));
   const nearby = { value: 0 };
+  const stoneCount = { value: 0 };
+  const stoneSources = sources.slice();
+  const starts = new Int32Array(16);
+  const stoneStarts = new Int32Array(16);
+  scene.userData.indexFireShadows = (lights) => {
+    shadowStarts(sources, nearby.value, lights, starts);
+    shadowStarts(stoneSources, stoneCount.value, lights, stoneStarts);
+  };
   scene.userData.harborFire = { harborSources: { value: sources }, harborCount: nearby };
   const basin = b.mats.pool?.userData.springFire;
   if (basin) Object.assign(basin, scene.userData.harborFire);
@@ -55,10 +63,11 @@ export function illumination(scene, b, uniforms, lamps, rooms) {
   const warm = (mat) => {
     extend(mat, 'near-hearth', (shader) => {
       Object.assign(shader.uniforms, axis.uniforms, rooms.uniforms, uniforms);
-      shader.uniforms.coals = { value: sources };
-      shader.uniforms.coalCount = nearby;
       const stone = shader.fragmentShader.includes('vStone');
-      shader.fragmentShader = fireVisibility + axis.shader + spill + 'uniform vec4 coals[16]; uniform int coalCount; uniform float afterDark;\n'
+      shader.uniforms.coals = { value: stone ? stoneSources : sources };
+      shader.uniforms.coalCount = stone ? stoneCount : nearby;
+      shader.uniforms.coalSlots = { value: stone ? stoneStarts : starts };
+      shader.fragmentShader = fireVisibility + axis.shader + spill + 'uniform vec4 coals[16]; uniform ivec4 coalSlots[4]; uniform int coalCount; uniform float afterDark;\n'
         + shader.fragmentShader.replace('#include <opaque_fragment>', `
           if (afterDark>.001) {
             vec3 faceN = inverseTransformDirection(normal,viewMatrix);
@@ -71,9 +80,8 @@ export function illumination(scene, b, uniforms, lamps, rooms) {
             if (coalCount>0 && length(vViewPosition)<116.) {
               for(int i=0;i<16;i++) {
                 if(i>=coalCount) break;
-                ${stone ? 'if (coals[i].w < 0.) continue;' : ''}
                 outgoingLight += fireCast(world,coals[i].xyz-world,faceN,reflected,roughnessFactor,
-                  metalnessFactor,diffuseColor.rgb,abs(coals[i].w));
+                  metalnessFactor,diffuseColor.rgb,abs(coals[i].w),coalSlots[i/4][i%4]);
               }
             }
           }
@@ -91,6 +99,7 @@ export function illumination(scene, b, uniforms, lamps, rooms) {
   }
   return (localLamps, eye, time, level) => {
     nearby.value = 0;
+    stoneCount.value = 0;
     if (level < .001) return;
     axis.update(time, level);
     rooms.update(eye, level, uniforms.asleep.value, time);
@@ -111,6 +120,11 @@ export function illumination(scene, b, uniforms, lamps, rooms) {
       // 殿燈在石材著色器獨立分列。以負號表示只需額外照亮在燈下移動的角色。
       const power = p.strength * pulse * fade * level;
       sources[i].set(p.x, p.y + .39 * p.size, p.z, p.row ? -power : power);
+      // 石材不再逐像素略過殿燈。沿用原有十六盞名額與排序，不遞補較遠的火光。
+      if (sources[i].w >= 0) {
+        stoneSources[stoneCount.value] = sources[i];
+        stoneCount.value += 1;
+      }
     }
   };
 }

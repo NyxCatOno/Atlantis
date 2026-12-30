@@ -12,7 +12,7 @@ const preview = process.env.SAMPLE === '1';
 // 視點、當地時刻、幀數、鏡頭位移、注視點位移、變焦角度、人口比例、日照時差。
 const closeUp = process.env.PORTRAITS === 'close';
 const portraits = closeUp || process.env.PORTRAITS === '1';
-const details = !portraits && process.env.DETAILS === '1';
+const details = !portraits && ['1', 'study', 'stills', 'groves'].includes(process.env.DETAILS);
 const canal = !portraits && !details && process.env.CANAL === '1';
 const still = [0, 0, 0];
 const tours = canal ? [
@@ -99,8 +99,43 @@ const closeShots = [
   [178, 11.3, 48, [-7, 1.5, 5.5], [-3, .5, -1], 1],
   [188, 15.7, 60, [13, 15, -22], [-5, 8, -7], 2.5],
 ];
+// SUNLIGHT=1 依序拍攝外港、街市、神殿與住宅街。只加速日照，
+// 人物、樹葉和水面都沿用鏡頭的 24 fps 時間軸。
+const sunlight = [
+  [188, 15.33, 96, [-24, -6, -11], [-20, -3, -13], -1.4, 81, .77],
+  [96, 15.94, 96, [-3, .04, .17], [-2, .1, 1.1], -1, 72, .7],
+  [12, 16.46, 96, [-4.5, -.25, 1.1], [1, 0, 0], -1.5, 68, .62],
+  [95, 16.73, 96, [-2.5, 0, -.12], [-2, -.23, .93], -.65, 66, .7],
+];
+// 外港到市集，兩次極近拍分別保留明處與遮蔭處的膚色。
+const detailStudy = [
+  [188, 16.52, 72, [-25, -6, -9], [-15, -3, -6], -1.8, 78],
+  [142, 15.82, 72, [16, -4, 10], [13, -2, 8], -1.5, 65],
+  [80, 10, 72, [.31, .075, -.1], [.15, .1, -.08], -1.3, 70],
+  [72, 10, 72, [.023, 0, .003], still, -2, 100, 0, .1, 1, .1, 21],
+  [186, 15.3, 72, [-.014, .003, .002], still, -1.2, 100, 0, 3.5, 1, 3.5, 16],
+];
+// 對照時固定時刻、眼位和動作相位，單張照片取五次子曝光。
+const studyStills = [
+  [72, 10, 2.6, 16], [186, 12, 5.12, 12], [71, 11.3, 8.15, 17], [73, 11.7, 4.5, 17],
+  [188, 10], [178, 10], [41, 10], [21, 17], [142, 10], [82, 10], [80, 10], [182, 9],
+].map(([id, hour, time = 0, fov]) => [id, hour, 1, still, still, 0, 100, 0, time, 1, time, fov]);
+
+// 從田界一路降到樹下。只在攝影腳本覆寫三個外城機位，保留遊覽選單的視點。
+const groves = [
+  [41, 11.6, 72, [68, -18, -41], [38, -2, -17], -1.7, 50, 0, 0, 1, 0, 28,
+    { eye: [944, 600, 3627], aim: [830, 0, 2813] }],
+  [41, 14.9, 72, [-47, -5, 72], [-24, -2, 55], -2, 50, 0, 0, 1, 0, 17,
+    { aim: [436, 9, 2920] }],
+  [142, 12, 72, [6.1, -1.1, 5.3], [6.4, -.8, 3.2], -1, 50, 0, 0, 1, 0, 34,
+    { eye: [-743, 46, 1829], aim: [-653, 13, 1911] }],
+  [82, 15.95, 72, [-5.8, -1.9, 1.9], [-2, 1.6, -2], -1.1, 50],
+  [80, 15.1, 72, [.79, 0, -.68], [.47, .98, -.1], -2, 50],
+];
+const cityTour = !canal && process.env.SUNLIGHT === '1' ? sunlight : tours;
 const portraitTour = closeUp ? closeShots : market;
-const townTour = details ? harbor : tours;
+const detailTour = { study: detailStudy, stills: studyStills, groves }[process.env.DETAILS] ?? harbor;
+const townTour = details ? detailTour : cityTour;
 const shots = portraits ? portraitTour : townTour;
 const first = Number(process.env.FIRST ?? 0);
 const end = Number(process.env.END ?? shots.length);
@@ -140,10 +175,10 @@ try {
     camera.userData.clean = true;
     window.tourFrame = (shot, frame, samples) => {
       const [id, hour, frames, track, aim, zoom, population = 100, span = 0] = shot;
-      const v = locations[id - 1];
+      const v = { ...locations[id - 1], ...shot[12] };
       const depart = shot[8] ?? 0;
       const pace = shot[9] ?? 1;
-      const fraction = frame / (frames - 1);
+      const fraction = frame / Math.max(1, frames - 1);
       const t = frame / rate;
       const shipTime = depart + pace * t;
       sea.passage.offset = shipTime - t;
@@ -184,16 +219,18 @@ try {
     return [canvas.width, canvas.height];
   }, { rate: fps, locations: places });
   assert.deepEqual(size, canal ? [960, 540] : [1920, 1080]);
+  const passes = preview ? { city: 1, canal: 4 } : { city: 4, canal: 1 };
   let index = 0;
   for (const [i, shot] of shots.entries()) {
     const [view, , frames] = shot;
-    const count = preview ? 3 : frames;
+    const count = preview ? Math.min(3, frames) : frames;
+    const samples = frames === 1 ? 5 : passes[canal ? 'canal' : 'city'];
     if (i >= first && i < end) {
       await page.evaluate((segment) => window.tourFrame(segment, 0, 0), shot);
       for (let k = 0; k < count; k += 1) {
         const number = preview ? Math.round((frames - 1) * k / 2) : k;
         const jpeg = await page.evaluate(([segment, n, passes]) => window.tourFrame(segment, n, passes),
-          [shot, number, canal ? (preview ? 4 : 1) : (preview ? 1 : 4)]);
+          [shot, number, samples]);
         assert.deepEqual(errors, []);
         const bytes = Buffer.from(jpeg, 'base64');
         assert.ok(bytes.length > (canal ? 6000 : 20000));

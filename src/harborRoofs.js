@@ -8,6 +8,59 @@ const sides = [-1, 1];
 const bar = (x, y, z, w, h, d, angle = 0) => new THREE.BoxGeometry(w, h, d)
   .rotateX(angle).translate(x, y, z);
 
+// Keep the ground walls and foundations intact. On larger inherited
+// plots a lighter upper range runs along the back or one of the flanks.
+// Leave room for a full-height shop below and a usable drying terrace.
+export function setback(site, district, w, d, h, stories) {
+  const minimum = stories === 3 ? 7.3 : 4.7;
+  if (!site || stories < 2 || min(w, d) < 12.1 || h < minimum + 3.65) return null;
+  const { x, z } = site;
+  const random = seeded(Math.imul(Math.round(x * 100), 95177) ^ Math.round(z * 100));
+  const street = Math.sin(.018 * x - .033 * z) * .55 + .45 * district;
+  if (random() > .43 + street * .31) return null;
+  const flank = random() < .47 + .24 * district;
+  const side = random() < (flank ? .5 : .28) ? 1 : -1;
+  const length = flank ? w : d;
+  const run = min(length - 8.7, 3.7 + .22 * length * random());
+  const narrow = .69 + random() * .25;
+  const width = flank ? w - run : min(w - 1.1, Math.max(9.4, w * narrow));
+  const depth = flank ? min(d - 1.1, Math.max(9.4, d * narrow)) : d - run;
+  const shift = random() * .72 - .36;
+  const upper = min(h - minimum, 3.46 + 1.41 * random());
+  return {
+    w: width, d: depth, h: upper, base: h - upper,
+    x: (w - width) * (flank ? side * .414 : shift),
+    z: (d - depth) * (flank ? shift : side * .414),
+    facade: [3, 4, 5, 9][Math.floor(random() * 4)],
+    flank, side, run,
+  };
+}
+
+// Keep the four original parcel draws even when the roof is rebuilt.
+// Leave a continuous passage to one side of the stair, and keep the
+// projecting eaves inside the deck and clear of any perimeter parapet.
+export function loftPlan(site, district, width, depth, random) {
+  const across = random(.33, .6);
+  const along = random(.47, .68);
+  const h = random(3.4, 5.9);
+  const side = random() < .5 ? -1 : 1;
+  if (!site || min(width, depth) < 10) {
+    const w = width * across;
+    const d = depth * along;
+    return { w, d, h, x: side * (width - w) * .4, z: -(depth - d) * .36 };
+  }
+  const parcel = seeded(Math.imul(Math.round(site.x * 100), 55733) ^ Math.round(site.z * 100));
+  const back = parcel() < .38 + .28 * district;
+  const lateral = !back && parcel() < .47;
+  const span = back ? .75 + .17 * parcel() : across;
+  const run = back ? .33 + .11 * parcel() : (lateral ? .81 : along);
+  const w = Math.max(4.8, min(width - 2, width * span));
+  const d = Math.max(4.6, min(depth - 2, depth * run));
+  const x = side * ((width - w) / 2 - .98) * (.58 + .42 * parcel());
+  const z = (parcel() < .36 ? 1 : -1) * ((depth - d) / 2 - .98) * (.62 + .38 * parcel());
+  return { w, d, h, x, z };
+}
+
 // The long room backs onto one edge of the roof. Its shorter return is
 // either a solid store or an open colonnade. In the wider courts a second,
 // shorter row of posts shelters the other side of the central light well.

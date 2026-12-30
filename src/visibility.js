@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { detailLayer } from './crownDetail.js';
+import { screenDetail } from './projectedDetail.js';
 import { nearLeaves } from './nearLeaves.js';
 import { distantSculpture, distantTerrain } from './performanceGeometry.js';
 
@@ -380,6 +381,8 @@ export default function visibility(scene, wind) {
     };
   });
   const draws = regionalDraws(scene, batches);
+  const project = screenDetail(scene);
+  let previousFocus = 0;
   const interior = batches.filter((b) => !b.background && !b.draw && b.inTemple
     && b.minX >= -13.8 && b.maxX <= 13.8 && b.minZ >= -54.8 && b.maxZ <= 12.8
     && b.minY >= 51 && b.maxY <= 68.5);
@@ -410,6 +413,9 @@ export default function visibility(scene, wind) {
   let prevSealed = false;
   return (eye, fov, quality = 100, camera, sunDir, allowSeal = true) => {
     const fast = camera?.userData?.quality?.performance === true;
+    const pixels = camera?.userData?.rasterHeight;
+    const focus = !fast && pixels && pixels < 1800 && !(camera.userData.rasterWidth >= 3200)
+      ? Math.ceil((pixels * .5 / Math.tan(fov * Math.PI / 360)) / 64) * 64 : 0;
     const canopy = fast ? 0 : camera?.userData?.quality?.canopy;
     const foliage = canopy ?? quality;
     const detail = fast ? .25 : Math.min(1, .56 + .007 * quality);
@@ -461,7 +467,7 @@ export default function visibility(scene, wind) {
     }
     scene.userData.templeSealed = sealed;
     if (camera) camera.userData.templeSealed = sealed;
-    if (height === prevHeight && closeX === prevCloseX && closeZ === prevCloseZ && x === prevX && z === prevZ
+    if (focus === previousFocus && height === prevHeight && closeX === prevCloseX && closeZ === prevCloseZ && x === prevX && z === prevZ
       && level === prevLevel && lod === prevLod && quality === prevQuality && canopy === prevCanopy
       && sector === prevSector && sunSector === prevSunSector && sealed === prevSealed) {
       if (fast) clipInterior(eye);
@@ -469,6 +475,7 @@ export default function visibility(scene, wind) {
       return;
     }
     scene.userData.hiZ?.invalidate();
+    project.restore();
     prevCloseX = closeX;
     prevCloseZ = closeZ;
     prevX = x;
@@ -553,6 +560,8 @@ export default function visibility(scene, wind) {
       mesh.visible = mesh.count > 0;
       upload(mesh, start);
     }
+    previousFocus = focus;
+    project.update(eye, focus);
     eligible.length = 0;
     if (fast) {
       for (const batch of interior) {

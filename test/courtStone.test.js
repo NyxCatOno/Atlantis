@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import countryside, { courtStone } from '../src/countryside.js';
+import landUse, { streetDistance } from '../src/landUse.js';
 import { qualityBudget } from '../src/quality.js';
 
 test('Paving color and relief share their gradients and respect the texture budget', (t) => {
@@ -26,12 +27,37 @@ test('Paving color and relief share their gradients and respect the texture budg
   assert.equal(shader.uniforms.wornRoad.value, mats.flagstone.map);
   assert.equal(shader.uniforms.roadRelief.value, mats.flagstone.normalMap);
   assert.ok(shader.fragmentShader.includes(courtStone));
+  assert.ok(shader.fragmentShader.includes(streetDistance));
+  assert.match(shader.fragmentShader, /streetDistance\(p,r\)/);
+  assert.match(shader.fragmentShader, /textureLod\(urbanMap,/);
   assert.ok(shader.fragmentShader.includes(`textureSize(wornRoad,0).x > ${qualityBudget(0).edge}`));
   assert.ok(shader.fragmentShader.includes('texture2D(wornRoad,cheap)'));
   assert.ok(shader.fragmentShader.includes('texture2D(roadRelief,cheap)'));
   assert.ok(courtStone.includes('textureGrad(wornRoad,uv,du,dv)'));
   assert.ok(courtStone.includes('transpose(turn)*(textureGrad(roadRelief,uv,du,dv)'));
   assert.doesNotMatch(courtStone, /sampler|texture2D/);
+});
+
+test('Painted road axes agree with the house setbacks on both sides of the port', () => {
+  const axes = Array.from(streetDistance.matchAll(/vec2\(([-.\d]+),([-.\d]+)\)/g),
+    ([, x, z]) => [Number(x), Number(z)]);
+  assert.equal(axes.length, 9);
+  for (const [sin, cos] of axes) {
+    for (const r of [1980, 2570, 3720, 5730]) {
+      // Move across the right of way until the curved centreline is found.
+      // These four radii all clear the market roads crossing the main routes.
+      let x = r * sin;
+      let z = r * cos;
+      for (let i = 0; i < 12; i += 1) {
+        const bend = 111 * Math.sin(r * .0027 + x * .0012) + 22 * Math.sin(r * .0064 + z * .0021);
+        const along = Math.sqrt(r ** 2 - bend ** 2);
+        x = sin * along - cos * bend;
+        z = cos * along + sin * bend;
+      }
+      assert.ok(landUse(x, z).street < .001);
+      assert.ok(landUse(x + 8 * cos, z - 8 * sin).street > 5);
+    }
+  }
 });
 
 test('Adjacent triangles give the same paving weights along all three shared edges', () => {

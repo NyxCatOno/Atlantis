@@ -86,11 +86,14 @@ export default function sanctuary(scene, renderer, cover, clock, mobile) {
   motes.userData.dynamic = true;
   scene.add(motes);
 
+  const lightKey = () => (uniforms.nightLight.value > .52 ? 2 : Math.round(uniforms.duskLayer.value));
+  // 首次烘焙殿內環境圖需要完整地面，即使主鏡頭正對牆壁。
+  scene.userData.hasHallMap = () => maps.has(lightKey());
   return (eye) => {
     const near = Math.abs(eye.x) < 28 && Math.abs(eye.z + 21) < 54 && Math.abs(eye.y - 56) < 20;
     motes.visible = near;
     if (!near) return false;
-    const key = uniforms.nightLight.value > .52 ? 2 : Math.round(uniforms.duskLayer.value);
+    const key = lightKey();
     if (maps.has(key)) {
       uniforms.vault.value = maps.get(key).texture;
       uniforms.vaultActive.value = 1;

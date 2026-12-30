@@ -1,3 +1,4 @@
+import { lightFacade } from './skylight.js';
 import { releaseStaticPixels } from './textureBudget.js';
 import { ashlarCourses, sillWash } from './ashlar.js';
 import { exposure, limework } from './limework.js';
@@ -5,6 +6,7 @@ import * as THREE from 'three';
 import { tileShader } from './ceramic.js';
 import { interior } from './windowInterior.js';
 import { canvasThickness } from './precincts.js';
+import fieldPaths from './fieldPaths.js';
 
 // 里坊各棟落地的位置在地圖上累加遮蔽，保留開闊的街巷、柱廊前庭與樹下草地。
 // 紅色為屋腳接觸陰影，綠色低值標示農圃、高值為樹蔭，藍色為較寬的環境光衰減。
@@ -21,6 +23,7 @@ export function groundPlan(saved) {
   releaseStaticPixels(tex);
   tex.needsUpdate = true;
   if (saved) return { tex, mark() {}, height() {}, field() {} };
+  const lots = [];
   const scale = n / 12800;
   // CPU 以整數索引寫入，GPU 取樣在像素中心。補回半格，避免屋腳與投影平移 3.125 m。
   const origin = .5 * (n - 1);
@@ -49,35 +52,48 @@ export function groundPlan(saved) {
     }
   };
   // 留下屋頂相對地面的高度，在即時陰影範圍之外，仍能依日照方向推算街道上的投影。
-  function height(x, z, w, d, yaw, h) {
+  function height(x, z, w, d, yaw, h, crown = false) {
     const { data: image } = tex.image;
     const x0 = origin + x * scale;
     const z0 = origin + z * scale;
+    if (!crown && Math.min(w, d) >= 5.5) lots.push(x0, z0);
     const c = Math.cos(yaw);
     const s = Math.sin(yaw);
     const a = .5 * w * scale;
     const b = .5 * d * scale;
-    const du = Math.abs(a * c) + Math.abs(b * s);
-    const dv = Math.abs(a * s) + Math.abs(b * c);
+    // On the six-metre grid a narrow cypress can fall between four
+    // texels. Integrate its rounded canopy over the nearest cell.
+    const padding = crown ? .84 : 0;
+    const du = Math.abs(a * c) + Math.abs(b * s) + padding;
+    const dv = Math.abs(a * s) + Math.abs(b * c) + padding;
     const y = Math.min(255, 5 * h);
-    for (let j = Math.ceil(z0 - dv); j <= z0 + dv; j += 1) {
-      for (let i = Math.ceil(x0 - du); i <= x0 + du; i += 1) {
-        if (Math.abs((i - x0) * c - (j - z0) * s) > a
-          || Math.abs((i - x0) * s + (j - z0) * c) > b) continue;
+    for (let j = Math.max(0, Math.ceil(z0 - dv)); j < n && j <= z0 + dv; j += 1) {
+      for (let i = Math.max(0, Math.ceil(x0 - du)); i < n && i <= x0 + du; i += 1) {
+        const u = Math.abs((i - x0) * c - (j - z0) * s);
+        const v = Math.abs((i - x0) * s + (j - z0) * c);
         const k = (j * n + i) * 4 + 3;
-        image[k] = Math.max(image[k], y);
+        if (crown) {
+          const radius = (u / (a + padding)) ** 2 + (v / (b + padding)) ** 2;
+          if (radius < 1) image[k] = Math.max(image[k], y * Math.sqrt(1 - radius));
+        } else if (u <= a && v <= b) {
+          image[k] = Math.max(image[k], y);
+        }
       }
     }
   }
   const field = (x, z, size) => mark(x, z, size, false, true);
-  return { mark, height, tex, field };
+  const paths = () => {
+    fieldPaths(pixels, n, lots);
+    lots.length = 0;
+  };
+  return { mark, height, tex, field, paths };
 }
 
 // 只依宅地尺度調整屋體。沿坡面排瓦，牆面分成門廊、窗洞、過樑及紅色矮牆。
-export function streetside(mats) {
+export function streetside(mats, plan) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   mat.onBeforeCompile = (shader) => {
-    const vary = 'varying vec3 vHouse; varying vec4 vWall, vBlock; varying float vDistrict; varying vec2 vAspect;\n';
+    const vary = 'varying vec3 vHouse, vWard; varying vec4 vWall, vBlock; varying vec2 vAspect;\n';
     shader.uniforms.chipped = { value: mats?.plaster?.map ?? null };
     shader.uniforms.chisel = { value: mats?.ashlar?.map ?? null };
     shader.uniforms.shutters = { value: mats?.wood?.map ?? null };
@@ -87,7 +103,6 @@ export function streetside(mats) {
       vRidge = roofJoints * vec3(span,span,slope);
       vSpray = sprayAt(instanceMatrix[3].xz,normalize(mat3(instanceMatrix)*normal));
       vHouse = position;
-      vDistrict = 1.-smoothstep(1750.,2400.,length(instanceMatrix[3].xz));
       float ix = length(instanceMatrix[0].xyz);
       float iz = length(instanceMatrix[2].xyz);
       bool sideWall = normal.y < .01 && abs(normal.x) > abs(normal.z);
@@ -119,6 +134,16 @@ export function streetside(mats) {
       float side = sideWall ? (normal.x>0. ? 1. : 3.) : (normal.z>0. ? 0. : 2.);
       float custom = .53*sin(plan.x*.013+plan.y*.007)+.47*cos(plan.y*.019-plan.x*.005);
       vAspect = market ? vec2(0.) : vec2(custom,side);
+      // 地方土源沿低地延伸。街坊共享一批灰漿與瓦土，單戶修補時才混入少量別色。
+      // 全部取自同一個屋基，切換遠近屋架和觀看方向都不會跳色。
+      float bed = .57*sin(dot(plan,vec2(.0081,-.0052))+2.6*custom)
+        + .43*cos(dot(plan,vec2(.0042,.0157))-custom);
+      float salt = sin(dot(plan,vec2(.023,.017))+1.7*bed+1.3*custom);
+      float age = fract(dot(vBlock.xy,vec2(13.21,8.71)));
+      vWard.x = 1.-smoothstep(1750.,2400.,length(plan)+116.*bed);
+      vWard.y = smoothstep(-.64,.73,.76*bed+.32*salt+.47*(age-.5));
+      vWard.z = smoothstep(-.48,.74,.54*custom-.35*bed+.31*salt+.51*(vBlock.x-.5));
+      if (market) vWard.yz = vec2(.5);
       vColor.rgb = abs(vColor.rgb);
       // 沿用街區原有的底色。每棟的燒成深淺與單面換瓦的色差留在頂點，
       // 遠景讀不到單片瓦時仍分得出屋面，近遠兩套屋架不會換色。
@@ -139,6 +164,7 @@ export function streetside(mats) {
     shader.fragmentShader = limework + ashlarCourses + sillWash + vary + 'uniform sampler2D chipped, limeNormal, chisel, shutters;\n'
       + interior + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
+      float vDistrict = vWard.x;
       vec2 surfaceSlope = vec2(0.);
       vec2 seed = vBlock.xy;
       float edge = min(.5-abs(vHouse.z),.5-abs(vHouse.x));
@@ -189,6 +215,9 @@ export function streetside(mats) {
         cells.x = mix(cells.x,mix(cells.x-wider,min(cells.x+1.,floor(dims.x/2.95)),closer),last);
         vec2 plane = face*cells;
         vec2 uv = fract(plane);
+        // The upper storey can have a different bay count. Fade marks
+        // before changing cells, using the wall grid before sill shifts.
+        float drainEnd = smoothstep(.0,.153,uv.y);
         float w = clamp(wallPixel.x*cells.x*.61,.0016,.23);
         float h = clamp(wallPixel.y*cells.y*.61,.0016,.23);
         float entry = floor(cells.x*(.23+family*.54));
@@ -318,14 +347,16 @@ export function streetside(mats) {
         stone *= 1.-pier*vec3(.22,.264,.279);
         float runoff = 1.-smoothstep(.083,.214,.46*lye.r+.24*trails+.3*grain);
         float streak = 1.-smoothstep(.12,.32,abs(hole.x-radius));
-        float hanging = occupied*streak*(1.-smoothstep(.26,.44,uv.y));
+        float hanging = occupied*streak*(1.-smoothstep(.26,.44,uv.y))*drainEnd;
         stone *= 1.-vec3(.24,.28,.32)*runoff*(.46+service*.34+.31*hanging);
         stone = mix(stone,vec3(.54,.47,.39),saltBloom*(.088+.13*later));
         stone *= (1.-.72*beam*span*occupied)*(1.-.68*smoothstep(.75,.84,vHouse.y));
         stone *= .31+.69*smoothstep(.02,.32,vHouse.y);
         vec3 reflected = mix(vec3(.022,.016,.011),stone*.31,
           smoothstep(.18,.91,1.-uv.y)*(.49+.43*bay));
+        float reed = fract(seed.x*3.68+.33*row+bay*2.17);
         vec3 closedWood = mix(vec3(.193,.11,.058),vec3(.077,.147,.136),step(.71,family));
+        closedWood = mix(closedWood,vec3(.443,.337,.215),smoothstep(.56,.84,reed));
         vec3 opening = mix(reflected,closedWood*(.71+.41*shop),shut);
         vec3 slats = vec3(.26,.24,.217)*(.72+.57*bay);
         if (close>.001) {
@@ -346,8 +377,8 @@ export function streetside(mats) {
           vec2 bayScale = vec2(dims.x,.84*dims.y-sunk)/cells;
           vec2 under = (uv-vec2(.5,.482-top))*bayScale;
           float run = sillStreak(under, (radius+.027)*bayScale.x, wet, trails);
-          float drip = (1.-door)*occupied*run;
-          float wideRun = rim*smoothstep(.13,.45,lip)*(1.-step(.5,uv.y));
+          float drip = (1.-door)*occupied*run*drainEnd;
+          float wideRun = rim*smoothstep(.13,.45,lip)*(1.-step(.5,uv.y))*drainEnd;
           float age = clamp(.81-.63*family+.24*lifted-.41*later+.14*vSpray,.16,.98);
           stone *= mix(vec3(1.),vec3(.41,.33,.28),age*wet*(.64*damp+.48*drip+.37*corner));
           stone *= 1.-(.36*wideRun+.17*damp)*wet;
@@ -377,7 +408,7 @@ export function streetside(mats) {
             float footprint = max(w*bayScale.x,h*bayScale.y);
             vec4 history = limeHistory(relative,radius*bayScale.x+.13,door,above,
               fract(bay*6.43+seed.y),vec3(grain,mortar+.02,trails),footprint);
-            float plaster = occupied*render*(1.-jambs)*(1.-base);
+            float plaster = occupied*render*(1.-jambs)*(1.-base)*mix(drainEnd,1.,door);
             stone = mix(stone,limeColor(stone,history,grain),plaster);
             lift = limeSlope(history,dx,dy)*plaster;
             wear = mix(wear,max(wear*(1.-history.y),history.x),plaster);
@@ -390,9 +421,15 @@ export function streetside(mats) {
 
           stone *= .76+.24*smoothstep(.03,.84,above);
           // 門楣的窄陰影和受水洗的灰泥邊，落在窗洞外。
-          float apron = smoothstep(.032,.152, .5-top-uv.y);
+          // The wet patch begins under the sill and bleeds into lime.
+          // It must not resemble the hard rectangular shadow of a shutter.
+          float fall = max(.0,-under.y);
+          float side = abs(under.x)+(trails-.26)*.42-radius*bayScale.x;
+          float apron = smoothstep(.03,.18,fall)*drainEnd
+            *(1.-smoothstep(.0,.39+.61*wet,fall+.41*(leaks-.26)))
+            *(1.-smoothstep(-.12,.21+fall*.22,side));
           float deposit = smoothstep(.16,.4,leaks*.47 + mortar*.39 + trails*.31);
-          stone *= 1.-close*occupied*span*apron*(1.-door)*(.073+.127*deposit);
+          stone *= 1.-close*occupied*apron*(1.-door)*(.085+.16*deposit);
           stone *= 1.-.16*close*occupied*span*(1.-smoothstep(.01,.145,abs(uv.y-.49-top)));
           surfaceSlope = (texture2D(limeNormal,metric*.21+seed).rg*2.-1.)
             * ((.88+.74*wear+.42*fineWall*flake)*close*(1.-aperture))+lift;
@@ -419,6 +456,11 @@ export function streetside(mats) {
             *(1.-smoothstep(top-h,top+h,lip))*middle;
           vec3 faded = mix(vec3(.95,.52,.26),vec3(.38,.61,.59),step(.71,family));
           stone = mix(stone,slats*faded,panel);
+          // Replace the rolled screen with its projected shade as the
+          // window recess recedes. Keep the mullion and door untouched.
+          float roll = .5+top*(1.-1.83*smoothstep(.41,.89,reed));
+          float veil = smoothstep(roll-h,roll+h,uv.y)*(1.-shut)*(1.-door)*(1.-slitWindow);
+          opening = mix(opening,vec3(.286,.209,.138)*(.8+.54*shop),veil*middle);
           float balcony = step(.5,vBlock.w)*step(14.,dims.x)*step(.3,seed.x)*(1.-gallery)*(1.-slitWindow)
             *step(.25,bay)*(1.-step(.61,bay))*step(1.,plane.y)*(1.-step(2.,plane.y));
           float spread = 1.-smoothstep(radius+.08-w,radius+.11+w,hole.x);
@@ -435,6 +477,8 @@ export function streetside(mats) {
         float average = 4.*radius*top*(.86-.28*service);
         aperture = mix(aperture,average,smoothstep(.108,.23,max(w,h)));
         diffuseColor.rgb = mix(stone,opening,aperture)*(.734+.367*seed.y);
+        vec3 renderTone = mix(vec3(.72,.62,.54),vec3(1.12,1.16,1.19),vWard.y);
+        diffuseColor.rgb *= mix(renderTone,vec3(1.),aperture*.81);
         if (edge < .016 && vHouse.y > .799) {
           float line = smoothstep(.82,.824,vHouse.y);
           float ends = smoothstep(.28,.38,abs(fract(metric.x*1.72)-.5));
@@ -484,7 +528,9 @@ export function streetside(mats) {
           // Repairs reuse the slab grid, fading before the joints alias.
           vec2 course = seed.x < .51 ? metric : metric.yx;
           vec2 slab = course*vec2(.81+.29*seed.y,1.14+.51*seed.x)+seed;
-          slab.x += .5*mod(floor(slab.y+.5),2.);
+          float row = floor(slab.y+.5);
+          float run = fract(row*.427+seed.x);
+          slab.x = slab.x*(.78+.49*run)+.5*mod(row,2.)+.19*run;
           vec2 joints = abs(fract(slab)-.5);
           float footprint = max(fwidth(course.x),fwidth(course.y));
           float joint = 1.-smoothstep(.004,.014+min(.09,footprint),min(joints.x,joints.y));
@@ -496,7 +542,14 @@ export function streetside(mats) {
           float resolved = detail*(1.-smoothstep(.13,.52,footprint));
           diffuseColor.rgb *= 1.+resolved*(.23*(cut-.5)+relaidArea*(.54*seed.x-.34));
           diffuseColor.rgb *= 1.-.57*(1.-smoothstep(.014,.119,edge));
-          diffuseColor.rgb *= (.86+.18*smoothstep(.0,.25,edge))*(1.-.24*joint*detail);
+          // Some households have bedded over the old flags with an
+          // earth-and-lime coat. The edge and repaired joints wear first.
+          float wash = smoothstep(.45,.69,fract(seed.x*6.73+seed.y*4.82)+.16*vAspect.x);
+          float worn = smoothstep(.095,.23,edge+.79*(weather-.24)+.21*(tarnish-.25));
+          float coat = wash*worn*(1.-relaidArea*resolved);
+          vec3 lime = mix(vec3(.81,.63,.51),vec3(1.14,1.16,1.11),seed.y);
+          diffuseColor.rgb *= mix(vec3(1.),lime,coat);
+          diffuseColor.rgb *= (.86+.18*smoothstep(.0,.25,edge))*(1.-.24*joint*detail*(1.-.93*coat));
           // Spread one to three lengths of dyed cloth on the existing
           // stone, leaving the other side for access and drainage.
           if (vBlock.w < 0.) {
@@ -534,7 +587,15 @@ export function streetside(mats) {
             diffuseColor.rgb *= 1.-.43*shade*smoothstep(.06,.23,altitude)
               *smoothstep(.12,1.5,directionalLights[0].color.r);
           #endif
-          if (vHouse.y > .864) diffuseColor.rgb = vec3(.71,.61,.46)*(.71+.94*tarnish);
+          if (vHouse.y > .864) {
+            vec2 lengthwise = (.5-abs(vHouse.xz))*vWall.yw;
+            float cap = lengthwise.x < lengthwise.y ? metric.y : metric.x;
+            float coping = cap*(.75+.56*seed.y)+seed.x;
+            float tone = fract(floor(coping)*.713+seed.y);
+            float split = 1.-smoothstep(.0,.017+min(.12,footprint),abs(fract(coping+.5)-.5));
+            diffuseColor.rgb = vec3(.71,.61,.46)*(.71+.94*tarnish)
+              *(.88+.21*tone)*(1.-.49*split*detail);
+          }
         }
         float neutral = dot(diffuseColor.rgb,vec3(.34,.51,.15));
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(neutral),.18);
@@ -545,13 +606,24 @@ export function streetside(mats) {
         vec3 kiln = diffuseColor.rgb * vec3(.67,.72,.65);
         if (vWall.x < .9999) kiln *= vec3(.91,.95,.91);
         diffuseColor.rgb = mix(diffuseColor.rgb,kiln*clamp(.34 + 2.06*wash + 1.29*patina,.62,1.45),vDistrict);
+        // Keep the differences between sun-bleached limestone, burnt clay
+        // and dark roof beds when all the individual tiles share one pixel.
+        vec3 chalk = mix(vec3(.63,.53,.41),vec3(1.26,1.29,1.34),vWard.y);
+        vec3 clay = mix(vec3(.69,.77,.89),vec3(1.23,1.05,.92),vWard.z);
+        diffuseColor.rgb *= mix(clay, chalk, step(.9999,vWall.x));
       }
       diffuseColor.rgb *= 1.09 + vDistrict * .07;
     `).replace('#include <opaque_fragment>', `
-      outgoingLight += vDistrict * diffuseColor.rgb * vec3(.112,.092,.065);
+      // The sunlit earth around the inner wards ceases to glow at dusk.
+      #if NUM_DIR_LIGHTS > 0
+        vec3 districtSun = directionalLights[0].color;
+        float sunlit = smoothstep(.06,2.81,districtSun.g);
+        outgoingLight += vWard.x * diffuseColor.rgb * vec3(.096,.079,.055) * sunlit;
+      #endif
       #include <opaque_fragment>
     `);
     tileShader(shader, mats, .84);
+    lightFacade(shader, mats?.plaster, plan);
   };
   return mat;
 }

@@ -71,8 +71,8 @@ export default function crownSpray(species, vertex, vertices, parts, indices) {
     sprays.forEach(({ basis, length, bend, base, rise, left, right, bottom, top }, slot) => {
       const k = vertices.length;
       parts.push({ first: k, index: indices.length });
-      const roll = .51 * Math.sin(3.1 * length + 1.74 * bend);
-      const lift = .14 + .12 * Math.sin(length * .93);
+      const roll = .68 * Math.sin(3.1 * length + 1.74 * bend);
+      const lift = .25 + .12 * Math.sin(length * .93);
       const dx = right - left;
       const dy = top - bottom;
       const origin = Math.min(.87, Math.max(.13, -left / dx));
@@ -84,8 +84,13 @@ export default function crownSpray(species, vertex, vertices, parts, indices) {
         const u = (slot % columns * width + 2 + s * (width - 4)) / stride;
         const v = (Math.floor(slot / columns) + (2 + t * (height - 4)) / height) / rows;
         const x = left + s * dx;
-        const depth = x * roll * (along - .35) - Math.abs(x) * lift * along;
-        vertex(basis, x, y, depth, white, .77 + .31 * along + .12 * s,
+        // Keep the midrib attached to the stem while the two flanks roll
+        // in opposite directions. Older leaves darken below the stem.
+        const lateral = x - bend * along * along;
+        const fall = Math.abs(lateral) * (.14 + lift * along);
+        const depth = lateral * roll * (along - .35) - fall;
+        const gain = .86 + .29 * along + .12 * s - .35 * fall / dx;
+        vertex(basis, x, y, depth, white, gain,
           base + along * rise, u, v);
       }
       indices.push(k, k + 1, k + 4, k + 1, k + 3, k + 4,

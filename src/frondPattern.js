@@ -109,13 +109,18 @@ export function frondPattern(ctx, size, species = 'olive') {
       }
       const k = vertices.length;
       const twist = .32 * t + .18 * Math.sin(phase + 6.2 * t);
-      const taper = thickness * (.66 - .38 * t) * (1 + .093 * Math.sin(i * 2.39 + phase));
+      // Older nodes swell where a lateral shoot branches off. Preserve
+      // the exact axis and the points supporting the next fork.
+      const node = Math.sin(i * 2.39 + phase);
+      const taper = thickness * (.66 - .38 * t) * (1 + .12 * node + .17 * Math.max(node, 0) ** 3);
       for (let j = 0; j < sides; j += 1) {
         const angle = Math.PI * j * 2 / sides + twist;
         const r = taper * (1 + .08 * Math.sin(angle * 2 + phase));
         const gain = .84 + t * .44 + .17 * Math.cos(angle * 3 + phase + .84 * i);
+        // Stems have no leaf veins. Reuse that attribute for length along
+        // the twig and a continuous transverse coordinate across the bark.
         vertex(m, bend * t * t + Math.cos(angle) * r, length * t,
-          r * Math.sin(angle), stem, gain, base + rise * t);
+          r * Math.sin(angle), stem, gain, base + rise * t, t, .86 * Math.sin(angle));
         if (i > 0) {
           const a = k + j;
           const b = k + (j + 1) % sides;
@@ -155,15 +160,16 @@ export function frondPattern(ctx, size, species = 'olive') {
       const c = t ** 3;
       const mid = cypress ? tip * t * t : b * (.055 * width + fold) + c * tip;
       const neck = .31 + .69 * THREE.MathUtils.smoothstep(t, .05, .22);
-      // Give the broad garden leaves enough room for a smooth, curved
-      // outline between the two shoulder rows. The signed distance in
-      // bladeUV lets the fragment stage recover the continuous contour.
-      let silhouette = grove ? (a + b * 1.255) * 1.16 : 1;
+      // The shoulder rows bound the cubic edge even between sections.
+      // Preserve the narrow olive petiole while making the signed lateral
+      // coordinate follow its actual width rather than a rectangular UV.
+      const envelope = (a + b * 1.255) * (grove ? 1.16 : 1.13);
       // Overscan the shoulder so the rounded tip and curved scale edges
       // fit inside the same four triangles even on the shortest shoots.
-      if (cypress && rows === longScales) silhouette = 3.8 * t * (1 - t);
-      const breadth = grove ? silhouette : (a + b * 1.255) * neck;
-      const span = cypress ? 1.07 * silhouette * width : breadth * width;
+      const scaleEdge = rows === longScales ? 3.8 * t * (1 - t) : 1;
+      const silhouette = cypress ? scaleEdge : envelope;
+      const breadth = grove ? 1 : neck;
+      const span = silhouette * width * (cypress ? 1.07 : breadth);
       const twist = roll + t * .47 * bow + .23 * skew * Math.sin(Math.PI * t);
       const y = height * (.24 * a + .685 * b + c);
       const z = height * t * (.18 * bow + .42 * curl * (1 - t));
@@ -264,7 +270,7 @@ function layout(pattern, card) {
       }
     }
   });
-  const data = { boxes, depth, scale, splay };
+  const data = { boxes, depth, scale, splay, phase };
   pattern.bounds.set(card, data);
   return data;
 }
@@ -305,7 +311,7 @@ export function unfoldMid(texture, card, focus, reach) {
 function expand(pattern, card, focus, reach) {
   const { weights, offsets, parts } = pattern;
   const { position, shelter, color } = card.attributes;
-  const { depth, scale, splay } = layout(pattern, card);
+  const { depth, scale, splay, phase } = layout(pattern, card);
   const mask = new Uint8Array(pattern.cells.length);
   const size = select(pattern, card, focus, reach, mask);
   const full = size === pattern.indices.length;
@@ -328,6 +334,13 @@ function expand(pattern, card, focus, reach) {
   let face = 0;
   for (const part of parts) {
     if (!full && !mask[part.slot]) continue;
+    // Give each unfolded blade a repeatable fingerprint. Use its original
+    // part address, not the compacted index, as patches enter/leave the eye.
+    // u > 1 is reserved for untextured blades. v keeps the LOD tag.
+    const blade = pattern.uv.getY(part.first) < .5 && pattern.uv.getY(part.first) > .4;
+    const id = Math.sin(phase * .723 + part.first * .61803398875) * 2735.11;
+    const key = id - Math.floor(id);
+    const pigment = blade ? 2 + key : .501;
     const displacement = next - part.first;
     for (let i = part.index; i < part.last; i += 1) {
       indices[face] = pattern.indices[i] + displacement;
@@ -350,9 +363,10 @@ function expand(pattern, card, focus, reach) {
         shade[n] = Math.max(-127, Math.min(127, Math.round(dim)));
       }
       for (let k = 0; k < 2; k += 1) {
-        uv[2 * next + k] = pattern.uv.array[2 * i + k];
         bladeUV[2 * next + k] = pattern.bladeUV.array[2 * i + k];
       }
+      uv[2 * next] = pigment;
+      uv[2 * next + 1] = pattern.uv.array[2 * i + 1];
       next += 1;
     }
   }

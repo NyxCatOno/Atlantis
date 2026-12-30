@@ -3,7 +3,8 @@ import test from 'node:test';
 import * as THREE from 'three';
 import nightFires, { hearths } from '../src/nightFires.js';
 import { skyTime } from '../src/day.js';
-import { votiveFixtures, votiveLamps } from '../src/votiveLights.js';
+import { lampCenter } from '../src/fireShadows.js';
+import { templeShadows, votiveFixtures, votiveLamps } from '../src/votiveLights.js';
 
 function builder() {
   const bronze = new THREE.MeshStandardMaterial();
@@ -92,4 +93,29 @@ test('白天熄火，午夜從廣場和遠處俯瞰仍保有相同殿燈', () =>
     assert.equal(fire.material.uniforms.afterDark.value, 1);
     assert.equal(fire.count, hearths(builder()).length);
   }
+});
+
+test('全殿七十八盞燈與實際燈心對齊，陰影槽位改派與清空都不殘留', () => {
+  const lamps = hearths(builder()).filter((p) => p.row || p.y === 53.13);
+  const centers = lamps.map((p) => lampCenter({ ...p, y: p.y + p.holder * .449 }));
+  assert.equal(centers.length, 78);
+  const { slots, update } = templeShadows();
+  const lengths = [4, 8, 7, 4, 7, 5, 4].flatMap((n) => [n, n]);
+  const unpack = () => lengths.flatMap((count, bank) => (
+    Array.from({ length: count }, (_, i) => (slots[bank] >> (3 * i)) & 7)
+  ));
+  const lights = Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 0, 0));
+  centers.forEach(({ x, y, z }, index) => {
+    const slot = index % lights.length;
+    lights[slot].set(x, y, z, index % 2 ? 1 : -1);
+    update(lights);
+    const expected = centers.map((p) => {
+      const first = lights.findIndex((l) => l.w && p.distanceToSquared(l) <= .008);
+      return first === -1 ? lights.length : first;
+    });
+    assert.deepEqual(unpack(), expected);
+  });
+  lights.forEach((l) => { l.w = 0; });
+  update(lights);
+  assert.ok(unpack().every((slot) => slot === lights.length));
 });

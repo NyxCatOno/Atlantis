@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { parcels, span } from './oliveFields.js';
 import { ridgeLight } from './ridgeLight.js';
+import { streetDistance } from './landUse.js';
 import { seeded } from './builder.js';
 
 // 山腳平原的田界、灌溉溝與畦紋。地塊只生成一次，依實際地勢投影。
@@ -124,7 +125,7 @@ export default function countryside(b, rnd, streets, woodland) {
     shader.vertexShader = vary + 'attribute float habitat; attribute float hollow;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\n vHill = position; vHabitat = habitat; vSlope = vec4(normal,hollow);',
     );
-    shader.fragmentShader = vary + ridgeLight + `
+    shader.fragmentShader = vary + ridgeLight + streetDistance + `
       uniform sampler2D mosaicMap;
       uniform sampler2D forestMap;
       uniform sampler2D urbanMap;
@@ -161,7 +162,11 @@ export default function countryside(b, rnd, streets, woodland) {
         }
         float road = clamp(.28 + .27*cloud + .31*grain + 2.55*chalk,.52,1.57);
         vec3 stone = vec3(.53,.454,.358) * road;
-        float shade = (.58 + .42*site.r) * (.69 + .31*site.b);
+        // In fields without a building or tree overhead, the red channel
+        // holds the width of the worn path instead of contact occlusion.
+        float travel = smoothstep(.73,.98,site.b)*(1.-smoothstep(.018,.16,site.a));
+        float track = max(.0,site.b-site.r)*travel;
+        float shade = (.58 + .42*(site.r+track)) * (.69 + .31*site.b);
         vec3 turf = vec3(.13,.15,.046) * (.61 + .25*grain + .43*ridge);
         float quay = 1. - smoothstep(1760.,2420., r);
         stone = mix(stone,vec3(.62,.464,.311)*(.78 + .44*road),quay);
@@ -256,9 +261,35 @@ export default function countryside(b, rnd, streets, woodland) {
           microNormal.xz += closeGround * smoothstep(.034,.21,plot)
             * clamp(2.1*(dust.rg-leaf.gr),vec2(-.27),vec2(.27));
         }
-        stone = mix(stone,openLand,smoothstep(.048,.314,plot));
+        // The broader footprint samples the adjacent yards, not the roof
+        // directly overhead. Break up the field margin without moving the road.
+        vec3 block = textureLod(urbanMap,.5+p/12800.,1.72).rgb;
+        float silt = clamp(.48*grain+.36*ridge+.16*loess,.15,1.36);
+        float edge = smoothstep(1736.,1800.,r)*(1.-smoothstep(6110.,6360.,r));
+        float street = streetDistance(p,r);
+        float wheel = street + 1.9*(grain-.74) + 1.1*(loess-.91);
+        float pixel = min(6.,.42*max(length(dx),length(dy)));
+        float shoulder = smoothstep(3.-pixel,11.+pixel,wheel);
+        float root = smoothstep(.015,.18,block.g);
+        float court = 1.-smoothstep(.54,.99,.4*site.b+.6*block.b);
+        float border = smoothstep(.06,.32,plot+.43*block.g+.12*(silt-.75));
+        float verge = edge*shoulder*(1.-closeGround*.65);
+        vec3 clay = vec3(.34,.232,.144)*(.42+.78*silt);
+        vec3 scrub = mix(vec3(.22,.167,.086),vec3(.123,.151,.057),root);
+        vec3 soil = mix(clay,scrub*(.51+.81*silt),border);
+        float wash = smoothstep(.32,1.05,.62*silt+.19*ridge+.19*loess);
+        stone = mix(stone,soil,verge*clamp(.12+.34*wash+.58*court+.49*border,.0,.88));
+        float plotEdge = mix(smoothstep(.048,.314,plot),border,verge*.75);
+        openLand = mix(openLand,scrub*(.42+.79*silt),verge*quay*root*(.33+.39*wash));
+        stone = mix(stone,openLand,plotEdge);
+        float rut = 1.-smoothstep(.4,1.56+pixel,abs(wheel-2.45));
+        stone *= 1.-edge*(1.-shoulder)*(.07+.14*rut/(1.+pixel));
+        stone *= 1.-edge*(1.-closeRoad)*(.11+.24*wash);
+        float tread = smoothstep(.28,.65,track+.13*(grain-.75)+.12*(loess-.87));
+        vec3 pathBed = vec3(.35,.24,.137)*clamp(.25+.56*silt+.21*loess,.47,1.31);
+        stone = mix(stone,pathBed,tread*edge*.88);
         float meadow = smoothstep(.39,.84,plot+.12*(grain-.92));
-        diffuseColor.rgb = mix(stone,turf,meadow) * mix(shade,1.,quay*.73);
+        diffuseColor.rgb = mix(stone,turf,meadow) * mix(shade,1.,quay*(.73-.47*edge));
         #if NUM_DIR_LIGHTS > 0
           vec3 sun = inverseTransformDirection(directionalLights[0].direction,viewMatrix);
           vec2 dir = sun.xz / max(.001,length(sun.xz));
@@ -268,9 +299,12 @@ export default function countryside(b, rnd, streets, woodland) {
           float projected = 0.;
           for(int i=0; i<5; ++i) {
             float dist = (4. + 6.5*float(i) + float(i*i)*max(0.,1.-slope))*stride;
-            float h = texture2D(urbanMap,.5 + (p + dir*dist)/12800.).a * 51.;
+            vec4 cover = texture2D(urbanMap,.5 + (p + dir*dist)/12800.);
+            float h = cover.a * 51.;
             float penumbra = 1.25 + .063*dist;
-            projected = max(projected,smoothstep(.0,2.*penumbra,h - dist*slope));
+            float leafy = smoothstep(.34,.73,cover.g);
+            float gap = mix(1.,clamp(.39+.29*grain+.21*loess,.44,1.),leafy);
+            projected = max(projected,gap*smoothstep(.0,2.*penumbra,h - dist*slope));
           }
           float contact = projected * (.25 + .29*smoothstep(1940.,2850.,r));
           diffuseColor.rgb *= 1. - contact*vec3(1.,.91,.73);

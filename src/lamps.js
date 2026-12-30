@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { seeded } from './builder.js';
+import { cupDepths } from './votiveLights.js';
 
 // 殿內雙列銅盞。燈芯與燈焰是獨立曲面，以每盞的實際位置給出不一致的顫動。
 export default function lamps(b) {
@@ -43,7 +44,7 @@ export default function lamps(b) {
     pos.setX(i, pos.getX(i) + t * t * .74 - Math.sin(t * Math.PI * 2) * .09);
   }
   [-5.53, 5.53].forEach((x) => {
-    [-1, -12, -24.15, -49.4].forEach((z) => {
+    cupDepths.forEach((z) => {
       b.cyl(oil, x, 52.909, z, .647, .626, .12, 32);
       for (let i = 0; i < 7; i += 1) {
         const arc = (i * 2 * Math.PI) / 7;
@@ -74,7 +75,9 @@ if (inHall>.001) {
   float flux = 1. + sin(cycle)*.058 + .037*sin(cycle*1.66);
   vec2 oilVisibility = vStone.x>0. ? cupReach.zw : cupReach.xy;
   float access = (nearest == -49.4 || nearest == -12.) ? oilVisibility.x : oilVisibility.y;
-  access = flameReach(vec3(5.53*sign(vStone.x),53.286,nearest),vStone,f,access);
+  int cup = nearest == -1. ? 0 : nearest == -12. ? 1 : nearest == -24.15 ? 2 : 3;
+  int firstCup = vStone.x==0. ? 0 : templeStart(int(vStone.x>0.),cup);
+  access = flameReachFrom(vec3(5.53*sign(vStone.x),53.286,nearest),vStone,f,access,firstCup);
   vec3 radiance = lightTint*inHall*fall*flux*(.17+.83*access);
   reflectedLight.indirectDiffuse += radiance*diffuseColor.rgb*(.18+2.3*nl);
   float gloss = max(0.,dot(mirrorDir,normalize(ray)));

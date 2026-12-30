@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { sceneTexture } from './sceneTextures.js';
+import plantSun from './plantSun.js';
 
 const tau = 2 * Math.PI;
 const up = new THREE.Vector3(0, 1, 0);
@@ -67,9 +68,14 @@ bark.onBeforeCompile = (shader) => {
     diffuseColor.rgb *= (.69 + .49*fissure) * (.74 + min(.62,stain + 1.76*crust));
     // Split the bark into islands of pale lichen. Keep the dark, moist
     // channels between them, even on the shaded side of a fork.
-    float film = smoothstep(.113,.256,stain+.73*crust+.27*mottling.r);
+    float film = smoothstep(.143,.298,stain+.59*crust+.19*mottling.r);
     vec3 bloom = mix(vec3(.069,.081,.058),vec3(.034,.051,.022),root);
-    diffuseColor.rgb += bloom * (.54*lichen + .46*film) * (.27 + .73*fissure);
+    // Lichen colonises the raised plates first, leaving the crevices
+    // darker and warmer than the exposed upper bark.
+    float plate = (.43*lichen + .57*film) * (.09 + .91*fissure);
+    float split = (1.-fissure) * (1.-smoothstep(.05,.18,crust));
+    diffuseColor.rgb *= mix(vec3(1.),vec3(.81,.62,.5),split);
+    diffuseColor.rgb += bloom * plate;
     // 樹穴、碎屑與主幹共用一個批次。整數 UV 偏移只標示表層材質，不影響重複採樣。
     float humus = step(30.,vMapUv.x);
     float litter = smoothstep(.19,.27,crust) * smoothstep(.12,.24,stain);
@@ -87,7 +93,7 @@ bark.onBeforeCompile = (shader) => {
     float occlusion = 1. - smoothstep(.01,.43,vBark.w + .29 * crust);
     outgoingLight *= (1. - .39 * root - .32 * occlusion + .18 * humus);
     outgoingLight += reflectedLight.indirectDiffuse * (1.-humus)
-      * (.43 + .47 * vCollar + .51 * film) * (1.-.63*root);
+      * (.37 + .19 * vCollar + .4 * plate) * (1.-.63*root);
     #include <opaque_fragment>
   `);
 };
@@ -103,7 +109,7 @@ function knot(trunk, row, side, radius) {
   const right = new THREE.Vector3().crossVectors(up, face).normalize();
   const rise = new THREE.Vector3().crossVectors(face, right).normalize();
   const profile = [[1.8, -0.63], [1.36, .16], [.86, .52], [.52, .51], [.34, .13], [.19, -.23]];
-  const segments = 12;
+  const segments = 8;
   const geo = new THREE.PlaneGeometry(1, 1, segments, profile.length - 1);
   const offset = new THREE.Vector3();
   profile.forEach(([r, h], j) => {
@@ -130,17 +136,17 @@ export function limb(points, radii, sides = 6, roughness = 0.1) {
   // 向心曲線避免短枝在急彎折返。只細分走近能看清的枝幹。
   const cuts = trunk ? 4 : 2;
   const smooth = sides >= 7 && roughness > 0.02;
-  const path = smooth
-    ? new THREE.CatmullRomCurve3(anchors).getPoints(cuts * (points.length - 1)) : anchors;
-  // 木質分枝在轉折前後逐漸換向，兩端仍留在母枝和葉柄的接合點。
-  if (smooth && !trunk && radii[0] > .006) {
-    for (let i = 2; i < path.length - 1; i += 2) {
-      const mid = path[i - 1].clone().lerp(path[i + 1], .5);
-      path[i].lerp(mid, .34);
-    }
-  }
+  // Transfer the trunk scar's extra rings to the two long spans on each
+  // main bough. Keep the original nodes where the smaller branches meet.
+  const scaffold = smooth && sides === 8 && points.length === 5 && radii[0] > .012;
+  const stations = scaffold ? [0, .5, 1, 4 / 3, 5 / 3, 2, 7 / 3, 8 / 3, 3, 3.5, 4] : null;
+  const curve = smooth ? new THREE.CatmullRomCurve3(anchors) : null;
+  let path = anchors;
+  if (stations) path = stations.map((f) => curve.getPoint(f / 4));
+  else if (smooth) path = curve.getPoints(cuts * (points.length - 1));
   const last = path.length - 1;
-  const geo = new THREE.CylinderGeometry(1, 1, 1, sides, last, true);
+  const radial = scaffold ? 7 : sides;
+  const geo = new THREE.CylinderGeometry(1, 1, 1, radial, last, true);
   const { position, uv, normal } = geo.attributes;
   const tangent = up.clone();
   const delta = new THREE.Quaternion();
@@ -149,6 +155,37 @@ export function limb(points, radii, sides = 6, roughness = 0.1) {
   const perimeter = tau * radii[0];
   const repeat = Math.max(1, Math.round(perimeter * 4));
   const phase = points[1][0] * 23 + points.at(-1)[2] * 68 + radii[0] * 85;
+  // Let each internode bow across the chord in a different direction.
+  // Save the original control rings to constrain the bends at forks.
+  if (smooth && radii[0] >= .008) {
+    for (let j = 1; j < last; j += 1) {
+      const f = stations ? stations[j] : j / cuts;
+      if (Number.isInteger(f)) continue;
+      const segment = Math.floor(f);
+      const angle = phase + segment * 2.17;
+      const bow = Math.sin(Math.PI * (f - segment)) * radii[segment];
+      const shift = Math.min(bow * .37, anchors[segment].distanceTo(anchors[segment + 1]) * .084);
+      path[j].x += Math.sin(angle) * shift;
+      path[j].z += Math.cos(angle) * shift;
+    }
+  }
+  if (smooth && !trunk && radii[0] > .006) {
+    // Round a turn in proportion to its two chord lengths. Pulling a
+    // short fork towards the midpoint of a long shoot can detach it.
+    // A child attachment must stay inside the wood after smoothing.
+    const deltaPoint = new THREE.Vector3();
+    for (let j = 1; j < last; j += 1) {
+      const a = path[j - 1];
+      const b = path[j + 1];
+      const left = a.distanceTo(path[j]);
+      const right = b.distanceTo(path[j]);
+      const weight = left / Math.max(1e-8, left + right);
+      const f = stations ? stations[j] : j / cuts;
+      deltaPoint.lerpVectors(a, b, weight).sub(path[j]).multiplyScalar(Number.isInteger(f) ? .58 : .21);
+      const radius = radii[Math.floor(f)];
+      path[j].add(deltaPoint.clampLength(0, .47 * radius));
+    }
+  }
   let length = 0;
   path.forEach((point, j) => {
     const next = path[Math.min(last, j + 1)];
@@ -159,12 +196,16 @@ export function limb(points, radii, sides = 6, roughness = 0.1) {
     tangent.copy(dir);
     length += point.distanceTo(prev);
     const u = j / last;
-    const f = u * (radii.length - 1);
+    const f = stations ? stations[j] : u * (radii.length - 1);
     const low = Math.min(Math.floor(f), radii.length - 2);
     const girth = THREE.MathUtils.lerp(radii[low], radii[low + 1], f - low);
-    for (let i = 0; i <= sides; i += 1) {
-      const k = (last - j) * (sides + 1) + i;
-      const a = tau * i / sides + 0.16 * Math.sin(f + phase);
+    // Twist the grain around compression wood. Quantise only the
+    // rotation so the duplicated seam retains an exact integer wrap.
+    const turn = .087 * Math.sin(f * 1.82 + phase) + .037 * Math.sin(f * 3.37 + phase * .57);
+    const grain = Math.round((Math.sin(phase) * .41 + turn) * 1024) / 1024;
+    for (let i = 0; i <= radial; i += 1) {
+      const k = (last - j) * (radial + 1) + i;
+      const a = tau * i / radial + 0.16 * Math.sin(f + phase);
       const furrow = 0.65 * Math.cos(5 * a + f * 0.41)
         + 0.82 * Math.sin(3 * a - f * 0.48 + phase) + 0.35 * Math.cos(9 * a - f);
       let r = girth * (1 + roughness * furrow * (1 - 0.51 * u));
@@ -172,19 +213,23 @@ export function limb(points, radii, sides = 6, roughness = 0.1) {
         const rib = Math.sin(7 * a - f * 1.44) + Math.sin(13 * a + 0.87 * f);
         const bulge = Math.cos(2 * a + phase - f * 0.87) * 0.5 + 0.5;
         r *= 1 + 0.042 * rib + 0.13 * bulge * bulge;
+      } else if (smooth && radii[0] >= .008) {
+        const collar = .5 + .5 * Math.cos(tau * f);
+        r *= 1 + .21 * collar * (.55 + .45 * Math.sin(2 * a + phase + f));
       }
       n.set(Math.sin(a), 0, Math.cos(a)).applyQuaternion(ring).multiplyScalar(r).add(point);
       position.setXYZ(k, n.x, n.y, n.z);
-      uv.setXY(k, repeat * i / sides, length * Math.min(repeat / perimeter, 9));
+      const ripple = .024 * Math.sin(a * 3 + f + phase);
+      uv.setXY(k, repeat * i / radial + grain, length * Math.min(repeat / perimeter, 9) + ripple);
     }
   });
   geo.computeVertexNormals();
   for (let j = 0; j <= last; j += 1) {
-    const k = j * (sides + 1);
-    n.fromBufferAttribute(normal, k).add(new THREE.Vector3().fromBufferAttribute(normal, k + sides));
+    const k = j * (radial + 1);
+    n.fromBufferAttribute(normal, k).add(new THREE.Vector3().fromBufferAttribute(normal, k + radial));
     n.normalize();
     normal.setXYZ(k, n.x, n.y, n.z);
-    normal.setXYZ(k + sides, n.x, n.y, n.z);
+    normal.setXYZ(k + radial, n.x, n.y, n.z);
   }
   if (!trunk || last < 12) return geo;
   return mergeGeometries([
@@ -232,6 +277,18 @@ export function rootFlare(radius, stemHeight, count) {
   return roots;
 }
 
+// Short, dormant spurs survive on the inner bend of the older boughs.
+// The base starts inside the supporting ring, the tip tapers into a scar.
+export function dormantSpur(origin, angle, radius, lean) {
+  const [x, y, z] = origin;
+  const dx = Math.sin(angle) * radius;
+  const dz = Math.cos(angle) * radius;
+  const heel = [x + 1.14 * dx, y + .47 * radius, z + 1.14 * dz];
+  const end = [x + 1.76 * dx - lean * dz, y + radius * (1.26 + lean),
+    z + 1.76 * dz + lean * dx];
+  return limb([origin, heel, end], [.62 * radius, .39 * radius, .076 * radius], 4, .17);
+}
+
 // 遠處用同一樹形的簡化版，以免極細枝條在高空形成閃點。
 export function branchingTree(seed) {
   const woodwork = rootFlare(0.045, 0.144, 6);
@@ -242,7 +299,7 @@ export function branchingTree(seed) {
   const center = [[0, -.013, 0], [0, .026, 0], [.011, .129, .009],
     fork, crook, [0.025, 0.548, 0], [-0.02, 0.794, 0]];
   const radii = [0.058, 0.044, 0.034, 0.035, 0.026, 0.017, 0.003];
-  woodwork.push(limb(center, radii, 25, 0.14));
+  woodwork.push(limb(center, radii, 23, 0.14));
   const profile = [0, 2, 3, 5, 6];
   const far = [limb(profile.map((i) => center[i]), profile.map((i) => radii[i]), 5, .02)];
   for (let j = 0; j < 9; j += 1) {
@@ -250,10 +307,11 @@ export function branchingTree(seed) {
     const x = Math.sin(a);
     const z = Math.cos(a);
     const warp = Math.cos(a * 4.1);
-    const y = .486 + j * .031 + .042 * warp;
+    const gap = Math.cos(a * 2 + seed * 1.81);
+    const y = .486 + j * .031 + .049 * warp + .043 * gap;
     const start = j < 4 ? fork : crook;
     const joint = [x * .159 + z * .04 * warp, y - .056, z * .159 - x * .041 * warp];
-    const span = 0.296 + 0.051 * Math.sin(a * 15);
+    const span = 0.294 + 0.062 * Math.sin(a * 15) - .049 * gap;
     const reach = .088 + .033 * Math.sin(a * 2.12);
     const elbow = [x * reach - z * .022, y - .133 - .032 * warp, z * reach + x * .029];
     // 枝領在主幹內開始，分叉高度錯開，避免一圈完全相同的切口。
@@ -266,6 +324,7 @@ export function branchingTree(seed) {
     tips.push(end);
     woodwork.push(limb([foot, shoulder, elbow, joint, end],
       [0.021, 0.022, 0.013, 0.007, 0.001].map((r) => r * taper), 8));
+    if (j % 3 === 0) woodwork.push(dormantSpur(elbow, a + 1.15, .014 * taper, warp * .72));
     for (let s = -1; s <= 1; s += 2) {
       const lean = s * (.086 + .034 * warp);
       const knee = [x * .206 + z * lean, y + .053 * warp * s, z * .206 - x * lean];
@@ -300,11 +359,13 @@ export function branchingTree(seed) {
 // 日光、晚霞和月光共用同一盞方向光。透射亮度與入射能量一同變化。
 export const leafIrradiance = `
   vec3 leafLight = vec3(0.);
+  vec3 leafSky = vec3(0.);
+  #if NUM_HEMI_LIGHTS > 0
+    // The open sky remains cool even when the solar disk is occluded.
+    leafSky = hemisphereLights[0].skyColor;
+  #endif
   #if NUM_DIR_LIGHTS > 0 && defined(RE_Direct)
-    // Three has already applied the city and local shadow maps to the
-    // single sun/moon light here. Leave a diffuse floor for canopy bounce.
-    vec3 filteredSun = mix(directLight.color, directionalLights[0].color, .19);
-    leafLight = min(vec3(1.),filteredSun * vec3(.26,.33,.49));
+    leafLight = min(vec3(1.),directLight.color * vec3(.213,.267,.397) + .32*leafSky);
   #endif
 `;
 
@@ -320,8 +381,14 @@ export function foliage(mat, strength = 0.22) {
       float facingSky = max(0., inverseTransformDirection(normal, viewMatrix).y);
       float transmission = .22 + .45 * facingSky;
       #if NUM_DIR_LIGHTS > 0 && defined(RE_Direct)
-        float halo = max(0., -dot(directLight.direction, normalize(vViewPosition)));
-        transmission += .47 * halo * halo + .38 * max(0., -dot(normal, directLight.direction));
+        vec3 leafEye = normalize(vViewPosition);
+        float halo = max(0., -dot(directLight.direction, leafEye));
+        float face = dot(normal,leafEye);
+        float back = max(0.,-dot(normal,directLight.direction)*sign(face));
+        float rim = plantRim(face,back,halo,directLight.color);
+        float through = (.38 + .47*halo*halo) * back + .87*rim;
+        outgoingLight += diffuseColor.rgb * leafTint * directLight.color * RECIPROCAL_PI
+          * vec3(1.19,1.09,.51) * through ${grass ? '* bladeFilm' : ''};
       #endif
       ${grass ? 'transmission *= bladeFilm;' : ''}
       ${leafIrradiance}
@@ -329,7 +396,18 @@ export function foliage(mat, strength = 0.22) {
     `;
     if (grass) {
       shader.vertexShader = 'varying vec2 vBlade; attribute vec2 bladeUV;\n'
-        + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBlade = bladeUV;');
+        + shader.vertexShader.replace('#include <begin_vertex>', `
+          #include <begin_vertex>
+          vBlade = bladeUV;
+          // Exposed tufts lose chlorophyll and the long blades fold
+          // down first. Fallen leaves, stones and root positions stay put.
+          float site = fract(dot(instanceMatrix[3].xz,vec2(.367,.591)));
+          float tip = max(0.,bladeUV.y);
+          float dry = smoothstep(.42,.96,site) * tip;
+          transformed.y -= dry * tip * max(0.,position.y-.038) * .64;
+          transformed.xz *= 1.-.134*tip*site;
+          vColor.rgb *= vec3(1.) + dry * vec3(.34,-.17,-.26);
+        `);
       shader.fragmentShader = 'varying vec2 vBlade;\n' + shader.fragmentShader
         .replace('#include <color_fragment>', `
           #include <color_fragment>
@@ -341,7 +419,7 @@ export function foliage(mat, strength = 0.22) {
           float bladeFilm = tissue * (.55 + .86 * vBlade.y) * (1. - .56 * rib);
         `);
     }
-    shader.fragmentShader = 'uniform float leafTint;\n' + shader.fragmentShader
+    shader.fragmentShader = plantSun + 'uniform float leafTint;\n' + shader.fragmentShader
       .replace(normal, `${normal}\nnormal *= faceDirection;`)
       .replace(output, glow + output);
   };

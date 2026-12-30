@@ -64,8 +64,13 @@ function streetFace(front) {
     const { x, y, w, h } = bay;
     const top = y + h;
     const mid = y + h * .5;
-    timber.box(x, top + .063 * dy,.112,w + .64 * dx,.16 * dy,.246);
-    timber.box(x, top + .15 * dy,.126,w + .72 * dx,.042 * dy,.31);
+    if (bay.galleryColumn === 0) {
+      timber.box(0, top + .063 * dy, .112, 1, .16 * dy, .246);
+      timber.box(0, top + .15 * dy, .126, 1, .042 * dy, .31);
+    } else if (bay.galleryColumn == null) {
+      timber.box(x, top + .063 * dy, .112, w + .64 * dx, .16 * dy, .246);
+      timber.box(x, top + .15 * dy, .126, w + .72 * dx, .042 * dy, .31);
+    }
     for (const side of [-1,1]) {
       timber.box(x + side * (w * .5 + .036 * dx), mid,.051,.094 * dx,h,.138);
     }

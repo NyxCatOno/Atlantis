@@ -7,6 +7,25 @@ const { smoothstep, lerp } = MathUtils;
 // 港岸街市、緩坡聚落與零星的農家共用同一組地界。
 const routes = [.49, 1.26, 1.87, 2.67, 3.07, 4.01, 4.62, 5.43, 5.91]
   .map((a) => ({ sin: Math.sin(a), cos: Math.cos(a) }));
+
+// Keep the painted track inside the setbacks used to place each home.
+// Each road is a half-line. Its extension behind the port is not a street.
+export const streetDistance = `
+  float streetDistance(vec2 p, float r) {
+    const vec2 axes[${routes.length}] = vec2[${routes.length}](
+      ${routes.map(({ sin, cos }) => `vec2(${sin.toFixed(8)},${cos.toFixed(8)})`).join(', ')}
+    );
+    float bend = 111.*sin(r*.0027+p.x*.0012) + 22.*sin(r*.0064+p.y*.0021);
+    float d = min(abs(r-2937.-168.*sin(p.x*.0024+p.y*.0032)),
+      abs(r-4729.-323.*sin(p.x*.0018-p.y*.0014)-95.*sin(p.x*.004)));
+    for (int i=0; i<${routes.length}; ++i) {
+      vec2 axis = axes[i];
+      if (dot(p,axis)>0.) d = min(d,abs(p.x*axis.y-p.y*axis.x+bend));
+    }
+    return d;
+  }
+`;
+
 const villages = new ImprovedNoise();
 export default function landUse(x, z) {
   const r = Math.hypot(x, z);

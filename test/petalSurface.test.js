@@ -7,6 +7,7 @@ import { husk } from '../src/botany.js';
 import flowerbeds from '../src/flowerbeds.js';
 import { palmStem } from '../src/gardenPlants.js';
 import petals from '../src/petalSurface.js';
+import plantSun from '../src/plantSun.js';
 import { overhang, undergrowth, wildflowers } from '../src/wildflowers.js';
 
 test('花瓣、花藥、葉與芒使用固定的逐片色紋，各層級保留有效法線', () => {
@@ -47,6 +48,8 @@ test('花瓣透射使用套入陰影後的日月光，無須額外貼圖或材�
   petals().onBeforeCompile(shader);
   assert.match(shader.vertexShader, /attribute vec2 pigment/);
   assert.match(shader.fragmentShader, /dFdx\(tissueHeight\)/);
+  assert.ok(shader.fragmentShader.includes(plantSun));
+  assert.match(shader.fragmentShader, /plantRim\(facing,through,angle,directLight\.color\)/);
   assert.match(shader.fragmentShader, /#include <lights_fragment_begin>[\s\S]*transmitted \* directLight.color/);
   assert.doesNotMatch(shader.fragmentShader, /directionalLights\[0\].color/);
   assert.deepEqual(shader.uniforms, {});

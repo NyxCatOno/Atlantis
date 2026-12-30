@@ -1,5 +1,5 @@
 import { MathUtils } from 'three';
-import { sequence, tau } from './peopleMesh.js';
+import { sequence, sides, tau } from './peopleMesh.js';
 
 const { cos, sin, abs, PI } = Math;
 
@@ -25,16 +25,17 @@ export default function braid(g, style, side, length, metal, filament) {
       const gather = MathUtils.smoothstep(t, .86, 1);
       const taper = .96 - .43 * t - .25 * gather;
       const bend = sin(PI * t);
-      const turns = knots * (.87 * t + .13 * t * t) + .041 * bend * sin(phase + 10 * t);
+      const turns = knots * (.87 * t + .13 * t * t) + .063 * bend * sin(phase + 10 * t);
       const a = tau * turns + offset + phase;
-      const curl = .44 * sin(phase + 5.5 * t);
-      const u = .0137 * sin(a);
-      const v = .0084 * sin(2 * a);
-      const centreX = x - lean * (1 - t) + side * .008 * bend;
+      const curl = .49 * sin(phase + 5.5 * t) + .146 * cos(phase + 17 * t) * bend;
+      const fullness = 1 + bend * (.15 * sin(16 * t + offset) + .078 * cos(a + .24));
+      const u = .0137 * sin(a) * fullness;
+      const v = .0084 * sin(2 * a) * fullness;
+      const centreX = x - lean * (1 - t) + side * (.008 + .0033 * cos(11 * t + phase)) * bend;
       const centreZ = z - (.073 + z) * (1 - t) - .011 * bend;
       const dx = side * (u * cos(curl) - v * sin(curl)) * taper;
       const dz = (u * sin(curl) + v * cos(curl)) * taper;
-      const r = .0092 * taper * (1 + .093 * cos(2 * a + .4) + .078 * sin(7 * t + offset));
+      const r = .009 * taper * (1 + .094 * cos(2 * a + .4) + .099 * sin(7 * t + offset));
       return [centreX + dx, y + (1 - t) * reach, centreZ + dz, r,
         tint * (1.02 + .16 * sin(2 * a) - .27 * gather), centreX, centreZ];
     });
@@ -49,10 +50,11 @@ export default function braid(g, style, side, length, metal, filament) {
         const dx = g.positions[i] - px;
         const dz = g.positions[i + 2] - pz;
         const indent = MathUtils.smoothstep(dx * (cx - px) + dz * (cz - pz), -.00002, .00009);
-        const swell = .102 * sin(k * tau * .375 + j * .25 + h) - .1 * indent;
+        const ridge = sin(k * tau * .375 + j * .18 + h + phase);
+        const swell = .137 * ridge + .087 * sin(k * PI * .5 + j * .11) - .16 * indent;
         g.positions[i] += dx * swell;
-        g.positions[i + 2] += dz * (swell - .09);
-        const shade = 1 - .55 * indent + .11 * cos(k * 3 + .21 * j + phase);
+        g.positions[i + 2] += dz * (swell - .14);
+        const shade = (1 - .68 * indent) * (1 + .33 * ridge + .17 * cos(k * 3 + .21 * j + phase));
         for (let c = 0; c < 3; c += 1) g.colors[i + c] *= shade;
         g.uv[id * 2] = abs(k - 4) * .23;
         g.uv[id * 2 + 1] = -1.1 - j * .086 - h * .13;
@@ -75,20 +77,45 @@ export default function braid(g, style, side, length, metal, filament) {
           k = q;
         }
       }
-      k += i % 3;
+      // 細絲離開辮緣，寬綹隨髮束起伏。用截面上的相鄰採樣點決定髮帶寬度，
+      // 使每一綹都朝向當地髮面，不會垂到肩上就轉成側對鏡頭的薄線。
+      k += count + (i % 3) - 1;
       const narrow = i % 3 === 0;
-      const r = narrow ? .00017 + .00014 * random() : .00031 + .00034 * random();
-      const lift = narrow ? .64 + .39 * random() : .26 + .28 * random();
-      const tone = (.51 + 1.84 * random()) * tint;
-      const flyaway = Array.from({ length: 5 }, (_, j) => {
-        const point = lockPoint(start + j, k) * 3;
-        const [px, py, pz] = path[start + j];
+      const r = narrow ? .00012 + .00013 * random() : .00037 + .00044 * random();
+      const lift = narrow ? .89 + .53 * random() : .35 + .33 * random();
+      const tone = (.38 + 2.89 * random()) * tint;
+      const p = g.positions;
+      const base = p.length;
+      for (let j = 0; j <= 4; j += 1) {
+        const index = start + j;
+        const point = lockPoint(index, k) * 3;
+        const a = lockPoint(index, k - 1) * 3;
+        const b = lockPoint(index, k + 1) * 3;
+        const [px, py, pz] = path[index];
         const arch = sin(j * PI / 4);
-        const scale = .87 + lift * arch;
-        return [px + (g.positions[point] - px) * scale, py + (g.positions[point + 1] - py) * scale,
-          pz + (g.positions[point + 2] - pz) * scale, r * (.14 + .86 * arch), tone];
-      });
-      filament(g, flyaway, hair, 2);
+        const scale = .89 + lift * arch;
+        const dx = p[b] - p[a];
+        const dy = p[b + 1] - p[a + 1];
+        const dz = p[b + 2] - p[a + 2];
+        const width = r * (.08 + .92 * arch) / Math.hypot(dx, dy, dz);
+        const firstPoint = p.length / 3;
+        const drift = .19 * sin(.83 * i + j * .91) * arch;
+        for (const edge of sides) {
+          const d = drift + edge * width;
+          g.vertex(px + (p[point] - px) * scale + d * dx,
+            py + (p[point + 1] - py) * scale + d * dy,
+            pz + (p[point + 2] - pz) * scale + d * dz,
+            hair, 2, tone * (.49 + .55 * arch), -arch);
+        }
+        if (j) g.band(firstPoint - 2, 2, false);
+      }
+      // 跨過兩股交織處的散絲沿弧線收回，不跟著下面的髮束急折。
+      for (let c = base; c < base + 6; c += 1) {
+        const middle = p[c + 12];
+        p[c + 12] = middle * .54 + .23 * (p[c + 6] + p[c + 18]);
+        p[c + 6] = p[c + 6] * .5 + .25 * (p[c] + middle);
+        p[c + 18] = p[c + 18] * .5 + .25 * (p[c + 24] + middle);
+      }
     }
   }
   // 翻邊金箍箍住三束交叉點，底下留下參差的短穗。

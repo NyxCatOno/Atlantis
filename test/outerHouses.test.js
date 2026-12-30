@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Matrix4, Scene, Vector3 } from 'three';
-import outerCity from '../src/outerCity.js';
+import outerCity, { landUse } from '../src/outerCity.js';
 import splitHouse, { bendStreets, portico, streetBend } from '../src/outerHouses.js';
 import { dryingFrame, quarter, streetTradition } from '../src/outerRoofs.js';
+import { streetHeight } from '../src/hinterland.js';
+import { overlaps } from '../src/precincts.js';
 
 const { abs, sin, cos, min, PI } = Math;
 
@@ -204,4 +206,84 @@ test('Sea gate housing retains the same transforms and batch budget from air to 
     assert.deepEqual(mesh.instanceMatrix.array, aerial[i]);
     assert.equal(mesh.geometry.userData.form, mesh.userData.simple.userData.form);
   }
+});
+
+test('外城住宅沿不同方向成巷，落地屋簷不穿過鄰房、廣場及商路', (t) => {
+  const scene = new Scene();
+  outerCity(scene);
+  const cells = new Map();
+  const key = (x, z) => Math.floor(x / 50) * 1024 + Math.floor(z / 50);
+  const homes = [];
+  let bearing = 0;
+  let sum = 0;
+  let squares = 0;
+  let offGround = 0;
+  let intrusions = 0;
+  for (const mesh of scene.children) {
+    if (mesh.name !== '外城里坊' && mesh.name !== '外城露臺') continue;
+    const m = mesh.instanceMatrix.array;
+    for (let i = 0; i < mesh.count; i += 1) {
+      if (mesh.instanceColor.array[i * 3] < 0) continue;
+      const j = i * 16;
+      const x = m[j + 12];
+      const z = m[j + 14];
+      const angle = Math.atan2(x, z);
+      const w = Math.hypot(m[j], m[j + 2]) / 2;
+      const d = Math.hypot(m[j + 8], m[j + 10]) / 2;
+      const c = m[j] / (2 * w);
+      const s = -m[j + 2] / (2 * w);
+      // 浮點矩陣在六公里處仍有次毫米精度，讓共牆有三毫米容差。
+      const home = { x, z, c, s, angle, w: w - .003, d: d - .003, index: homes.length };
+      homes.push(home);
+      const id = key(x, z);
+      if (!cells.has(id)) cells.set(id, []);
+      cells.get(id).push(home);
+      const eave = .84 * m[j + 5] - 1.21;
+      sum += eave;
+      squares += eave * eave;
+      bearing += cos(4 * (Math.atan2(s, c) - angle));
+      if (abs(m[j + 13] + 1.21 - streetHeight(x, z)) > .001) offGround += 1;
+      const blocked = (u, v) => {
+        const use = landUse(x + c * u + s * v, z - s * u + c * v);
+        return use.street < 5 || use.plaza;
+      };
+      if (blocked(w, d) || blocked(w, -d) || blocked(-w, d) || blocked(-w, -d)) {
+        intrusions += 1;
+      }
+    }
+  }
+  // 方向角乘四同時計入徑向與環向。十米內多為同一院子的側屋，
+  // 量測巷道時另找十至四十五米的最近鄰，碰撞仍檢查整個街區。
+  let contacts = 0;
+  let rows = 0;
+  let samples = 0;
+  for (const a of homes) {
+    let distance = 45 ** 2;
+    let nearest;
+    for (let i = -1; i <= 1; i += 1) {
+      for (let j = -1; j <= 1; j += 1) {
+        const neighbours = cells.get(key(a.x + 50 * i, a.z + 50 * j));
+        if (!neighbours) continue;
+        for (const b of neighbours) {
+          if (a.index < b.index && overlaps(a, b)) contacts += 1;
+          const d = (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
+          if (d >= 100 && d < distance) {
+            nearest = b;
+            distance = d;
+          }
+        }
+      }
+    }
+    if (!nearest) continue;
+    rows += cos(4 * (Math.atan2(a.x - nearest.x, a.z - nearest.z) - a.angle));
+    samples += 1;
+  }
+  const n = homes.length;
+  const variation = Math.sqrt(squares / n - (sum / n) ** 2);
+  t.diagnostic(JSON.stringify({
+    n, samples, bearing: bearing / n, rows: rows / samples, variation, contacts, intrusions, offGround,
+  }));
+  assert.ok(n > 60000 && samples > n * .95);
+  assert.ok(abs(bearing / n) < .4 && abs(rows / samples) < .26 && variation > 4.2);
+  assert.deepEqual({ contacts, intrusions, offGround }, { contacts: 0, intrusions: 0, offGround: 0 });
 });

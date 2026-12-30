@@ -8,16 +8,28 @@ uniform mat4 previousClip;
 uniform vec2 priorJitter;
 uniform vec2 priorLens;
 uniform highp sampler2D priorSurface;
-bool oldSurface(vec3 point, vec2 uv, out vec2 at) {
+// Only the final colour can use a distant sample. Light and AO still
+// require a near match. Limit the depth tolerance to a fraction of the
+// pixel footprint, plus the round-off of a 24-bit depth attachment.
+bool historyPoint(vec3 point, vec2 uv, out vec2 at, bool distant) {
   vec4 clip = previousClip * vec4(point,1.);
-  if (clip.w <= .55 || clip.w > 170.) return false;
+  if (clip.w <= .55 || clip.w > (distant ? 4800. : 170.)) return false;
   at = clip.xy * (.5/clip.w) + .5 + priorJitter;
   vec2 margin = 2. / vec2(textureSize(priorSurface,0));
   if (any(lessThan(at,margin)) || any(greaterThan(at,1.-margin))) return false;
   if (any(greaterThan(abs(uv-at),vec2(.038)))) return false;
   float d = textureLod(priorSurface,at,0.).r;
+  if (d>=1.) return false;
   float priorZ = 1. / dot(priorLens,vec2(d*2.-1.,1.));
-  return abs(priorZ-clip.w) < min(.13,.018*clip.w);
+  float tolerance = min(.13,.018*clip.w);
+  if (distant) {
+    float rounding = abs(priorLens.x)*clip.w*clip.w*1.8e-7;
+    tolerance = max(tolerance,min(2.4,.39*margin.y*clip.w+rounding));
+  }
+  return abs(priorZ-clip.w) < tolerance;
+}
+bool oldSurface(vec3 point, vec2 uv, out vec2 at) {
+  return historyPoint(point,uv,at,false);
 }
 `;
 
@@ -103,10 +115,14 @@ export function frameHistory() {
   function begin(camera, ao, sun, moving, allowed) {
     const target = ao.beautyRenderTarget;
     camera.updateMatrixWorld();
+    // A few metres of travel are a small fraction of the image at
+    // altitude. Keep the street limit on landing or entering the air.
+    const height = Math.min(previousEye.y, camera.position.y);
+    const travel = THREE.MathUtils.clamp((height - 54) * .036, 1.2, 22);
     const use = valid && moving && allowed
       && fov === camera.fov && aspect === camera.aspect && zoom === camera.zoom
       && population === camera.userData.population
-      && previousEye.distanceToSquared(camera.position) < 1.44
+      && previousEye.distanceToSquared(camera.position) < travel * travel
       && Math.abs(previousAngle.dot(camera.quaternion)) > .99965
       && previousLight.distanceToSquared(sun) < .0004;
     uniforms.reuseFrame.value = use;
@@ -154,6 +170,17 @@ vec3 toOpponent(vec3 v) {
 }
 vec3 fromOpponent(vec3 v) {
   return vec3(v.x+v.y-v.z,v.x+v.z,v.x-v.y-v.z);
+}
+// Reuse the neighbourhood already read for microcontrast. With a changing
+// view only fine texture should persist, never a newly uncovered wall,
+// a moving crown silhouette or the previous colour of a sunlit window.
+vec3 distantAverage(vec3 color, vec3 detail, vec2 uv, vec2 at) {
+  vec3 delta = toOpponent(textureLod(history,at,0.).rgb-color);
+  vec3 textureRange = abs(toOpponent(detail));
+  vec3 envelope = vec3(.025,.009,.009)+min(vec3(.072,.023,.023),textureRange*.74);
+  float match = 1.-smoothstep(.058,.182,abs(delta.x)+.45*length(delta.yz));
+  float drift = 1.-smoothstep(.012,.038,length(uv-at));
+  return color + fromOpponent(clamp(delta,-envelope,envelope))*(.48*match*drift);
 }
 vec3 movingAverage(sampler2D frame, vec3 color, vec3 center, vec2 uv, vec2 at) {
   vec3 prev = textureLod(history,at,0.).rgb;

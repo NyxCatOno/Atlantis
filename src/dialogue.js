@@ -110,7 +110,13 @@ export default function dialogue(actor, other, now) {
   const interest = lerp(cue.from, cue.to, smoothstep(t, 0, length));
   const warmth = smoothstep(mood, .081, .91);
   const lift = pulse(elapsed, -.45, -.103, .025, .38);
-  const amused = pulse(elapsed, -.26, .12, .34, .98) * warmth;
+  // 左右顴肌起始時間略有差異，先提起的嘴角也先放鬆。
+  // 聆聽者的反應保留到下一句前，語氣輕的場合較快收起。
+  const lag = .036 + .051 * cue.poise;
+  const end = .72 + .54 * cue.turn;
+  const lead = pulse(elapsed, -.26, .12, .34, end);
+  const trail = pulse(elapsed - lag, -.26, .12, .34, end);
+  const amused = .5 * (lead + trail) * warmth;
   // 聽者可能只是歪頭，也可能稍慢地連點兩次，兩人的回應速度分別取樣。
   const timing = cue.poise;
   const reaction = elapsed * (.68 + .46 * timing);
@@ -132,7 +138,8 @@ export default function dialogue(actor, other, now) {
   cue.interest = engaged * (interest - .32);
   cue.speech = speech;
   cue.smile = fade * amused * (speaking ? .31 : .63);
-  cue.cheek = fade * warmth * pulse(elapsed, -.18, .17, .42, 1.09) * (speaking ? .42 : 1);
+  cue.corner = fade * (lead - trail) * warmth * angle * (speaking ? .21 : .45);
+  cue.cheek = fade * warmth * pulse(elapsed, -.18, .2, .42, end + .14) * (speaking ? .42 : 1);
   cue.brow = fade * lift * (mood < .22 ? -.29 : speaking ? .51 : .32);
   cue.asymmetry = angle;
   cue.breath = speaking ? engaged * pulse(t, 0, begin, begin, finish) : 0;

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { coalBed, fireField } from './brazier.js';
 import { heatPatina, mounts } from './brazierMount.js';
 import { illumination, windows } from './hearth.js';
-import { votiveFixtures, votiveLamps } from './votiveLights.js';
+import { cupDepths, templeShadows, votiveFixtures, votiveLamps } from './votiveLights.js';
 import fireShadows from './fireShadows.js';
 
 const sides = [-1, 1];
@@ -42,7 +42,7 @@ export function hearths(b) {
   }
   for (const s of sides) {
     add(6.39 * s, 14.985, 247.57, 1.43, 21);
-    for (const z of [-1, -12, -24.15, -49.4]) add(s * 5.53, 53.13, z, .4, 8.2);
+    for (const z of cupDepths) add(s * 5.53, 53.13, z, .4, 8.2);
     for (const [r, high, dir] of [[250, 20, 1], [350, 15, -1], [550, 13, 1],
       [750, 16, -1], [1050, 14, 1], [1350, 19, -1]]) {
       const z = r - dir * (r === 1350 ? 8.3 : 7.85);
@@ -259,9 +259,16 @@ export default function nightFires(scene, b, renderer, cover) {
   if (renderer) {
     const shadows = fireShadows(renderer, scene, b.batches, lamps, matchMedia('(pointer: coarse)').matches);
     Object.assign(uniforms, shadows.uniforms);
-    Object.assign(cover, shadows.uniforms);
+    const temple = templeShadows();
+    Object.assign(cover, shadows.uniforms, { templeSlots: { value: temple.slots } });
     scene.userData.releaseFireShadows = shadows.release;
-    scene.userData.fireShadows = (camera, cycle) => shadows.update(camera, cycle, uniforms.flameTime.value);
+    scene.userData.fireShadows = (camera, cycle) => {
+      shadows.update(camera, cycle, uniforms.flameTime.value);
+      if (shadows.uniforms.activeFires.value) {
+        temple.update(shadows.uniforms.flameSources.value);
+        scene.userData.indexFireShadows(shadows.uniforms.flameSources.value);
+      }
+    };
   }
   return (camera, seconds, cycle) => {
     const level = cycle?.lamplight ?? cycle?.night ?? 0;

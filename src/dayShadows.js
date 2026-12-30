@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import movingDepth from './movingDepth.js';
+import { solarFilter, solarPenumbra } from './solarPenumbra.js';
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const up = new THREE.Vector3(0, 1, 0);
@@ -116,6 +117,7 @@ const project = `
 
 // 左格是每幀重繪的行人、車馬與帆船，中格是街廓，右格補足水面船影。以同一盞日月光合併
 // 遮蔽，火光和天空散射仍保留。平面影僅在走出骨架投影區後逐漸交接。
+const farEdge = '.986';
 const compare = `
   uniform highp sampler2DShadow solarAtlas;
   uniform vec3 sunBlend;
@@ -123,7 +125,7 @@ const compare = `
     return max(abs(p.x), abs(p.y));
   }
   float cityShadow(vec3 uv, float light) {
-    float edge = smoothstep(.74,.986,edgeDistance(uv.xy*2.-1.));
+    float edge = smoothstep(.74,${farEdge},edgeDistance(uv.xy*2.-1.));
     if (edge>0.) {
       float weight = 1. - smoothstep(.77,.99,edgeDistance(vDistantSun.xy));
       float farLight = 1.;
@@ -183,9 +185,14 @@ const compare = `
   }
 `;
 
-function receivers(uniforms, size) {
+function receivers(uniforms, size, mobile) {
   const patched = new WeakSet();
-  const fragment = THREE.ShaderChunk.shadowmap_pars_fragment
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+  const fragment = (mobile ? chunk : solarPenumbra(chunk))
+    // 在過渡帶外側，cityShadow 會完全以遠層取代近層。
+    // 梯度已在條件之前計算，保留邊線內側的全部 PCF 樣本。
+    .replace('bool frustumTest = inFrustum &&',
+      `bool frustumTest = inFrustum && edgeDistance(shadowCoord.xy*2.-1.) < ${farEdge} &&`)
     .replace('float shadow = 1.0;', 'if ( shadowIntensity <= 0.0 ) return 1.0;\n\t\tfloat shadow = 1.0;')
     .replace(
       'return mix( 1.0, shadow, shadowIntensity );',
@@ -199,7 +206,7 @@ function receivers(uniforms, size) {
     const flags = (material.isShadowMaterial ? '#define PAVEMENT_SHADOW\n' : '')
       + (mesh.geometry.attributes.strength ? '#define FOOTSTEP_SHADOW\n' : '')
       + (mesh.isWater ? '#define HARBOR_SURFACE\n' : '');
-    material.customProgramCacheKey = () => key + '/solar/' + size + flags;
+    material.customProgramCacheKey = () => key + '/solar/' + size + (mobile ? '/fixed' : '/disc') + flags;
     material.onBeforeCompile = function compile(shader, renderer) {
       before.call(this, shader, renderer);
       if (shader.vertexShader.includes('varying vec3 vMovingSun;')
@@ -278,6 +285,7 @@ export default function dayShadows(renderer, scene, sun, mobile) {
   const movingSun = new THREE.Matrix4();
   const distantSun = new THREE.Matrix4();
   const pitch = new THREE.Vector4();
+  const disc = new THREE.Vector3();
   const blend = new THREE.Vector3();
   const uniforms = {
     movingSun: { value: movingSun },
@@ -286,9 +294,10 @@ export default function dayShadows(renderer, scene, sun, mobile) {
     harborBlend: { value: harborBlend },
     solarAtlas: { value: texture },
     sunPitch: { value: pitch },
+    solarFilter: { value: disc },
     sunBlend: { value: blend },
   };
-  const receive = receivers(uniforms, size);
+  const receive = receivers(uniforms, size, mobile);
   scene.traverse(receive);
   const roots = scene.children.filter(({ name }) => ['行人', 'carriages', '環港船隊', 'Θεαταί'].includes(name));
   const live = [];
@@ -346,8 +355,10 @@ export default function dayShadows(renderer, scene, sun, mobile) {
       const c = sun.shadow.camera;
       Object.assign(c, { left: -radius, right: radius, top: radius, bottom: -radius });
       c.updateProjectionMatrix();
-      sun.shadow.normalBias = .006 + texel * .48;
-      sun.shadow.bias = -(.006 + texel * .18) / (c.far - c.near);
+      const filter = solarFilter(lastResolution, texel, c.far - c.near, mobile);
+      disc.set(filter.contact, filter.radius, filter.maxSlope);
+      sun.shadow.normalBias = filter.normalBias;
+      sun.shadow.bias = filter.bias;
       renderer.shadowMap.needsUpdate = true;
     }
     sun.target.position.copy(target);
@@ -368,6 +379,7 @@ export default function dayShadows(renderer, scene, sun, mobile) {
     atlas.dispose();
     live.length = 0;
     blend.set(0, 0, 0);
+    disc.set(0, 0, 0);
     harborBlend.x = 0;
     lastResolution = 0;
     lastWidth = 0;

@@ -35,6 +35,8 @@ export function saveQuality(percent, browser) {
 
 export function qualityBudget(percent, mobile = false) {
   const i = qualityPercent(percent) / 25;
+  // 鏡頭停住時水面和人船仍在移動。兩種視角沿用同一檔更新率。
+  const animationRate = [24, 30, 40, 60, Infinity][i];
   return {
     percent: i * 25,
     edge: [128, 256, 512, 1024, Infinity][i],
@@ -45,7 +47,7 @@ export function qualityBudget(percent, mobile = false) {
     ao: Math.min([3, 4, 6, 8, 12][i], mobile ? 6 : 12),
     mirror: [0, .3125, .5, .75, 1][i],
     refraction: Math.min([320, 448, 608, 864, 1152][i], mobile ? 608 : 1152),
-    idleRate: [15, 18, 21, 24, 24][i],
-    movingRate: [24, 30, 40, 60, Infinity][i],
+    idleRate: animationRate,
+    movingRate: animationRate,
   };
 }

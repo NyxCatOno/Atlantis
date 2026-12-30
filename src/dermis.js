@@ -7,7 +7,7 @@ export const uniforms = `
   uniform bool facialDetail;
   uniform vec3 swatches[4];
   uniform vec4 living;
-  uniform vec3 beardTone, eyeTone;
+  uniform vec3 beardTone, eyeTone, skinTone;
   uniform vec3 expression;
   uniform vec4 articulation, diction;
   uniform vec2 gaze;
@@ -47,6 +47,9 @@ export const relief = `
   float sharp = 1.-smoothstep(.00031,.00136,texel);
   float noise = follicle(floor(st*2150.))-.5;
   float highlights = 0.;
+  float sunGlint = 0.;
+  float irisLight = 0.;
+  float hairTransmission = 0.;
   float lips = 0.;
   float facialHair = 0.;
   float age = living.x;
@@ -58,6 +61,11 @@ export const relief = `
   float underJaw = 0.;
   float lipSheen = 0.;
   float translucent = 0.;
+  float faceDetail = 0.;
+  float portrait = facialDetail ? 1.-smoothstep(1.13,2.24,vViewPosition.z) : 0.;
+  float lipContact = 0.;
+  float jawline = 0.;
+  vec3 tissueNormal = normal;
   // 下頜交界的三角面只有一或兩個有效 UV，除以其重心權重才能正確還原。
   vec2 sampleAt = faceWeight > .001 ? vMask.xy/faceWeight : vec2(0.);
   float scanIndex = clamp(floor(4.*sampleAt.x),0.,3.);
@@ -69,12 +77,28 @@ export const relief = `
     if (complexion > 0.) {
       scan = textureGrad(skinMap,sampleAt,gradU,gradV).rgb / swatches[int(scanIndex)];
     }
-    vec2 surface = st*1192.;
-    float pore = grain(surface);
-    float mottle = grain(st*151.)-.5;
-    float freckle = smoothstep(.81,.956,grain(st*656.));
-    float spots = grain(st*185.)*.51+grain(st*62.)*.49;
     float front = smoothstep(.018,.071,vCloth.z);
+    faceDetail = facialDetail ? complexion * (1.-smoothstep(.00068,.00245,texel)) : 0.;
+    // 把毛孔和色斑分別沿兩組斜向切線展開。緩變的位移打散規整格點，
+    // 使用綁定座標讓紋理隨嘴角一同拉伸，縮小時只留下較大塊的膚色差異。
+    vec2 slant = mat2(.8,.6,-.6,.8)*st;
+    float patches = grain(slant*62.)-.5;
+    float mottle = grain(st*151.+patches*.61)-.5;
+    vec2 drift = vec2(mottle,patches);
+    float pore = grain(slant*vec2(1482.,1246.)+drift*1.32);
+    // 每個斑點都有自己的中心與短徑，邊緣在相鄰區域前淡出。
+    // 直接對連續雜訊切閾值會把相鄰斑點接成直角或長條。
+    vec2 seedCell = mat2(.28,.96,-.96,.28)*st*365.+drift*.63;
+    float seed = follicle(floor(seedCell));
+    vec2 offset = fract(seed*vec2(13.71,103.53))-.5;
+    vec2 spotDelta = fract(seedCell)-.5-.39*offset;
+    float radius = length(spotDelta*vec2(1.+.62*abs(offset.x),1.));
+    float edge = .19+.1*offset.y+.058*(pore-.5);
+    float freckle = smoothstep(.64,.93,seed)*(1.-smoothstep(edge*.29,edge,radius));
+    float spots = .5+.51*(grain(slant*185.+mottle*.46)-.5)+.49*patches;
+    if (faceDetail > .0) {
+      noise = mix(noise,1.42*(grain(st*vec2(2345.,1917.)+drift*2.8)-.5),faceDetail);
+    }
     float cheeks = 1. - smoothstep(.006,.038,distance(p,vec2(.041,1.59)));
     float orbit = 1. - smoothstep(.007,.023,distance(p,vec2(living.w,1.627)));
     float nose = 1. - smoothstep(.006,.023,distance(p,vec2(0.,1.59)));
@@ -85,6 +109,10 @@ export const relief = `
     float lipU = clamp(p.x/.024,0.,1.);
     float arc = .00141*sin(3.14159*lipU)-.00038*lipU;
     float mouth = p.y-centre-arc-.00041*mottle;
+    // 接觸面受上下唇遮蔽，發出開口音時才慢慢露出濕潤內緣。
+    float closed = 1.-smoothstep(.035,.46,articulation.w);
+    lipContact = portrait*front*(1.-smoothstep(.0006,.0035,abs(mouth)))
+      * (1.-smoothstep(.015,.026,p.x))*(.29+.71*closed);
     float lipSpan = (1.-.81*lipU*lipU)*mix(.0102,.0082,longFace);
     float bow = 1.-smoothstep(.001,.006,p.x);
     float rimWidth = lipSpan*(1.-.26*bow*smoothstep(.0,.002,mouth));
@@ -115,6 +143,9 @@ export const relief = `
     float neck = smoothstep(1.392,1.449,p.y)*(1.-smoothstep(1.509,1.582,p.y))
       *(1.-smoothstep(.051,.109,p.x));
     underJaw = neck * smoothstep(-.024,.027,vCloth.z) * (1.-smoothstep(.034,.094,vCloth.z));
+    float chinHeight = p.y - .71*max(.0,p.x-.022);
+    jawline = portrait*smoothstep(1.467,1.508,chinHeight)
+      * (1.-smoothstep(1.528,1.548,chinHeight))*smoothstep(.007,.041,vCloth.z);
     float atEye = (p.x-living.w)*79.;
     float width = front * (1.-smoothstep(.79,1.21,abs(atEye)));
     float arch = .0039*(1.-atEye*atEye);
@@ -167,22 +198,45 @@ export const relief = `
     float eyeFold = (.61*age+.54*squint+.4*bunch)*crow;
     float foreheadFold = (.69*age+.51*raised)*wrinkle;
     tissue *= 1. - front*.164*cheekFold;
+    // 眼下的薄皮膚與顴骨交界。眼輪匝肌收攏時，下方的折線變深，
+    // 鼻翼外側和嘴角的壓痕分開出現，避免整片臉均勻泛紅。
+    if (faceDetail > .0) {
+      float sweep = trough + .00065*mottle + .0013*squint;
+      float socket = (1.-smoothstep(.0003,.0084,abs(sweep)))
+        * (1.-smoothstep(.011,.024,abs(p.x-living.w)));
+      float dimple = 1.-smoothstep(.001,.006,distance(p,vec2(.025+.004*longFace,centre+.001)));
+      float foldShade = socket*(.39+.5*age+.37*squint)+dimple*(.19+.91*smile);
+      float pigment = (cheekTone-.52)*.68+patches*.96;
+      tissue *= 1.+front*faceDetail*(pigment*(cheeks+.66*nose+.43*temple)*vec3(.033,.151,.209)
+        - foldShade*vec3(.186,.169,.109) - nasolabial*(.031+.117*smile));
+    }
     // 雀斑聚集在顴骨與鼻梁，面積跨越幾個毛孔，按像素足跡衰減。
-    vec2 sunPatch = vec2(st.x*381.+1.67*mottle,st.y*468.+2.6*cheekTone);
-    float mottling = smoothstep(.69,.953,grain(sunPatch+living.z*.43));
-    float sunMark = front*sharp*mottling*(.42+.58*spots)
-      * (cheeks+.69*nose+.31*temple)*(.16+.21*age+.091*sin(living.z));
+    vec2 sunPatch = mat2(.96,-.28,.28,.96)*st*vec2(432.,486.);
+    sunPatch += vec2(.81*mottle+1.39*patches,1.29*cheekTone-.69*mottle);
+    float speck = grain(sunPatch+living.z*.43);
+    // 避免相鄰色斑沿格線連成深色長條。較細的色素聚集在斑心，
+    // 隨鏡頭後退與周圍的膚色平均。
+    float mottling = smoothstep(.69,.94,speck+.23*(pore-.5));
+    float sunMark = front*sharp*mottling*(.28+.72*spots)
+      * (cheeks+.69*nose+.31*temple)*(.115+.19*age+.063*sin(living.z));
     tissue *= 1.-sunMark*vec3(.61,.93,1.);
-    float dots = freckle * (.125+.41*age) * (cheeks + .65*nose);
+    float dots = freckle * (.149+.39*age) * (cheeks + .65*nose);
     float scatterAge = grain(st*188.)*.46+.54;
     tissue *= 1.-front*(dots*sharp + (.21*foreheadFold+.21*age*bag+.26*eyeFold)*scatterAge);
     float crack = 1.-smoothstep(.00011,.00092,abs(mouth));
-    float lipLine = grain(vec2(955.*st.x+1.3*mottle+lipU*mouth*143.,98.*st.y));
+    // 裂紋從唇線向外彎出。只在細節足夠處加入交錯的短紋。
+    float channel = st.x*988.+.96*mottle+lipU*mouth*side*213.;
+    float lipLine = grain(vec2(channel,165.*st.y));
+    if (lips*faceDetail > 0.) {
+      float splits = grain(vec2(channel*2.08+mouth*162.,mouth*396.-.31*pore));
+      lipLine = mix(lipLine,splits,.54*faceDetail);
+    }
     float lipGroove = sharp*lips*(1.-smoothstep(.05,.32,lipLine))*(1.-.69*tension);
     float press = (1.-smoothstep(.00025,.0027,abs(mouth+.00062)))*mouthPress;
     tissue *= 1.-.14*lipGroove+.077*press;
     lipSheen += lips*(1.-smoothstep(.00045,.0035,abs(mouth+.0036+.00071*mottle)))
       *(.45+.51*lipLine+.23*articulation.w)*(1.-.51*mouthPress);
+    lipSheen *= 1.-.78*lipContact;
     tissue *= 1.-lips*((.31-.14*articulation.w)*crack+.1*(1.-lipLine)*sharp+.14*smoothstep(-.001,.004,mouth));
     float heat = grain(st*37.)-.5;
     float tendon = p.x-.018-.31*(p.y-1.44);
@@ -199,7 +253,9 @@ export const relief = `
     }
     // 毛孔和唇紋沿曲面的局部切線改變法線，特寫轉身時細節仍固定於皮膚。
     float ridges = grain(vec2(st.x*394.+.76*mottle,st.y*1405.+1.32*spots));
-    float reliefSkin = (pore-.5)*.000059*(1.-.45*tension) + (ridges-.5)*(.000023+.000038*bunch);
+    float pits = 1.-smoothstep(.073,.385,pore);
+    float reliefSkin = (pore-.5)*.000059*(1.-.45*tension) + (ridges-.5)*(.000023+.000038*bunch)
+      - faceDetail*pits*(.000036+.000027*nose)*(1.-lips);
     float heightSkin = (reliefSkin - freckle*.000053 + lipLine*lips*.000103) * sharp
       - .000061*lipGroove
       + .000103*mottle + .00142*throatRelief - front*(crease*width*.00031
@@ -213,10 +269,17 @@ export const relief = `
     normal = normalize(normal - sign(det)*slope/max(abs(det)+3.32*length(slope),1.e-10));
     float forehead = front*(1.-smoothstep(.019,.051,abs(p.y-1.668)))*(1.-smoothstep(.009,.051,p.x));
     roughnessFactor = clamp(.543 + .13*mottle + sharp*noise*.071 - lips*.081 - lipSheen*.177
-      - .084*front*nose - .061*forehead - .036*unroll + .053*bunch + .176*facialHair + .12*browHair,.29,.83);
+      - .084*front*nose - .061*forehead - .036*unroll + .053*bunch + .176*facialHair + .12*browHair
+      + faceDetail*(.079*pits*sharp+.059*patches-.052*front*cheeks),.29,.83);
     float ear = smoothstep(.063,.077,p.x)*(1.-smoothstep(.023,.048,abs(p.y-1.605)))
       *(1.-smoothstep(.025,.051,abs(vCloth.z-.004)));
+    // 耳輪外緣比貼近頭側的耳甲薄，耳垂保留略紅的血色。
+    float helix = ear*smoothstep(.072,.083,p.x)*(1.-smoothstep(.028,.04,abs(p.y-1.61)));
+    float lobe = ear*(1.-smoothstep(.005,.018,abs(p.y-1.579)));
+    diffuseColor.rgb *= 1.+vec3(.08,-.14,-.19)*(.81*ear+.37*lobe+.24*patches*ear);
+    roughnessFactor -= .069*helix;
     translucent = ear + front*(.43*nose+.22*cheeks+.49*lips+.34*width);
+    translucent += .59*helix;
   } else if (eyeball > .5) {
     ${cornea}
   } else if (vMask.z == 0. && vMask.x > 1.1 && vMask.x < 1.4) {
@@ -242,6 +305,12 @@ export const relief = `
     metalnessFactor = .86;
   } else if (abs(vMask.z-10.) < .45) {
     roughnessFactor = .212;
+  } else if (abs(vMask.z-16.) < .45) {
+    // 內眥淚膜較厚，外側貼著下睫毛的薄層只留下斷續的小亮點。
+    float pool = 1.-smoothstep(.013,.025,p.x);
+    float beads = grain(vec2(529.*vCloth.x,living.z))-.5;
+    roughnessFactor = mix(.212,.503-.11*pool+.124*beads,portrait);
+    diffuseColor.rgb *= 1.-portrait*(.37-.17*pool-.21*beads);
   } else if (fibre>.5) {
     ${hairFibre}
   }
@@ -254,23 +323,62 @@ export const scatter = `
     float nl = dot(normal,directionalLights[0].direction);
     soft += .183*max(0.,.68-abs(nl+.14));
     float daylight = smoothstep(.08,2.72,directionalLights[0].color.r);
-    outgoingLight += diffuseColor.rgb*fibre*pow(rim,2.4)*mix(.085,.57,daylight);
+    float sunPortrait = portrait*smoothstep(.14,1.05,directionalLights[0].color.r);
+    // 場景只設一盞日月交替的方向光。重用已通過建築和人物遮蔽的日光，
+    // 讓逆光輪廓、角膜光點與皮膚在同一條陰影邊界衰減。
+    vec3 skinSun = directLight.color * RECIPROCAL_PI;
+    float sunAccess = clamp(directLight.color.r/max(.01,directionalLights[0].color.r),0.,1.);
+    outgoingLight += diffuseColor.rgb*fibre*pow(rim,2.4)*mix(.085,.57,daylight)*(1.-sunPortrait);
+    if (sunPortrait>.0 && fibre>.5) {
+      float back = max(0.,dot(-normalize(vViewPosition),directionalLights[0].direction));
+      vec3 tint = sqrt(max(vec3(.005),diffuseColor.rgb))*vec3(1.,.82,.65);
+      float fringe = rim*rim*(.14+.86*back);
+      outgoingLight += sunPortrait*(skinSun*tint*(.51*fringe+hairTransmission*back)
+        + reflectedLight.indirectDiffuse*.41*rim*rim);
+      // 纖維上的直射高光逐漸滾降，避免深髮上出現白色斑塊。
+      vec3 specular = reflectedLight.directSpecular;
+      outgoingLight -= sunPortrait*.57*specular*specular/(.092+specular);
+    }
     soft *= mix(.136,1.,daylight);
     highlights *= mix(.046,1.,daylight);
     eyeWetness *= mix(.037,1.,daylight);
     corneaLight *= mix(.12,1.,daylight);
   #endif
   if (skinArea>.5) {
+    #if NUM_DIR_LIGHTS > 0
+      // 皮下紅光在毛孔下擴散較遠，綠藍光保留較多表面明暗。
+      // 僅分配已有的漫射光，落在屋簷陰影時不補上被遮擋的日光。
+      if (faceDetail > 0.) {
+        float diffuseN = max(dot(tissueNormal,directionalLights[0].direction),0.);
+        float contrast = clamp((diffuseN-max(nl,0.))/max(nl,.17),-.52,.75);
+        float flesh = faceDetail*(1.-facialHair)*(1.-browHair)*(1.-.65*lips);
+        outgoingLight += reflectedLight.directDiffuse * flesh * contrast * vec3(.82,.49,.28);
+        soft *= 1.-.47*flesh;
+        // 以能量歸一化的半球包覆近似表皮下的散射。僅在明暗交界展開
+        // 暖色，正對太陽處交還同量的漫射光。屋簷下只取實際間接光。
+        float skinAngle = dot(tissueNormal,directionalLights[0].direction);
+        float spread = max(0.,skinAngle+.31)/(1.31*1.31) - diffuseN;
+        float scale = sunPortrait*flesh;
+        outgoingLight += scale*(skinSun*diffuseColor.rgb*spread*vec3(.47,.225,.133)
+          + reflectedLight.indirectDiffuse*vec3(.149,.092,.075));
+        soft *= 1.-scale;
+      }
+    #endif
     // 唇膜在橫光下可能蓋掉原本的膚色。讓高光平滑滾降，保留唇紋。
     vec3 gloss = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
+    // 斜視下顎的輪廓和閉合唇線時，壓低擦過皮膚的寬幅鏡射。
+    float contact = max(lipContact,.74*jawline);
     float peak = max(gloss.r,max(gloss.g,gloss.b));
     float film = clamp(.69*lips+.66*lipSheen,0.,1.);
-    outgoingLight -= gloss * film * peak / (.205 + peak);
+    outgoingLight -= gloss * mix(film*peak/(.205+peak),.93,contact);
     float broad = dot(outgoingLight,vec3(.30,.52,.18));
     float warm = 1.-smoothstep(.11,.51,broad);
     // Roll off direct light on the oily brow and cheeks in linear space.
     float exposed = smoothstep(.48,1.36,broad)*complexion;
     outgoingLight *= (vec3(.931,.939,.952)+vec3(.045,.063,.081)*warm)*(1.-.17*exposed);
+    // 下顎靠近頸部時面部圖集漸退，兩側共用同一層接觸遮蔽，避免
+    // 頭部轉到逆光時，交界變成一段明亮的直線。
+    soft *= 1.-jawline*(1.-faceDetail)*.84;
     outgoingLight += diffuseColor.rgb * vec3(1.17,.79,.679) * soft * (1.-facialHair)
       * (1.-.61*eyelid-.63*browHair) * (1.+.11*blush)*(1.-.55*underJaw);
     #if NUM_DIR_LIGHTS > 0
@@ -279,18 +387,43 @@ export const scatter = `
       float back = max(0.,dot(-eyeDir,directionalLights[0].direction));
       float wrap = max(0.,1.-abs(nl+.18)*1.15);
       float thin = translucent*(.17+rim)*(.19+.81*back)*wrap*daylight;
-      outgoingLight += vec3(.53,.102,.045)*thin*min(.45,broad+.026);
+      float detail = sunPortrait*faceDetail;
+      outgoingLight += vec3(.53,.102,.045)*thin*min(.45,broad+.026)*(1.-detail);
+      // 光穿過較薄的耳輪、鼻翼和唇緣。厚處吸收藍綠光，背陽面保留暖紅透光。
+      float through = translucent*detail*(.14+.86*back)*(.27+.73*rim);
+      outgoingLight += skinSun*through*vec3(.24,.057,.021)*smoothstep(-.26,.59,-nl);
       // 逆光沿面頰邊緣顯出細絨毛，避免在鬍鬚、鼻孔或眉弓覆蓋第二層反光。
       float nap = smoothstep(.41,.86,rim) * (1.-smoothstep(.90,1.,rim));
-      float peach = (1.-facialHair)*(1.-lips)*(1.-browHair)*(1.-eyelid);
+      float peach = (1.-facialHair)*(1.-lips)*(1.-browHair)*(1.-eyelid)*(1.-.82*jawline);
       outgoingLight += vec3(1.,.81,.6)*nap*peach*daylight*complexion
-        *(.1+.9*back)*(.68+.56*sharp*noise)*min(.064,broad*.41);
+        *(.1+.9*back)*(.68+.56*sharp*noise)*min(.064,broad*.41)
+        * mix(vec3(1.),skinSun,detail);
       float sky = smoothstep(-.16,.58,dot(reflect(-eyeDir,normal),viewMatrix[1].xyz));
       outgoingLight += vec3(.76,.84,.93)*sky*lipSheen*daylight*min(.097,broad*.22);
     #endif
+    outgoingLight *= 1.-lipContact*vec3(.26,.37,.42);
+  } else if (portrait>.0 && vMask.z==0. && p.x<.032 && p.y>1.533 && p.y<1.579 && vCloth.z>.052) {
+    // 口腔內部與牙釉質受唇縫遮光，微笑時不在閉合嘴角露出銀色反光。
+    float opening = smoothstep(.038,.44,articulation.w);
+    float cavity = portrait*(1.-.86*opening);
+    if (vMask.x>1.1) {
+      // 張口時只有切緣接到散射光，保留齒縫及上唇下方的遮蔽。
+      float tip = 1.-smoothstep(.31,.79,vMask.y);
+      outgoingLight += reflectedLight.indirectDiffuse*tip*opening*portrait*vec3(.92,.84,.78);
+    }
+    outgoingLight *= mix(vec3(1.),vec3(.19,.108,.09),cavity);
   }
   outgoingLight += vec3(.96,.99,1.) * highlights;
   if (eyeball > .5) {
+    #if NUM_DIR_LIGHTS > 0
+      // 遮陽時留住角膜的天空倒影，瞳孔上的太陽光點只跟著可見的日光。
+      vec3 glint = vec3(.96,.99,1.)*.29*mix(.046,1.,daylight);
+      outgoingLight += sunGlint*mix(glint,.237*skinSun,sunPortrait);
+      if (sunPortrait>.0) {
+        outgoingLight += sunPortrait*reflectedLight.indirectDiffuse
+          * (.14+.22*(1.-sunAccess)+.22*irisLight);
+      }
+    #endif
     vec3 wetSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
     outgoingLight -= wetSpecular*.53;
     outgoingLight = outgoingLight/(1.+outgoingLight*.69) + corneaLight + eyeWetness*vec3(.76,.821,.90);

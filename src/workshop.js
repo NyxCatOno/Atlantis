@@ -15,6 +15,7 @@ export const cuttingPlane = `
   // 三維局部座標以公尺計。木料固定沿最長一軸下鋸，正反面共用切向。
   vec3 stock = position * size;
   vec3 grainAxis = abs(normal);
+  #if !defined(METAL_CRAFT) && !defined(TREASURY_FINISH)
   if (craft == 15.) {
     // 留下實際半寬，在片段才取絕對值。方石四角的邊距均為零，不可內插。
     // z 用負值，與木料、牆面投影的正值識別碼分開。
@@ -45,7 +46,9 @@ export const cuttingPlane = `
     bool head = grainAxis.y > max(grainAxis.x,grainAxis.z);
     vStock = vec4(head ? stock.xz : vec2(grainAxis.x>grainAxis.z ? stock.z : stock.x,stock.y),
       1.,float(head));
-  } else if (craft != 0. && max(grainAxis.x,max(grainAxis.y,grainAxis.z))>.99999 &&
+  } else
+  #endif
+  if (craft != 0. && max(grainAxis.x,max(grainAxis.y,grainAxis.z))>.99999 &&
      all(lessThanEqual(abs(position),vec3(.50001)))) {
     vec2 planeUV = grainAxis.x>.99 ? stock.zy : grainAxis.y>.99 ? stock.xz : stock.xy;
     vStock = vec4(planeUV,1.,0.);
@@ -95,6 +98,8 @@ export const handFinish = `
       finishRoughness = -.068*polish + .143*pit + .132*scratch + .08*patina;
     #else
     // 石板上的礦脈與積塵尺度不同，轉角與圓柱上的脈線由體座標延續。
+    // 鏨刻件沿用原本的蝕痕底層。金、銀、銅都不走石紋、木材、繩索或織物。
+    #ifndef TREASURY_FINISH
     if (craft == 3. || craft == 9. || craft == 15.) {
       vec2 bed = vec2(vStone.x+.68*vStone.z, vStone.y-.43*vStone.z+.23*vStone.x);
       bed += 3.17 * vSalt.xy;
@@ -139,6 +144,19 @@ export const handFinish = `
         diffuseColor.rgb = mix(diffuseColor.rgb,soil,nearCraft*(.31*sand+.21*opened));
         finishHeight += .00042*gritLight + .00085*dark - .0017*fracture - .0012*opened;
         finishRoughness += .17*sand-.21*shine+.13*opened+.08*fracture;
+        // Successive steps share the same worn path. The rolled edge
+        // and the individual losses along it continue onto the riser.
+        float way = vStone.x + .22*sin(vStone.z*.47);
+        float sidePath = abs(way)-5.3;
+        float path = exp(-.37*way*way)+.63*exp(-.81*sidePath*sidePath);
+        float roll = 1.-smoothstep(.004,.053+.035*path,turn);
+        float tooth = abs(face.x - (.51-vSalt.y)*1.46*vStock.z);
+        float notch = length(vec2(tooth*.38,turn))+.009*(grit.b-.5)+.007*gritLight;
+        float bruise = (1.-smoothstep(.014,.025,notch))*smoothstep(.52,.89,vSalt.x);
+        float abraded = path*roll*(.7+.3*scrape)*(1.-bruise);
+        diffuseColor.rgb *= 1.+closeUp*(.063*abraded-.23*bruise);
+        finishHeight -= .0021*abraded+.0054*bruise;
+        finishRoughness += .16*bruise-.097*abraded;
       }
     } else if (craft == 11.) {
       // 三股麻纜。沿弧長每隔固定距離絞合，濕纖維顏色較深。
@@ -218,7 +236,9 @@ export const handFinish = `
       float yarn = thread.x + thread.y + .5*thread.x*thread.y;
       diffuseColor.rgb *= 1.+.094*yarn;
       finishHeight = .000115*yarn;
-    } else {
+    } else
+    #endif
+    {
       // 粉刷層的水痕在牆腳與缺角附近剝蝕，粗石保留露出的孔洞和錾痕。
       vec3 grit = texture2D(displacement,detailUV*.93).rgb;
       float hole = 1.-smoothstep(.06,.31,grit.b);
@@ -239,6 +259,33 @@ export const handFinish = `
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.46,.357,.24)*(.8+.37*dye),nearCraft*damage);
       finishHeight = .0008*dye - .001*hole - .0022*damage;
       finishRoughness += .13*hole+.19*damage-.06*chalk;
+      if ((craft == 1. || craft == 2.) && w.y < .4 && closeUp > .0) {
+        // The damp front migrates from the foot of the wall. Pale salt
+        // gathers at the drying edge, the friable lime lifts on its wet
+        // side. Work in metres and reuse the cut-stone and tool samples.
+        float edgeLoss = 1.-smoothstep(.0,.073+.087*crust,edge);
+        float dampLine = vStone.y-vSalt.z-(.17+.62*flow+.24*salt+.18*crust);
+        dampLine += .084*dye+.096*(grit.r-.5);
+        float tide = (1.-smoothstep(.014,.12,abs(dampLine)))*(.42+.58*bottom);
+        float scoured = .38*edgeLoss+.31*bottom+.17*runoff;
+        #ifdef BONDED_ASHLAR
+          if (course) {
+            // Follow the measured bed rather than drawing new joints.
+            float joint = .5-abs(fract(uncut.y*11.)-.5);
+            scoured += .39*(1.-smoothstep(.013,.059+.071*crust,joint));
+          }
+        #endif
+        float lime = float(craft == 2.);
+        float age = (.52+.48*vSalt.y)*closeUp*(1.-w.y);
+        float fault = scoured+.34*grit.b+.17*grit.g+.25*speck+.095*lime;
+        float lifted = smoothstep(.79,.91,fault)*age;
+        float rim = (1.-smoothstep(.0,.067,abs(fault-.795)))*age;
+        vec3 core = mix(diffuseColor.rgb*.67,vec3(.238,.151,.094),.57*lime);
+        diffuseColor.rgb = mix(diffuseColor.rgb,core*(.82+.39*grit.g),lifted);
+        diffuseColor.rgb *= 1.-.18*rim+.19*tide*age*(1.-lifted);
+        finishHeight += .00069*rim+.00042*tide*age-(.0022+.0013*lime)*lifted;
+        finishRoughness += .14*lifted+.073*rim+.052*tide*age;
+      }
     }
     #endif
   }

@@ -87,6 +87,22 @@ function architecture(batches, origin, material) {
   return casters;
 }
 
+// 近燈中心沿用原始世界座標。GLSL 以 p+(lamp-p) 重建位置，候選多保留
+// 4 公分，涵蓋全城公尺座標的 float32 誤差。門檻 .008 仍由原著色器逐像素判定。
+export function shadowStarts(sources, count, lights, starts) {
+  for (let i = 0; i < count; i += 1) {
+    const p = sources[i];
+    let slot = 0;
+    while (slot < lights.length) {
+      const s = lights[slot];
+      if (s.w && Math.abs(p.x - s.x) < .13 && Math.abs(p.y - s.y) < .13
+        && Math.abs(p.z - s.z) < .13) break;
+      slot += 1;
+    }
+    starts[i] = slot;
+  }
+}
+
 export default function fireShadows(renderer, scene, batches, lamps, mobile) {
   const limit = mobile ? 3 : capacity;
   const size = mobile ? 160 : 288;
@@ -115,7 +131,11 @@ export default function fireShadows(renderer, scene, batches, lamps, mobile) {
   const mobileObjects = movingDepth();
   const frustum = new THREE.Frustum();
   const clip = new THREE.Matrix4();
-  const silhouettes = new WeakMap();
+  const region = new THREE.Box3();
+  const silhouettes = [];
+  const nearby = [];
+  const moving = [];
+  const faceCasters = [];
   const movingOrigin = new THREE.Vector3();
   // 晴天或高空沒有近燈時也要綁定有效的深度比較紋理。WebGL 會在執行
   // 著色器分支前驗證 sampler2DShadow，此時夜間圖集還沒分配。
@@ -147,14 +167,20 @@ export default function fireShadows(renderer, scene, batches, lamps, mobile) {
         frustum.setFromProjectionMatrix(clip.multiplyMatrices(
           camera.projectionMatrix, camera.matrixWorldInverse,
         ));
-        layer.children = meshes.filter((mesh) => frustum.intersectsSphere(silhouettes.get(mesh)));
-        if (!layer.children.length) return;
+        faceCasters.length = 0;
+        for (let j = 0; j < moving.length; j += 1) {
+          const index = moving[j];
+          if (frustum.intersectsSphere(silhouettes[index])) faceCasters.push(meshes[index]);
+        }
+        if (!faceCasters.length) return;
+        layer.children = faceCasters;
       }
       atlas.viewport.set(face * size, row * size, size, size);
       renderer.setRenderTarget(atlas);
       renderer.render(layer, camera);
     });
-    layer.children = [];
+    faceCasters.length = 0;
+    layer.children = faceCasters;
   }
 
   function update(camera, cycle, seconds) {
@@ -163,12 +189,20 @@ export default function fireShadows(renderer, scene, batches, lamps, mobile) {
     const selected = nearestFires(points, camera.position, limit);
     if (!selected.length) return;
     const actors = scene.userData.movingCasters ?? [];
-    for (const mesh of actors) {
+    // 共用這一幀的角色索引和包圍球。先用涵蓋所有近燈的方盒排除遠景，
+    // 邊界多留一公尺，入盒後仍按每盞燈原有的距離和逐面視錐判定。
+    region.makeEmpty();
+    for (const { point } of selected) region.expandByPoint(point);
+    region.expandByScalar(far + 1);
+    nearby.length = 0;
+    for (let i = 0; i < actors.length; i += 1) {
+      const mesh = actors[i];
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
-      if (!silhouettes.has(mesh)) silhouettes.set(mesh, new THREE.Sphere());
-      const bounds = silhouettes.get(mesh);
+      if (!silhouettes[i]) silhouettes[i] = new THREE.Sphere();
+      const bounds = silhouettes[i];
       bounds.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
       bounds.radius += mesh.isSkinnedMesh ? .46 : .21;
+      if (region.intersectsSphere(bounds)) nearby.push(i);
     }
     const previous = renderer.getRenderTarget();
     const clear = renderer.autoClear;
@@ -191,16 +225,20 @@ export default function fireShadows(renderer, scene, batches, lamps, mobile) {
           walls.forEach((mesh) => mesh.dispose());
           slots[i].point = point;
         }
-        const moving = actors.filter((mesh) => silhouettes.get(mesh).distanceToPoint(point) < far);
+        moving.length = 0;
         let maxY = -1e4;
-        if (moving.length) {
-          for (let m = 0; m < moving.length; m += 1) {
-            const s = silhouettes.get(moving[m]);
+        for (let j = 0; j < nearby.length; j += 1) {
+          const index = nearby[j];
+          const s = silhouettes[index];
+          if (s.distanceToPoint(point) < far) {
+            moving.push(index);
             const top = s.center.y + s.radius;
             if (top > maxY) maxY = top;
           }
+        }
+        if (moving.length) {
           flameDrift(emitters.get(point), seconds, drift[i]);
-          drawRow(i + limit, movingOrigin.addVectors(point, drift[i]), moving);
+          drawRow(i + limit, movingOrigin.addVectors(point, drift[i]), actors);
         }
         actorTop[i] = maxY;
         lights[i].set(point.x, point.y, point.z, moving.length ? gain : -gain);
@@ -264,9 +302,9 @@ export const fireVisibility = `
       + .18*(texture(flameAtlas,vec3(uv+a1,compare))+texture(flameAtlas,vec3(uv-a1,compare))
         + texture(flameAtlas,vec3(uv+a2,compare))+texture(flameAtlas,vec3(uv-a2,compare)));
   }
-  float flameReach(vec3 lamp, vec3 p, vec3 n, float fallback) {
+  float flameReachFrom(vec3 lamp, vec3 p, vec3 n, float fallback, int first) {
     if (activeFires==0) return fallback;
-    for (int i=0; i<${capacity}; ++i) {
+    for (int i=first; i<${capacity}; ++i) {
       if (i>=activeFires) break;
       vec4 selected = flameSources[i];
       vec3 diff = lamp-selected.xyz;
@@ -284,6 +322,9 @@ export const fireVisibility = `
       return mix(fallback,access,abs(selected.w));
     }
     return fallback;
+  }
+  float flameReach(vec3 lamp, vec3 p, vec3 n, float fallback) {
+    return flameReachFrom(lamp,p,n,fallback,0);
   }
   #endif
 `;

@@ -9,6 +9,7 @@ import gait from '../src/gait.js';
 import { characterMaterial, identity } from '../src/identity.js';
 import movingDepth from '../src/movingDepth.js';
 import { rig } from '../src/peopleMesh.js';
+import { articulate, syllable } from '../src/visemes.js';
 
 function market(stall) {
   const actors = footpaths();
@@ -94,6 +95,55 @@ test('發音包含雙唇壓合、下唇靠齒、展唇、圓唇與開口，停�
       assert.equal(looks.articulation.w, 0);
     });
   }
+});
+
+test('相連母音之間保留下顎高度，遇壓唇、咬唇及停頓時讓位給各自的口形', () => {
+  function transition(onset, gap) {
+    const first = { time: 0, rise: .11, fall: .096 };
+    const second = { time: gap, rise: .106, fall: .14 };
+    syllable(first, .56, .9, .72, .2);
+    syllable(second, .63, onset, .71, gap);
+    const cue = { beats: [first, second], count: 2, accent: 0 };
+    articulate(cue, gap / 2, 1);
+    return cue;
+  }
+  const vowels = transition(.9, .252);
+  const sealed = transition(.1, .252);
+  const contact = transition(.24, .252);
+  assert.ok(vowels.jaw > .2 && !vowels.press && !vowels.bite);
+  assert.ok(sealed.press > .99 && sealed.jaw < .01);
+  assert.ok(contact.bite > .99 && contact.jaw > .1 && contact.jaw < .15);
+  assert.equal(transition(.9, .5).jaw, 0);
+});
+
+test('展唇時顴部稍後跟上、稍後放鬆，靜默時清除殘留', () => {
+  const beat = { time: 0, rise: .11, fall: .096 };
+  syllable(beat, .95, .9, 1, .2);
+  const cue = { beats: [beat], count: 1, accent: 0 };
+  articulate(cue, -.041, 1);
+  assert.ok(cue.raise > cue.release);
+  articulate(cue, .116, 1);
+  assert.ok(cue.release > .3 && cue.raise === 0);
+  articulate(cue, .116, 0);
+  assert.equal(cue.release, 0);
+});
+
+test('行人側目時眉梢依視線方向左右變化，保持閉口', () => {
+  const [walker] = market('textiles');
+  walker.talk = false;
+  const glance = (attention) => {
+    walker.journey = { attention };
+    expressionAt(walker, 2.4);
+    const { articulation, expression } = walker.looks;
+    assert.equal(articulation.w, 0);
+    return [expression.y, articulation.y];
+  };
+  const front = glance(0);
+  const left = glance(-.4);
+  const right = glance(.4);
+  assert.ok(left[0] > front[0] && right[0] > front[0]);
+  assert.ok(left[1] < front[1] && front[1] < right[1]);
+  assert.deepEqual(glance(0), front);
 });
 
 test('角色與影圖共用當幀口形，換人時更新材質綁定', () => {

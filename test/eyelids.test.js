@@ -31,6 +31,25 @@ test('六種頭形的上睫毛貼合各自的角膜並跟隨眼瞼骨骼', () =>
   assert.ok(heights.size >= 3, '依各頭型的睜眼高度取樣');
 });
 
+test('六種頭形的下瞼淚線獨立於飾品材質，沿著角膜下緣而不離開眼球', () => {
+  forms.forEach(({ eye }, seed) => {
+    const g = new Figure(true);
+    portrait(g, costume(seed), forms);
+    const rims = [0, 0];
+    for (let i = 0; i < g.fabric.length; i += 1) {
+      if (g.fabric[i] !== 16) continue;
+      const [x, y, z] = g.positions.slice(3 * i, 3 * i + 3);
+      const dx = (Math.abs(x) - eye) / .0158;
+      const dy = (y - 1.6265) / .0155;
+      const depth = .0826 + .0151 * Math.sqrt(1 - dx * dx - dy * dy);
+      assert.ok(Math.abs(z - depth) < .00041);
+      assert.equal(g.joints[4 * i], 2);
+      rims[Number(x > 0)] += 1;
+    }
+    assert.ok(rims.every((count) => count > 70));
+  });
+});
+
 test('上睫毛的彎曲量沿著毛幹增加，左右眼的毛根在閉眼時仍貼住上眼皮', () => {
   for (const seed of [0, 1, 2, 3, 4, 5, 7, 25]) {
     const g = new Figure(true);

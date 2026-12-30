@@ -44,7 +44,8 @@ test('Fixed house and terrace plots produce the same courts without rewriting th
   assert.equal(plants.length, courts.length * 9);
   assert.equal(marks.length, courts.length * 2);
   assert.equal(heights.length, courts.length);
-  assert.ok(heights.every((row) => row[5] > 0 && row.every(Number.isFinite)));
+  assert.ok(heights.every((row) => row[5] > 0 && row.slice(0, 6).every(Number.isFinite)
+    && row[6] === true));
   for (const parts of [walls, plants]) {
     assert.equal(parts.length % 9, 0);
     assert.ok(parts.every(Number.isFinite));

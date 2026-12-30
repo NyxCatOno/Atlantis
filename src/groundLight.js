@@ -24,17 +24,23 @@ vec3 streetReturn(vec3 p, vec3 normal, float seed) {
   vec3 world = (viewToWorld*vec4(p,1.)).xyz;
   vec3 face = mat3(viewToWorld)*normal;
   float radius = length(world.xz);
-  float level = world.y-12.;
-  if (level<.018 || level>13. || face.y>.76 || radius>1758.) return vec3(0.);
+  // Only the flat coastal market is surveyed here. Do not project that
+  // ground plane up the surrounding hills or out across the canal.
+  vec2 quay = vec2(41.)-abs(world.xz-vec2(233.,6281.));
+  float edge = min(quay.x,quay.y);
+  float floorY = edge > 0. ? 11.91 : 12.;
+  float level = world.y-floorY;
+  if (level<.018 || level>13. || face.y>.76) return vec3(0.);
   // Keep the fitted street plane out of palace terraces, the hippodrome,
   // and ship lanes. Taper the effect before a sample crosses a quay.
   float land = max(min(radius-350.,550.-radius),min(radius-1350.,1760.-radius));
   if (world.z>0.) land = min(land,abs(world.x)-25.);
+  land = max(land,edge);
   if (land<.6) return vec3(0.);
   vec2 front = face.xz/max(.001,length(face.xz));
   vec2 crossRoad = vec2(front.y,-front.x);
   float spread = min(land*.43,clamp(.42+level*.77,.57,4.4));
-  vec3 origin = (sunSpace*vec4(world.x,12.025,world.z,1.)).xyz;
+  vec3 origin = (sunSpace*vec4(world.x,floorY+.025,world.z,1.)).xyz;
   float energy = .0;
   for (int i=0;i<6;i++) {
     float index = float(i)+.5;

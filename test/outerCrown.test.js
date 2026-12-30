@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Color, Group, InstancedMesh, Matrix4, Texture, Vector3 } from 'three';
-import outerBranches, { leafMap, trunks } from '../src/outerBranches.js';
+import outerBranches, { boughs, leafMap, trunks } from '../src/outerBranches.js';
 import canopy from '../src/outerCrown.js';
 
 function coverage(texture, side, column, row, inner = 0, outer = 2) {
@@ -29,6 +29,38 @@ test('Leaf sprays have porous edges and a dense center at the original texture s
       assert.ok(coverage(leafMap, 192, column, row, 0, .25) > .72);
       assert.ok(coverage(leafMap, 192, column, row, .41) < .12);
     }
+  }
+});
+
+test('Cypresses retain ascending, pale scale tips when the branches are simplified', () => {
+  const { width, data } = leafMap.image;
+  const half = width / 2;
+  const mean = (low) => {
+    let count = 0;
+    let total = 0;
+    for (let y = low; y < low + 24; y += 1) {
+      for (let x = half; x < width; x += 1) {
+        const k = ((y + half) * width + x) * 4;
+        if (data[k + 3]) {
+          count += 1;
+          total += data[k + 2];
+        }
+      }
+    }
+    return { count, light: total / count };
+  };
+  const top = mean(half - 24);
+  const base = mean(24);
+  assert.ok(top.count < .72 * base.count);
+  assert.ok(top.light > 1.22 * base.light);
+  for (const level of [trunks, boughs]) {
+    level.forEach(({ attributes: { uv, light } }, kind) => {
+      for (let i = 0; i < uv.count; i += 1) {
+        if (light.getX(i) <= 0) continue;
+        if (kind >= 5) assert.ok(Math.min(uv.getX(i), uv.getY(i)) >= .5);
+        else assert.ok(Math.min(uv.getX(i), uv.getY(i)) <= .5);
+      }
+    });
   }
 });
 
@@ -92,4 +124,39 @@ test('Returning to a canal view restores the same local trees without allocating
   assert.equal(scene.children.length, nearby.length);
   assert.ok(nearby.every((tree) => tree.count === 1));
   assert.deepEqual(transforms(), before);
+});
+
+test('Close forks grow in different directions on the nearest trees and leave the low presets alone', () => {
+  const scene = new Group();
+  const grove = outerBranches(scene);
+  const source = new InstancedMesh(undefined, undefined, 72);
+  for (let i = 0; i < source.count; i += 1) {
+    const tree = new Matrix4().makeScale(4, 11, 4).setPosition(15 + i * .43, 8, 2200);
+    source.setMatrixAt(i, tree);
+    source.setColorAt(i, new Color(0x516a43));
+  }
+  grove.add(source);
+  const eye = new Vector3(5, 18, 2200);
+  for (const [quality, budget] of [[100, 48], [50, 24], [0, 0]]) {
+    grove.update(eye, quality);
+    let total = 0;
+    let close = 0;
+    for (const model of scene.children) {
+      total += model.count;
+      const { position, bud } = model.geometry.attributes;
+      if (!bud || !model.count) continue;
+      close += model.count;
+      assert.equal(position.count, bud.count);
+      assert.ok(model.geometry.index.count <= 3 * 1624);
+      const from = (attr, i) => new Vector3().fromBufferAttribute(attr, i);
+      const tip = position.count - 1;
+      // Both buds meet their parent when folded, then open separately.
+      assert.deepEqual(from(position, tip), from(position, tip - 5));
+      assert.ok(from(bud, tip).distanceTo(from(bud, tip - 5)) > .01);
+    }
+    assert.equal(total, source.count);
+    assert.equal(close, budget);
+  }
+  grove.update(eye, 50, true);
+  assert.equal(scene.children.length, 0);
 });

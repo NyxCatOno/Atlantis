@@ -18,6 +18,8 @@ export default defineConfig(({ command }) => ({
   build: {
     rollupOptions: {
       output: {
+        // Give the extensionless repository license a readable text URL on static hosts.
+        assetFileNames: ({ names }) => (names.includes('LICENSE') ? 'LICENSE.txt' : 'assets/[name]-[hash][extname]'),
         manualChunks: {
           three: ['three'],
           controls: ['src/controls.js', 'src/populationControl.js', 'src/advancedSettings.js'],

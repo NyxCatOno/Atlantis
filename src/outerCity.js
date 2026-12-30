@@ -10,9 +10,9 @@ import { groundPlan, masonry, streetside } from './outskirts.js';
 import { outerDefences } from './seaDefences.js';
 import { shadeTrees, landing, marketLane } from './coastalMarket.js';
 import {
-  neighbourhoodHeight, pitchedFaces, quarter, roofForms, roofType, streetTradition,
+  neighbourhoodHeight, pitchedFaces, quarter, roofForms, roofType, streetHeightLimit, streetTradition,
 } from './outerRoofs.js';
-import splitHouse, { bendStreets, portico, streetBend } from './outerHouses.js';
+import splitHouse, { bendStreets, portico, retainLots, streetBend } from './outerHouses.js';
 import { canvasThickness, dryingSlope, precincts } from './precincts.js';
 
 export { landUse };
@@ -74,7 +74,7 @@ export function dwelling(profile, detail = false) {
 
 // The upper room follows the house axes, including the small turn on an
 // irregular plot. Keep its eaves inside the parapet on all four sides.
-export function terraceRoom(x, z, width, depth, turn) {
+export function terraceRoom(x, z, width, depth, turn, custom = 0) {
   const fraction = (value) => value - Math.floor(value);
   const u = fraction(x * .613 + z * .709);
   const v = fraction(x * .224 - z * .347);
@@ -84,7 +84,17 @@ export function terraceRoom(x, z, width, depth, turn) {
   let w = (.395 + .225 * v) * width;
   let d = (.47 + .285 * u) * depth;
   if (width > 14 && depth > 12) {
-    if (range < .34) {
+    if (custom > .04 && range < .23 + .54 * custom) {
+      // Set back a whole upper floor over the load-bearing walls and
+      // leave one continuous open terrace instead of a small stair hut.
+      const acrossStreet = fraction(z * .775 - x * .392) < .43;
+      w = (acrossStreet ? .47 + .21 * v : .754 + .145 * v) * width;
+      d = (acrossStreet ? .743 + .144 * u : .481 + .199 * u) * depth;
+    } else if (custom < -.07 && range > .79 + .52 * custom) {
+      // A compact stair tower occupies just one corner on older streets.
+      w = Math.min(6.8, (.331 + .104 * v) * width);
+      d = Math.min(7.1, (.363 + .103 * u) * depth);
+    } else if (range < .34) {
       w = (.63 + .21 * v) * width;
       d = (.31 + .1 * u) * depth;
     } else if (range > .73) {
@@ -113,10 +123,10 @@ export default function outerCity(scene, mats, terrain, cache) {
   const near = outerBranches(scene);
   const wind = seeded(saved?.wind ?? 27114);
   const terrace = dwelling(null);
-  const wall = streetside(mats);
   const joinery = outerJoinery(scene, mats, true);
   const ornament = new Map([[terrace, dwelling(null, true)]]);
-  const { tex, mark, height, field } = groundPlan(saved?.streets.slice());
+  const { tex, mark, height, field, paths } = groundPlan(saved?.streets.slice());
+  const wall = streetside(mats, tex);
   const { geometry: foliage, material: green, depth: treeDepth } = canopy(tex);
   const body = new THREE.BoxGeometry();
   const rock = masonry(mats);
@@ -192,6 +202,7 @@ export default function outerCity(scene, mats, terrain, cache) {
   function attach(batch, label, far, forest, market = false) {
     const { geometry, material } = batch;
     if (geometry === foliage) {
+      batch.userData.outerCrown = true;
       batch.customDepthMaterial = treeDepth;
       near.add(batch, market);
     }
@@ -222,7 +233,7 @@ export default function outerCity(scene, mats, terrain, cache) {
     const bend = .92 + .12 * Math.sin(x * .187 + z * .293);
     data.push(x, streetHeight(x, z) - .6, z, h * bend, 0, w, w, color, .8 + leaf() * .33 + exposure);
     mark(x, z, w * .94, !paved);
-    height(x, z, 1.51 * w, 1.51 * w, 0, h * .72);
+    height(x, z, 1.51 * w, 1.51 * w, 0, h * .72, true);
   }
 
   // 不同尺度的次幹道沿街區延伸。離港漸遠後，庭院、果園與高地逐漸取代密集民居。
@@ -231,6 +242,7 @@ export default function outerCity(scene, mats, terrain, cache) {
     const houses = [];
     const roofs = [];
     const parcels = [];
+    const halls = [];
     const trees = [];
     const stone = [];
     const grove = (x, z, r, park = false, lane = false) => {
@@ -312,6 +324,7 @@ export default function outerCity(scene, mats, terrain, cache) {
           const z = c * r;
           const y = streetHeight(x, z);
           const { w, d, cornice, caps } = portico(x, z);
+          halls.push({ x, z, w: w * .5 + 5, d: d * .5 + 6.5, c, s });
           const shaft = cornice - 4.2;
           mark(x, z, w / 2);
           place(stone, x, z, 7, a, w + 10, d + 13, 0xc8b393, y - .12);
@@ -374,18 +387,18 @@ export default function outerCity(scene, mats, terrain, cache) {
             const beginHouse = houses.length;
             const beginRoof = roofs.length;
             const scale = .916 - .19 * (1 - use.density) - .048 * meander;
-            const turn = a + offset + (random() - .5) * .41;
+            const historic = marketLane(x, z, 30);
+            const turn = a + offset + (random() - .5) * (historic ? .41 : .28);
             const w = dx * (.64 + .25 * random() + .042 * shore) * scale;
             const depth = dz * (.53 + .32 * random() + .043 * shore) * scale;
             const original = high * (.52 + 1.05 * random()) + .89;
             const district = quarter(x, z);
-            const historic = marketLane(x, z, 30);
             const tradition = streetTradition(x, z);
             const level = neighbourhoodHeight(x, z, original, district, tradition);
             // Keep tall ranges on the wider, busier streets. Narrow cottages
             // and houses on the edge of a grove have a lower roofline.
-            const ceiling = Math.max(6.32, Math.min(w, depth) * (1.08 + .45 * use.density + .2 * tradition));
-            const h = historic ? original : Math.min(ceiling, Math.max(5.9, level * (.73 + .27 * use.density)));
+            const h = historic ? original
+              : streetHeightLimit(x, z, level, Math.min(w, depth), use, tradition);
             // Keep the old plot decision to consume exactly the same
             // sequence for its annexe, tree and all following parcels.
             const originalFlat = random() < flats;
@@ -400,7 +413,8 @@ export default function outerCity(scene, mats, terrain, cache) {
             const flat = (originalFlat && !tiled) || deck;
             const wing = !upper && random() < .21 + .22 * (1 - gradient)
               ? { flat: random() < .5, side: random() < .5 ? -1 : 1, tone: shade() } : null;
-            const ranges = !historic && !upper && splitHouse(x, z, w, depth, h, turn, flat, wing);
+            const ranges = (!historic || wing) && !upper
+              && splitHouse(x, z, w, depth, h, turn, flat, wing);
             if (ranges) {
               for (const [index, part] of ranges.entries()) {
                 const value = index === 0 ? tone : wing?.tone ?? .89 + .15 * district;
@@ -413,21 +427,20 @@ export default function outerCity(scene, mats, terrain, cache) {
               place(flat ? roofs : houses, x, z, main, turn, w, depth, flat ? lime : hue, y - 1.21, false, tone);
             }
             if (upper) {
-              const loft = random() > .74;
+              // Keep the same random draws for following lots. A run of
+              // stepped upper storeys follows a street across sector edges.
+              const custom = historic ? 0 : .58 * district + .42 * tradition;
+              const loft = random() > .74 - .26 * custom;
               const cap = random() < .045 ? h * .85 + 12 : 3.7 + 2.57 * random();
-              const room = terraceRoom(x, z, w, depth, turn);
-              const roomHeight = Math.min(cap, Math.max(6.27, Math.min(room.w, room.d) * 1.23));
+              const room = terraceRoom(x, z, w, depth, turn, custom);
+              const broad = room.w * room.d > .34 * w * depth;
+              const profile = broad && custom > 0 ? 1.08 + .35 * custom : 1;
+              const roomHeight = Math.min(cap * profile, Math.max(6.27, Math.min(room.w, room.d) * 1.23));
               place(loft ? roofs : houses, room.x, room.z, roomHeight,
                 room.angle, room.w, room.d, loft ? lime : hue, y + h - 1.36, true);
-            } else if (!ranges && wing) {
-              const { side } = wing;
-              place(wing.flat ? roofs : houses, x + s * dz * .25 + side * w * .33 * c,
-                z + c * dz * .25 - side * w * .33 * s,
-                h * .77, turn + Math.PI / 2, depth * .67, w * .53,
-                wing.flat ? lime : hue, y - 1.47, false, wing.tone);
-            } else if (!ranges && flat && !originalFlat && breeze > .89) {
+            } else if (!ranges && !wing && flat && !originalFlat && breeze > .89) {
               // A small off-centre utility room on the added sun terrace.
-              const room = terraceRoom(x, z, w, depth, turn);
+              const room = terraceRoom(x, z, w, depth, turn, district);
               const cap = 3.93 + 1.47 * Math.abs(Math.sin(x * 1.03 - z * .371));
               place(houses, room.x, room.z, cap, room.angle, room.w, room.d,
                 hue, y + h - 1.36, true, .94 + district * .13);
@@ -437,7 +450,7 @@ export default function outerCity(scene, mats, terrain, cache) {
             for (let p = beginRoof; p < roofs.length; p += 9) parts.push({ data: roofs, i: p, flat: true });
             const flank = Math.min((i + .5) * blockWidth + lane, (blocks - i - .5) * blockWidth - lane);
             let bend;
-            if (!hall && Math.min(flank, radius - start, end - radius) > 48) {
+            if (Math.min(flank, radius - start, end - radius) > 17) {
               const candidate = streetBend(x, z, use.street - clearance);
               if (candidate.yaw && (use.street > 83 || !landUse(candidate.x, candidate.z).plaza)) {
                 bend = candidate;
@@ -452,7 +465,28 @@ export default function outerCity(scene, mats, terrain, cache) {
       }
     }
     const windEnd = trees.length;
-    bendStreets(parcels, mark, height);
+    const centre = (sector + .5) * span;
+    bendStreets(parcels, mark, height, (wall) => {
+      const { x, z, w, d, c, s } = wall;
+      const edge = Math.hypot(w, d);
+      const radius = Math.hypot(x, z);
+      if (radius < start + edge || radius > end - edge) return false;
+      if (z > 0 && Math.abs(x) < 28.01 + w * Math.abs(c) + d * Math.abs(s)) return false;
+      const delta = Math.atan2(x, z) - centre;
+      const angle = Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)));
+      if (radius * (.5 * span - angle) < edge) return false;
+      const use = landUse(x, z);
+      if (use.plaza || use.street < edge + 6) return false;
+      if (use.street > 90 + edge) return true;
+      for (const u of [-w, w]) {
+        for (const v of [-d, d]) {
+          const corner = landUse(x + c * u + s * v, z - s * u + c * v);
+          if (corner.street < 6 || corner.plaza) return false;
+        }
+      }
+      return true;
+    }, halls);
+    retainLots(parcels, houses, roofs);
     precincts(houses, roofs, stone, trees, {
       mark, height, start, end, sector, count, landUse,
       onCourt(x, z, flank) {
@@ -558,6 +592,7 @@ export default function outerCity(scene, mats, terrain, cache) {
       flush(towpath, foliage, green, '運河林蔭', start > 2800);
     }
 
+    paths();
     if (terrain) {
       woodland = foothills(terrain, (data) => flush(data, foliage, green, '山麓森林', true, true));
     }

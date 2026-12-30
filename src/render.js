@@ -1,6 +1,10 @@
+import coastalView from './coastalView.js';
+import waterVisibility from './waterVisibility.js';
+import staticDraws from './staticDraws.js';
 import { releaseStaticPixels, setTextureBudget } from './textureBudget.js';
 import { initialQuality } from './quality.js';
 import { initialMode } from './renderMode.js';
+import { solarBeam } from './day.js';
 import performanceMaterials from './performanceMaterials.js';
 import {
   cleanSettings, initialSettings, renderSize, resolveBudget, resolvePopulation,
@@ -111,6 +115,7 @@ export default function createView(canvas, context) {
   fastOutput.renderToScreen = true;
   fastOutput.material.depthTest = false;
   fastOutput.material.depthWrite = false;
+  const surfaceTest = waterVisibility(renderer);
   const hiZ = createHiZ(renderer, scene, camera);
   const ao = new N8AOPass(scene, camera, innerWidth, innerHeight);
   scene.userData.isBeautyTarget = (target) => target === ao.beautyRenderTarget;
@@ -165,7 +170,7 @@ export default function createView(canvas, context) {
   composer.addPass(focus);
   configureLight();
   composer.addPass(bloom);
-  composer.addPass(airColumn(fxaa.uniforms, clouds, skyObjects.field, clock.cycle.sun));
+  composer.addPass(airColumn(fxaa.uniforms, clouds, skyObjects.field, clock.cycle.sun, sun.color));
   // 雙歷史緩衝交替承接 FXAA/TAA 輸出並以硬體 blit 呈現，省去 SavePass 與 CopyShader 兩次全螢幕繪製。
   const history = [
     new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false }),
@@ -278,6 +283,8 @@ export default function createView(canvas, context) {
   }
   function setResolution(px, py) {
     temporal.reset();
+    camera.userData.rasterWidth = px;
+    camera.userData.rasterHeight = py;
     renderer.setSize(px, py, false);
     previousView = '';
     if (budget.performance) {
@@ -298,10 +305,8 @@ export default function createView(canvas, context) {
   addEventListener('resize', () => resize());
   // 外海上空的日照與漫射天光分開處理。太陽壓低時天光偏暖，
   // 升高後陰面仍接到蔚藍天頂，背光石階不會與正面同樣泛黃。
-  const highSun = new THREE.Color(0xfff5e8);
-  const clearSky = new THREE.Color(0xadceff);
+  const clearSky = new THREE.Color(0xa9cbff);
   const dryEarth = new THREE.Color(0xe7d3be);
-  const amber = new THREE.Color(0xff9e50);
   const twilight = new THREE.Color(0xc5988d);
   const moonlight = new THREE.Color(0xb1cbf4);
   const shade = new THREE.Color(0x88a5ce);
@@ -310,7 +315,7 @@ export default function createView(canvas, context) {
   const groundNight = new THREE.Color(0x53647b);
   function illuminate(cycle) {
     const { night, daylight: day, dusk, sun: solar, moon } = cycle;
-    const strength = THREE.MathUtils.smoothstep(solar.y, -.027, .197);
+    const strength = solarBeam(solar.y, sun.color);
     nightLight.value = night;
     cover.uniforms.duskLayer.value = dusk;
     cover.uniforms.silverTime.value = probeFrame(cycle.hour);
@@ -320,36 +325,40 @@ export default function createView(canvas, context) {
     scene.backgroundRotation.y = .626 - Math.atan2(sunDirection.z, sunDirection.x);
     scene.environmentRotation.copy(scene.backgroundRotation);
     const clarity = THREE.MathUtils.smoothstep(solar.y, .14, .62);
-    sun.color.setHex(0xffebd1).lerp(highSun, clarity).lerp(amber, dusk).lerp(moonlight, night);
+    sun.color.lerp(moonlight, night);
     const moonHigh = THREE.MathUtils.smoothstep(moon.y, -.02, .49);
-    sun.intensity = (3.88 + .45 * dusk + .43 * clarity) * strength
+    sun.intensity = (4.37 + .13 * clarity) * strength
       + night * (.226 + .18 * moonHigh) * THREE.MathUtils.smoothstep(moon.y, -.02, .26);
     skyLight.color.setHex(0xc0dfff).lerp(clearSky, clarity).lerp(twilight, dusk * .68).lerp(shade, night);
     skyLight.groundColor.setHex(0xffdfbd).lerp(dryEarth, clarity).lerp(groundNight, night);
-    skyLight.intensity = .247 + .542 * day + .12 * dusk + .093 * night - .069 * clarity;
+    skyLight.intensity = .247 + .55 * day + .105 * dusk + .093 * night - .095 * clarity;
     scene.environmentIntensity = .022 + .363 * day + .016 * night - .068 * clarity;
     scene.backgroundIntensity = .033 + 1.387 * day;
     scene.fog.color.setHex(0x95b6d5).lerp(warmFog, dusk).lerp(dark, night);
     bloom.strength = .135 + .034 * dusk + .089 * night - .049 * clarity;
     bloom.threshold = .92 - .08 * night;
-    haze.lightStrength = strength * (1 - .79 * THREE.MathUtils.smoothstep(dusk, 0, .74));
+    haze.lightStrength = strength * (1 - .56 * THREE.MathUtils.smoothstep(dusk, 0, .84));
     skyObjects.update(sea.time.value, cycle);
   }
 
   let update;
+  let grouped;
+  let terrainView;
   let fastMaterials;
   let solar;
   let exteriorObjects;
   const exteriorSaved = [];
   // 只接收固定的實例網格。深度和主材質沿用相同的矩陣乘法順序，
   // 無須按頂點色、霧、陰影及貼圖等不影響深度的選項分別編譯。
-  const depthPassMat = new THREE.RawShaderMaterial({
+  const depthPassMat = new THREE.ShaderMaterial({
     colorWrite: false,
-    vertexShader: `precision highp float;
-      attribute vec3 position;
-      attribute mat4 instanceMatrix;
-      uniform mat4 modelViewMatrix, projectionMatrix;
+    vertexShader: `
+      #include <batching_pars_vertex>
       void main() {
+        #include <batching_vertex>
+        #ifdef USE_BATCHING
+          mat4 instanceMatrix = batchingMatrix;
+        #endif
         vec4 mvPosition = instanceMatrix * vec4(position, 1.);
         mvPosition = modelViewMatrix * mvPosition;
         gl_Position = projectionMatrix * mvPosition;
@@ -377,10 +386,15 @@ export default function createView(canvas, context) {
       && m.onBeforeRender === defaultMatBeforeRender,
     );
   }
+  function submitBeauty() {
+    if (renderer.shadowMap.needsUpdate || renderer.shadowMap.autoUpdate) return renderBeauty();
+    return terrainView(camera, () => grouped(camera, renderBeauty));
+  }
+  let checkWater = false;
   function renderBeauty() {
     renderer.setRenderTarget(ao.beautyRenderTarget);
-    // 高空過繪很少，直接輸出同一份色彩與深度。水下仍由折射通道處理。
-    if (camera.position.y < .16 || camera.position.y > 100) {
+    // 高空只在 Hi-Z 擷取幀加入一次固定物深度，水下仍由折射通道處理。
+    if (camera.position.y < .16 || (camera.position.y > 100 && !hiZ.capturing)) {
       renderer.render(scene, camera);
       return;
     }
@@ -395,6 +409,7 @@ export default function createView(canvas, context) {
       renderer.shadowMap.needsUpdate = false;
       scene.overrideMaterial = depthPassMat;
       renderer.render(scene, camera);
+      if (checkWater) sea.occluded = surfaceTest.sample(camera, hiZ.capturing);
       hiZ.capture(ao.beautyRenderTarget);
     } finally {
       camera.layers.mask = mask;
@@ -441,6 +456,8 @@ export default function createView(canvas, context) {
         if (obj.layers.isEnabled(0) && isZPrepassMesh(obj)) obj.layers.enable(depthLayer);
         if (exteriorNames.has(obj.name)) exteriorObjects.push(obj);
       });
+      terrainView = coastalView(scene.getObjectByName('coastal plain'));
+      grouped = staticDraws(scene, renderer.extensions.has('WEBGL_multi_draw'));
     }
     const cycle = clock.advance(elapsed);
     const density = resolvePopulation(camera.userData.population ?? 1, camera.userData.settings,
@@ -470,7 +487,17 @@ export default function createView(canvas, context) {
     }
     if (scene.userData.lampTime) scene.userData.lampTime.value = sea.time.value;
     update(camera.position, camera.fov, budget.percent, camera, sunDirection, !renderer.shadowMap.needsUpdate);
+    // 進入枝叢才縮短近裁距離，樹外保留屋瓦和遠山的深度精度。
+    // 繪製前就採用本幀最近的枝梢，從高空跳進樹冠也不會先切掉枝幹。
+    const spray = scene.userData.nearestSpray;
+    if (spray < 1.55 && y >= .68 && y < 85) {
+      camera.near = .061 + .099 * THREE.MathUtils.smoothstep(spray, .42, 1.55);
+      camera.updateProjectionMatrix();
+    }
     const sealed = Boolean(scene.userData.templeSealed);
+    sea.occluded = false;
+    checkWater = !budget.performance && exposure < 0 && !sealed && y >= 7 && y <= 100;
+    if (!checkWater) surfaceTest.reset();
     sea.update(camera);
     dive.refresh(sun, solar.uniforms);
     for (const advance of motion) advance(camera, sea.time.value, cycle);
@@ -519,10 +546,10 @@ export default function createView(canvas, context) {
         return;
       }
       const keyView = `${x},${y},${z},${camera.rotation.x},${camera.rotation.y},${camera.fov},${cycle.population},${cycle.people},${cycle.carriages},${cycle.ships},${budget.percent}`;
-      floorMirror.refresh(camera, `${keyView},${sunDirection.x},${camera.aspect}`);
+      floorMirror.refresh(camera, `${keyView},${sunDirection.x},${camera.aspect}`, exposure >= 0);
       const moving = previousView !== keyView;
       temporal.begin(camera, ao, sunDirection, moving, exposure < 0 && !mobile && y > 1.1
-        && y < 114 && budget.percent >= 50 && !camera.userData.portrait && !camera.userData.clean);
+        && budget.percent >= 50 && !camera.userData.portrait && !camera.userData.clean);
       if (moving) samples = 0;
       previousView = keyView;
       const still = exposure >= 0;
@@ -559,7 +586,7 @@ export default function createView(canvas, context) {
       focus.uniforms.projectionInv.value = camera.projectionMatrixInverse;
       focus.uniforms.surfaceDepth.value = ao.beautyRenderTarget.depthTexture;
       fxaa.uniforms.viewDepth.value = ao.beautyRenderTarget.depthTexture;
-      hiZ.render(ao.beautyRenderTarget, exposure, sunDirection, renderBeauty);
+      hiZ.render(ao.beautyRenderTarget, exposure, sunDirection, submitBeauty);
       composer.render(delta);
       temporal.finish(camera);
     } finally {

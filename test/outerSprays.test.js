@@ -43,6 +43,21 @@ test('Outer tree lobes preserve every fork and each canopy is three-dimensional'
   });
 });
 
+test('Upper broadleaf forks remain separated above the trunk in the merged crown', () => {
+  for (const tree of boughs.slice(0, 5)) {
+    const { position } = tree.attributes;
+    // Skip the trunk and three embedded core lobes. Sample the tips
+    // of the five highest main boughs, including the terminal fork.
+    const top = [];
+    for (let i = position.count - 16; i >= position.count - 36; i -= 5) {
+      const p = new THREE.Vector3().fromBufferAttribute(position, i);
+      assert.ok(Math.hypot(p.x, p.z) > .2);
+      top.push(p);
+    }
+    assert.ok(top.some((a) => top.some((b) => a.x * b.x + a.z * b.z < -.045)));
+  }
+});
+
 test('Fixed branches use the original tree axes and release mid-distance draws at low quality', () => {
   const { group, mesh, batches, total } = orchard(1);
   const eye = new THREE.Vector3(112, 180, 1750);

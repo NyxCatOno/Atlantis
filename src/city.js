@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { harborGround } from './harborGround.js';
 import { buildYards, harborLot, lotSize, orchardEdge, plantCommons } from './harborLots.js';
-import { buildCourt, courtPlan } from './harborRoofs.js';
-import makeFacade from './facade.js';
+import { buildCourt, courtPlan, loftPlan, setback } from './harborRoofs.js';
+import makeFacade, { bayPlan } from './facade.js';
 import { streetJoinery } from './joinery.js';
 import raceDistrict from './raceDistrict.js';
 import buildMarket, { marketWorkshop } from './market.js';
@@ -34,7 +34,7 @@ function makeRandom(seed) {
 }
 
 // 以畫布繪製遠處巷弄窗洞內的陰影。柱廊、屋簷、階梯和棚架均有立體幾何。
-function makeFront([stucco, trim, wood, stories, bays], seed, materials) {
+function makeFront([stucco, trim, wood, stories, bays, kind], seed, materials) {
   const random = makeRandom(seed);
   const weather = makeRandom(seed + 2309);
   const mason = makeRandom(seed * 619);
@@ -83,17 +83,29 @@ function makeFront([stucco, trim, wood, stories, bays], seed, materials) {
       shadow(0, y0 + 12, width, 14);
       repeat(30, (i) => rect('#39241b', (i * 26) + 5, y0 + 4, 7, 9));
     }
+    const upper = level < stories - 1;
+    const gallery = upper && kind === 'gallery';
+    const lintel = Math.max(level ? 19 : 36, Math.round(floorHeight * .23));
+    if (gallery) {
+      // A shared wall plate over a run of broad, deeply shaded openings.
+      const head = y0 + lintel;
+      const sill = head + Math.round(floorHeight * .527);
+      rect(wood, 0, head - 12, width, 9);
+      rect(trim, 0, sill + 1, width, 8);
+      shadow(0, head - 3, width, sill - head + 5, .69);
+    }
     repeat(bays, (column) => {
       const door = level === stories - 1 && column === entrance;
-      const w = Math.round(cell * (door ? 0.53 : random(0.29, 0.42)));
-      const h = Math.round(floorHeight * (door ? 0.82 : random(0.36, 0.46)));
-      // The painted openings, joinery and light sources all use this layout.
-      const shift = door ? 0 : mason(-.102, .102);
-      const x = Math.round((cell * (column + .5 + shift)) - (w / 2));
-      const y = door ? height - h : Math.round(y0 + (floorHeight * 0.26));
+      const plan = door ? { width: .53, height: .82, offset: 0 }
+        : bayPlan(kind, upper, column, random(.29, .42), random(.36, .46), mason(-.102, .102));
+      const w = Math.round(cell * plan.width);
+      const h = Math.round(floorHeight * plan.height);
+      const x = Math.round((cell * (column + .5 + plan.offset)) - (w / 2));
+      const y = door ? height - h : Math.round(y0 + (gallery ? lintel : floorHeight * plan.drop));
       const bay = {
         door, x: ((x + (w / 2)) / width) - 0.5, y: 1 - ((y + h) / height),
         w: w / width, h: h / height,
+        galleryColumn: gallery ? column : null,
         shutter: 0, mullion: false,
       };
       openings.push(bay);
@@ -122,7 +134,7 @@ function makeFront([stucco, trim, wood, stories, bays], seed, materials) {
         });
       } else {
         if (random() > 0.22) {
-          const shutterWidth = Math.floor((w - 9) * random(0.3, 1));
+          const shutterWidth = Math.floor((w - 9) * random(.3, gallery ? .5 : 1));
           bay.shutter = (2 + shutterWidth) / w;
           rect(wood, x + 2, y + 4, shutterWidth, h - 11);
           repeat(8, (i) => rect('#21171380', x + 2, y + 4 + ((h - 11) * i / 8), shutterWidth, 2));
@@ -202,12 +214,18 @@ function makeFront([stucco, trim, wood, stories, bays], seed, materials) {
 // 臨街的木扇、門釘與過樑沿窗洞排布，背街保留較簡單的構造。
 function frames(b, facade, width, height, offsetY, offsetZ, crafted = false) {
   const random = makeRandom(Math.trunc((width * 3341) + (height * 271)));
+  // Keep bearings within their bay even on the narrow return wall of a shop.
+  const bearing = width * .05;
   facade.userData.openings.forEach((bay) => {
     const x = width * bay.x;
     const y = offsetY + height * bay.y;
     const w = width * bay.w;
     const h = height * bay.h;
-    b.box('wood', x, y + h + .055, offsetZ, w + .83, .138, .47);
+    if (bay.galleryColumn === 0) {
+      b.box('wood', 0, y + h + .055, offsetZ, width, .18, .47);
+    } else if (bay.galleryColumn == null) {
+      b.box('wood', x, y + h + .055, offsetZ, w + Math.min(bearing, .83), .138, .47);
+    }
     if (bay.door) {
       [-1, 1].forEach((sign) => {
         b.box('ashlar', x + sign * ((w / 2) + .109), y + h / 2, offsetZ, .176, h, .24);
@@ -252,7 +270,7 @@ function frames(b, facade, width, height, offsetY, offsetZ, crafted = false) {
         });
       });
     } else {
-      b.box('limestone', x, y - .058, offsetZ, w + .52, .12, .39);
+      b.box('limestone', x, y - .058, offsetZ, w + Math.min(bearing, .52), .12, .39);
       if (!crafted || w < .55) return;
       const trim = random() < .22 ? 'teal' : 'wood';
       b.box('shadow', x, y + h / 2, offsetZ, w + .035, h, .046);
@@ -307,18 +325,18 @@ function wornPavement() {
 
 function makeStreetPalette(materials) {
   return [
-    ['#ead8b9', '#953722', '#673b27', 2, 5],
-    ['#dec49e', '#372d29', '#335452', 2, 6],
-    ['#b86142', '#e8cb9d', '#503223', 2, 5],
-    ['#e8d5b8', '#71392d', '#343e4a', 1, 5],
-    ['#ccb597', '#963929', '#643a2b', 1, 4],
-    ['#aa4a33', '#392b27', '#693b27', 1, 4],
-    ['#eadcbe', '#3d5559', '#753f2d', 3, 6],
-    ['#d1a578', '#753224', '#554335', 3, 6],
-    ['#c9b9a5', '#6f352a', '#493723', 2, 4],
-    ['#a47752', '#502a1f', '#414541', 1, 3],
-    ['#d5baa1', '#334440', '#6b3e2d', 3, 4],
-    ['#af8971', '#704635', '#553b20', 2, 5],
+    ['#ead8b9', '#953722', '#673b27', 2, 5, 'gallery'],
+    ['#dec49e', '#372d29', '#335452', 2, 6, 'pairs'],
+    ['#b86142', '#e8cb9d', '#503223', 2, 5, 'stairs'],
+    ['#e8d5b8', '#71392d', '#343e4a', 1, 5, 'shop'],
+    ['#ccb597', '#963929', '#643a2b', 1, 4, 'warehouse'],
+    ['#aa4a33', '#392b27', '#693b27', 1, 4, 'pairs'],
+    ['#eadcbe', '#3d5559', '#753f2d', 3, 6, 'warehouse'],
+    ['#d1a578', '#753224', '#554335', 3, 6, 'gallery'],
+    ['#c9b9a5', '#6f352a', '#493723', 2, 4, 'warehouse'],
+    ['#a47752', '#502a1f', '#414541', 1, 3, 'shop'],
+    ['#d5baa1', '#334440', '#6b3e2d', 3, 4, 'stairs'],
+    ['#af8971', '#704635', '#553b20', 2, 5, 'plain'],
   ].map((palette, i) => makeFront(palette, i + 43, materials));
 }
 
@@ -607,6 +625,46 @@ function shop(b, w, d, random, pot) {
   });
 }
 
+function houseCrown(b, style, w, d, h, settings) {
+  const { options, plot, district, pitch, roof, edge, deck, frame, recessed } = settings;
+  const { barracks, mainland, detail } = options;
+  const { random, fronts } = style;
+  b.box(edge, 0, h - 0.23, 0, w + 0.5, 0.45, d + 0.5);
+  const pitched = pitch < (barracks ? .74 : .42);
+  const court = !barracks && courtPlan(options.site, w, d, h, district, pitched);
+  b.box(pitched && !court ? 'wood' : deck, 0, h + .056, 0, w + .83, .25, d + .83);
+  const enclosed = !pitched && random() < (mainland ? .11 : .46);
+  if (enclosed) {
+    const parapet = random(0.53, 0.89);
+    [-1, 1].forEach((s) => {
+      b.box(frame, s * (w - 0.24) / 2, h + parapet / 2, 0, 0.44, parapet, d + 0.35);
+      b.box(frame, 0, h + parapet / 2, s * (d - 0.24) / 2, w, parapet, 0.44);
+    });
+  }
+  if (pitched) {
+    const grade = random(.128, .27);
+    if (court) buildCourt(b, style, court, h + .181, grade, frame, deck);
+    else style.roofs.houseRoof(h + .173, w + .86, d + .86, Math.min(w, d) * grade, plot, district);
+  } else if (random() < (mainland ? .084 : .24)) {
+    style.roofs.pavilion(w, d, h + .12, random() < .27, plot, recessed);
+  } else if (random() < (mainland ? .35 : .6) && !barracks) {
+    const { w: rw, d: rd, h: highRoof, x, z } = loftPlan(plot, district, w, d, random);
+    b.box(fronts[3 + Math.floor(random(0, 3))], x, h + (highRoof / 2), z, rw, highRoof, rd);
+    b.box(edge, x, h + highRoof, z, rw + 0.46, 0.34, rd + 0.46);
+    b.box(deck, x, h + highRoof + .26, z, rw + .73, .23, rd + .73);
+    if (random() < .46) {
+      const span = plot ? Math.min(rd, rw * 1.16) : rd;
+      style.roofs.roof(x, h + highRoof + .37, z, rw + .75, rd + .75, span * random(.16, .28));
+    }
+  } else if (random() < 0.23 && !barracks) {
+    roofGarden(b, w, d, h + 0.16, random, detail);
+  } else if (court && !enclosed) {
+    buildCourt(b, style, court, h + .181, .207, frame, deck);
+  } else if (!barracks) {
+    style.roofs.furnish(w, d, h + .181, enclosed);
+  }
+}
+
 // 附翼與高低錯開的屋頂依街坊配置，讓覆瓦、木架、土屋頂互相穿插。
 function house(b, style, w, d, options) {
   const { detail, barracks, close, quarter = 0, mainland, crafted } = options;
@@ -618,7 +676,10 @@ function house(b, style, w, d, options) {
   const district = plot ? workshopQuarter(plot.x, plot.z) : 0;
   // Vary storey proportions in runs along the street. Leave the collidable
   // shops and barracks at their surveyed height and preserve the plot RNG.
-  const h = ((stories - 1) * 3.89 + random(4.07, 6.42)) * (1 + .19 * district * (stories - 1) * .5);
+  const height = ((stories - 1) * 3.89 + random(4.07, 6.42)) * (1 + .19 * district * (stories - 1) * .5);
+  const upper = setback(plot, district, w, d, height, stories);
+  const h = upper ? upper.base : height;
+  if (upper) stories -= 1;
   const pitch = random() + quarter * .18;
   const roof = random() < .31 ? 'roof' : 'ashlar';
   const frame = random() > 0.54 ? 'limestone' : 'plaster';
@@ -637,47 +698,32 @@ function house(b, style, w, d, options) {
     b.box('dark', 0, .31, 0, w + .32, .62, d + .36);
     streetJoinery(b, fronts[facade], w, h, d, close);
   }
-  b.box(edge, 0, h - 0.23, 0, w + 0.5, 0.45, d + 0.5);
-  const pitched = pitch < (barracks ? .74 : .42);
   const deck = style.roofs.deck(roof);
-  const court = !barracks && courtPlan(options.site, w, d, h, district, pitched);
-  b.box(pitched && !court ? 'wood' : deck, 0, h + .056, 0, w + .83, .25, d + .83);
-  const enclosed = !pitched && random() < (mainland ? .11 : .46);
-  if (enclosed) {
-    const parapet = random(0.53, 0.89);
-    [-1, 1].forEach((s) => {
-      b.box(frame, s * (w - 0.24) / 2, h + parapet / 2, 0, 0.44, parapet, d + 0.35);
-      b.box(frame, 0, h + parapet / 2, s * (d - 0.24) / 2, w, parapet, 0.44);
+  const finish = (width, depth, rise) => houseCrown(b, style, width, depth, rise,
+    { options, plot, district, pitch, roof, edge, deck, frame, recessed: Boolean(upper) });
+  if (upper) {
+    b.box(edge, 0, h - .19, 0, w + .27, .37, d + .27);
+    b.box(deck, 0, h + .056, 0, w + .57, .25, d + .57);
+    // The exposed parapet runs along the free side only. Both returns
+    // are kept clear of the stair door and the rear wing.
+    const { flank, side, run } = upper;
+    const length = (flank ? d : w) - .6;
+    const boundary = -.5 * side * ((flank ? w : d) - .19);
+    const turn = flank ? Math.PI / 2 : 0;
+    const guard = run > 5 ? 'ashlar' : frame;
+    b.box(guard, flank ? boundary : 0, h + .558, flank ? 0 : boundary,
+      length, .77, .28, turn);
+    b.group(upper.x, h + .16, upper.z, 0, () => {
+      const rise = upper.h - .16;
+      b.box(fronts[upper.facade], 0, rise / 2, 0, upper.w, rise, upper.d);
+      finish(upper.w, upper.d, rise);
     });
-  }
-  if (pitched) {
-    const grade = random(.128, .27);
-    if (court) buildCourt(b, style, court, h + .181, grade, frame, deck);
-    else style.roofs.houseRoof(h + .173, w + .86, d + .86, Math.min(w, d) * grade, plot, district);
-  } else if (random() < (mainland ? .084 : .24)) {
-    style.roofs.pavilion(w, d, h + .12, random() < .27);
-  } else if (random() < (mainland ? .35 : .6) && !barracks) {
-    const rw = w * random(0.33, 0.6);
-    const rd = d * random(0.47, 0.68);
-    const highRoof = random(3.4, 5.9);
-    const x = (w - rw) * (random() < 0.5 ? -0.4 : 0.4);
-    const z = (d - rd) * -0.36;
-    b.box(fronts[3 + Math.floor(random(0, 3))], x, h + (highRoof / 2), z, rw, highRoof, rd);
-    b.box(edge, x, h + highRoof, z, rw + 0.46, 0.34, rd + 0.46);
-    b.box(deck, x, h + highRoof + .26, z, rw + .73, .23, rd + .73);
-    if (random() < .46) {
-      style.roofs.roof(x, h + highRoof + .37, z, rw + .75, rd + .75, rd * random(.16, .28));
-    }
-  } else if (random() < 0.23 && !barracks) {
-    roofGarden(b, w, d, h + 0.16, random, detail);
-  } else if (court && !enclosed) {
-    buildCourt(b, style, court, h + .181, .207, frame, deck);
-  } else if (!barracks) {
-    style.roofs.furnish(w, d, h + .181, enclosed);
+  } else {
+    finish(w, d, h);
   }
   const wing = random() < (mainland ? .23 : .52) && !barracks;
   if (wing) {
-    const wingHeight = random(3.75, Math.min(8.5, h));
+    const wingHeight = random(3.75, Math.min(8.5, upper ? h - .62 : h));
     const wingWidth = random(6.6, Math.min(w - .26, 12));
     const wingDepth = random(6.1, 9.8);
     const x = (random() < .5 ? 1 : -1) * ((w - wingWidth) / 2 - random(.2, 1.5));

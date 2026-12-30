@@ -280,6 +280,9 @@ export function nearLeaves(scene, wind) {
     const crowns = [];
     const hits = quality >= 50 && eye.y < 115
       ? gather(sources, eye, medium ? 3.75 : 5.35, camera, medium ? 17 : 27, crowns, rows) : [];
+    // Gather already sorts the visible twigs in metres. Keep this result
+    // with the cached patches, including frames with no camera movement.
+    scene.userData.nearestSpray = hits[0]?.distance ?? Infinity;
     const nearCache = [];
     const midCache = new Map();
     for (const entry of cache) {

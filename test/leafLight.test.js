@@ -8,6 +8,7 @@ import outerCrown from '../src/outerCrown.js';
 import outerBranches from '../src/outerBranches.js';
 import createTrees from '../src/trees.js';
 import { shadeTrees } from '../src/coastalMarket.js';
+import plantSun from '../src/plantSun.js';
 
 function crown(species) {
   const sprays = Array.from({ length: 32 }, (_, i) => {
@@ -59,12 +60,17 @@ test('Broadleaf detail keeps opposite edges, a raised midrib and a single tip on
 test('Grass, inner crowns and outer trees use the shadowed directional light', () => {
   const grass = foliage(new THREE.MeshLambertMaterial({ name: 'orchard floor' }));
   const herbs = foliage(new THREE.MeshLambertMaterial({ name: 'terrace herbs' }));
-  const canopyMaterials = ['grove', 'cypress'].map((name) => leafLight(new THREE.MeshLambertMaterial({ name })));
+  const canopyMaterials = ['grove', 'cypress', 'olive']
+    .map((name) => leafLight(new THREE.MeshLambertMaterial({ name })));
   assert.notEqual(grass.customProgramCacheKey(), herbs.customProgramCacheKey());
-  for (const material of [grass, herbs, ...canopyMaterials, outerCrown(new THREE.Texture()).material]) {
+  const outer = outerCrown(new THREE.Texture()).material;
+  for (const material of [grass, herbs, ...canopyMaterials, outer]) {
     const shader = { ...THREE.ShaderLib.lambert, uniforms: {} };
     material.onBeforeCompile(shader);
     assert.match(shader.fragmentShader, /#include <lights_fragment_begin>[\s\S]+directLight.color/);
+    assert.doesNotMatch(shader.fragmentShader, /directionalLights\[0\]\.color/);
+    assert.match(shader.fragmentShader, /hemisphereLights\[0\]\.skyColor/);
+    assert.equal(shader.fragmentShader.includes(plantSun), material !== outer);
     assert.equal(shader.vertexShader.includes('attribute vec2 bladeUV'),
       material === grass || canopyMaterials.includes(material));
   }

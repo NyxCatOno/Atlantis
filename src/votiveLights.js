@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shadowStarts } from './fireShadows.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const centerZ = -21;
@@ -29,6 +30,31 @@ export function votiveLamps() {
     }
   }
   return result;
+}
+
+// 每側每列至多八盞燈，三位可放下六個槽號及「沒有候選」。只傳四組 ivec4，
+// 各片段仍依原門檻比對實際燈心。首兩列為低燈，其餘沿用 votiveLamps 的順序。
+export const cupDepths = [-1, -12, -24.15, -49.4];
+export function templeShadows() {
+  const cups = [-5.53, 5.53].flatMap((x) => cupDepths.map((z) => ({ x, y: 53.286, z })));
+  const centers = cups.concat(votiveLamps().map(({ x, y, z, holder, size }) => ({
+    x, y: y + holder * .449 + size * .39, z,
+  })));
+  const lengths = [cupDepths.length, ...Object.values(rows).map(({ count }) => count)];
+  const starts = new Int32Array(centers.length);
+  const slots = new Int32Array(16);
+  function update(lights) {
+    shadowStarts(centers, centers.length, lights, starts);
+    let lamp = 0;
+    for (let bank = 0; bank < lengths.length * 2; bank += 1) {
+      const count = lengths[bank >> 1];
+      let packed = 0;
+      for (let i = 0; i < count; i += 1) packed |= starts[lamp + i] << (3 * i);
+      slots[bank] = packed;
+      lamp += count;
+    }
+  }
+  return { slots, update };
 }
 
 // 淺盤由三根斜桿吊在橫樑上。外牆的油盞則裝在簷下伸出的三角銅架。
@@ -91,8 +117,12 @@ export function votiveFixtures(scene, lamps, mats) {
 // 每列只需計算受光點兩側的燈。以燈間距漸隱相鄰區段的貢獻，跨過柱線仍連續。
 // 由表面位置選燈，故地面、俯瞰與反射探針會得到相同的直接照明。
 export const votiveFunctions = `
+  uniform highp ivec4 templeSlots[4];
+  int templeStart(int bank, int lamp) {
+    return (templeSlots[bank/4][bank%4] >> (lamp*3)) & 7;
+  }
   vec3 oilRow(vec3 p, vec3 n, vec3 ray, vec3 albedo, vec3 shine,
-      vec3 origin, vec3 stepBy, float last, float power, float softening, float spread, float time, vec2 visibility) {
+      vec3 origin, vec3 stepBy, float last, float power, float softening, float spread, float time, vec2 visibility, int bank) {
     float segment = dot(p-origin,stepBy) / dot(stepBy,stepBy);
     float index = clamp(floor(segment),0.,last-1.);
     float portion = clamp(segment-index,0.,1.);
@@ -115,7 +145,8 @@ export const votiveFunctions = `
       float pulse = time*9.42+phase;
       float flux = .96+.067*sin(pulse)+.043*sin(pulse*1.724);
       float reach = mix(visibility.x,visibility.y,mod(index+float(i),2.));
-      reach = flameReach(lamp-vec3(0.,0.,21.),p-vec3(0.,0.,21.),n,reach);
+      reach = flameReachFrom(lamp-vec3(0.,0.,21.),p-vec3(0.,0.,21.),n,reach,
+        templeStart(bank,int(index)+i));
       float energy = (.066+.934*reach)*lit*power*flux*(1.-fade)*(1.-smoothstep(144.,400.,d2))/(softening+d2);
       result += energy*(albedo*(.075+.72*incidence)+shine*(.09+1.53*spec)*incidence);
     }
@@ -126,13 +157,15 @@ export const votiveFunctions = `
 const number = (value) => value.toFixed(6);
 function sample(key, sign, access = 'vec2(1.)') {
   const { side, offset, start, pitch, count, y, power, size, holder = 0, radius = 1.08 } = rows[key];
+  const bank = 2 + 2 * Object.keys(rows).indexOf(key);
   const cross = number(offset) + '*' + sign;
   const x = side ? cross : number(start);
   const z = side ? number(start) : cross;
   const level = number(y + holder * .449 + .39 * size);
   const step = side ? '0.,0.,' + number(pitch) : number(pitch) + ',0.,0.';
   return `oilRow(localPos,facet,reflected,diffuseColor.rgb,material.specularColor,
-    vec3(${x},${level},${z}),vec3(${step}),${number(count - 1)},${number(power)},${number(radius ** 2)},spread,tidalClock,${access})`;
+    vec3(${x},${level},${z}),vec3(${step}),${number(count - 1)},${number(power)},${number(radius ** 2)},spread,tidalClock,${access},
+    ${bank}+int(${sign}>0.))`;
 }
 
 export const votiveLighting = `

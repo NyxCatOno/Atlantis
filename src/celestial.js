@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { solarBeam } from './day.js';
 import { sceneTexture } from './sceneTextures.js';
 import skyField from './skyField.js';
 
@@ -19,6 +20,7 @@ varying vec3 bearing;
 uniform sampler2D lunarMap, cloudMap, weather;
 uniform mat3 sidereal;
 uniform vec3 sunRay, moonRay;
+uniform vec3 solarTint;
 uniform float darkness, daylight, twilight, seconds;
 const float PI = 3.14159265;
 const float radiusSun = .00465;
@@ -194,11 +196,14 @@ void main() {
   #else
   float disk = smoothstep(-.54,.54,(radiusSun-distanceSun)/pixel);
   float air = smoothstep(.063,.36,sunRay.y);
-  vec3 sunlight = mix(vec3(1.,.215,.036),vec3(1.,.876,.69),air);
-  float glare = .21*exp(-distanceSun*5.) + .85*exp(-distanceSun*32.)
-    + 3.24*exp(-distanceSun*131.);
-  glare *= 1.-.39*lowSun;
-  sky += sunlight * (disk*(21.+68.*air)+glare) * visible
+  vec3 sunlight = mix(solarTint,vec3(1.,.92,.78),.13+.19*air);
+  // Forward scattering in the sky is independent of optical glare.
+  // Darken the limb of the solar disc without enlarging its radius.
+  float mu = sqrt(max(0.,1.-pow(distanceSun/radiusSun,2.)));
+  float aureole = .155*exp(-distanceSun*5.) + .66*exp(-distanceSun*26.)
+    + 2.95*exp(-distanceSun*103.);
+  aureole *= 1.-.29*lowSun;
+  sky += sunlight * (disk*(.51+.49*mu)*(23.+74.*air)+aureole) * visible
     * smoothstep(-.061,.001,sunRay.y)*transmission;
   float silver = visible*smoothstep(-.053,.031,moonRay.y)*transmission;
   sky += silver*vec3(.71,.814,1.04)*(.006+.994*darkness)*
@@ -226,6 +231,7 @@ export default function celestial(scene, clouds) {
     sidereal: { value: new THREE.Matrix3() },
     sunRay: { value: new THREE.Vector3() },
     moonRay: { value: new THREE.Vector3() },
+    solarTint: { value: new THREE.Color() },
     seconds: { value: 0 },
     darkness: { value: 0 },
     daylight: { value: 1 },
@@ -249,6 +255,7 @@ export default function celestial(scene, clouds) {
     uniforms.twilight.value = cycle.dusk;
     uniforms.seconds.value = seconds;
     uniforms.sunRay.value.copy(cycle.sun).normalize();
+    solarBeam(cycle.sun.y, uniforms.solarTint.value);
     uniforms.moonRay.value.copy(cycle.moon).normalize();
     rotation.makeRotationAxis(axis, cycle.hour * Math.PI / 12);
     uniforms.sidereal.value.setFromMatrix4(rotation);

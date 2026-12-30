@@ -27,20 +27,24 @@ varying vec2 vUv;
 void main() {
   vec3 eye = viewToWorld[3].xyz;
   bool sacred = abs(eye.z+21.)<57. && abs(eye.x)<33. && eye.y>49. && eye.y<71.;
+  // 殿內夜間保留燭煙，殿外此時混合階段不讀霧層。
+  if (sunlight<=.001 && !sacred) {
+    gl_FragColor = vec4(0.);
+    return;
+  }
   float sceneZ = texture2D(surfaceDepth,vUv).r;
   float invW = 1. / (projectionInv[2].w*(sceneZ*2.-1.) + projectionInv[3].w);
   vec3 viewRay = vec3((vUv*2.-1.)*vec2(projectionInv[0][0],projectionInv[1][1])
     + vec2(projectionInv[3][0],projectionInv[3][1]), -1.) * invW;
   float lengthToSurface = length(viewRay);
-  if (sunlight<=.001 && !sacred) {
-    gl_FragColor = vec4(0., min(lengthToSurface,200.),0.,0.);
-    return;
-  }
   vec3 ray = mat3(viewToWorld)*viewRay;
   float span = min(118.,lengthToSurface);
   vec3 dir = ray/lengthToSurface;
   float scatterAngle = clamp(dot(dir,sunDir),0.,1.);
-  float phase = .49 + .61*pow(scatterAngle,2.) + 3.15*pow(scatterAngle,12.);
+  // Broad aerosol scattering plus a narrow forward lobe. Leave the
+  // actual solar disc and optical glare for the sky and lens passes.
+  float forward = 1./(1.+17.6*(1.-scatterAngle));
+  float phase = .39+.67*scatterAngle*scatterAngle+3.16*forward*forward;
   vec3 origin = (sunSpace*vec4(eye,1.)).xyz;
   vec3 march = mat3(sunSpace)*(dir*span);
   float rand = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+shift);
@@ -48,12 +52,15 @@ void main() {
   float lamps = 0.;
   float entrance = 0.;
   float transmission = textureLod(skyLightField,skyUV(sunDir),1.8).a;
-  float beam = mix(.38,1.,transmission);
+  float beam = mix(.22,1.,transmission);
+  vec2 toGate = sunDir.xy/max(.08,sunDir.z);
+  float directGate = smoothstep(.08,.34,sunDir.z)*sunlight;
   for(int i=0;i<24;i++) {
-    float t = (float(i)+rand)/24.;
+    float t = (float(i)+fract(rand+.618034*float(i)))/24.;
     vec3 pt = origin + march*t;
+    float visible = .0;
     if (sunlight>.001) {
-      float visible = sunWindow(pt,.68);
+      visible = sunWindow(pt,.68);
       float altitude = max(.0,eye.y+dir.y*(span*t));
       float saltAir = .82+.57*exp(-altitude*.063);
       float attenuation = 1. - smoothstep(40.,123.,span*t);
@@ -68,11 +75,14 @@ void main() {
       float veil = 1./(1.+2.8*d2);
       lamps += veil*veil * smoothstep(-.62,-.08,v.y);
       float reach = 13.47-p.z;
-      vec2 gate = vec2(p.x+.124*reach,p.y-57.78+.187*reach);
-      float penumbra = max(.6,reach*.36);
-      float light = (1.-smoothstep(3.83,4.21+penumbra,abs(gate.x)))
-        * (1.-smoothstep(5.22,6.66+penumbra,abs(gate.y)));
-      entrance += light * smoothstep(-.83,.11,reach)/(1.+.0085*reach*reach);
+      // Intersect the solar ray with the real entrance. A roof or column
+      // in front of the opening can still intercept that ray.
+      vec2 gate = abs(vec2(p.x,p.y-57.78)+reach*toGate);
+      float edge = .072+.00465*abs(reach)/max(.08,sunDir.z);
+      vec2 aperture = 1.-smoothstep(vec2(3.96,5.79)-edge,vec2(3.96,5.79)+edge,gate);
+      float shaft = aperture.x*aperture.y*directGate*visible*beam;
+      float sky = .21/(1.+.024*dot(p.xy-vec2(0.,57.78),p.xy-vec2(0.,57.78)));
+      entrance += (sky+shaft*3.47)*smoothstep(-.23,.04,reach)/(1.+.0085*reach*reach);
     }
   }
   float radiance = phase*span*sum*beam/24.;
@@ -113,14 +123,20 @@ void main() {
     for(int j=0;j<4;j++){
       vec2 offset = (vec2(j%2,j/2)-.5)*texel;
       vec4 layer = texture2D(mist,vUv+offset);
-      float weight = 1./(1. + abs(dist-layer.g)*.65);
+      float gap = abs(dist-layer.g)/(.38+.038*dist);
+      float weight = 1./(1.+gap*gap);
       light += layer.r*weight;
       w += weight;
       sacred += layer.ba*weight;
     }
   }
   ${resolve}
-  float integral = min(light/w,dist*2.);
+  // 天空自身已有散射。燭煙與門光可能疊到天空，先確認兩者皆未命中。
+  if ((z >= 1. || (density == 0. && rangeToSurface <= 118.)) && all(equal(sacred,vec2(0.)))) {
+    gl_FragColor = vec4(mix(orig,base,airMix),1.);
+    return;
+  }
+  float integral = min(light/w,dist*3.6);
   vec3 dir = mat3(viewToWorld)*normalize(viewPos);
   float longPath = smoothstep(7.,93.,dist);
   // Cool skylight in shade, warm forward scatter in rising or setting sun.
@@ -143,7 +159,7 @@ void main() {
     color = mix(color,horizon*.72,veil);
   }
   sacred /= w;
-  color = mix(color, vec3(.79,.74,.66), min(.106,sacred.x*.00255));
+  color = mix(color, mix(vec3(.68,.73,.83),sunColor,.77), min(.132,sacred.x*.0037));
   color += vec3(.189,.071,.012)*sacred.y;
   gl_FragColor = vec4(mix(orig,color,airMix),1.);
 }

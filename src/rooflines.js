@@ -29,6 +29,35 @@ export function sharedRoof(width, depth, rise, site, district) {
   ];
 }
 
+// A through range next to two shorter rooms added from opposite ends
+// of the plot. Set the two cuts on the same plate as the other roofs so
+// the short valley drains into the long one without a floating eave.
+export function returnRoof(width, depth, rise, site, district) {
+  const long = Math.max(width, depth);
+  const short = Math.min(width, depth);
+  if (!site || short < 12.4 || long > 1.85 * short) return null;
+  const { x, z } = site;
+  const parcel = Math.sin(x * 2.713 + z * .529) * 2317.19;
+  if (parcel - Math.floor(parcel) >= .237 - .157 * district) return null;
+  const along = width >= depth;
+  const side = Math.sin(x * .751 - z) > 0 ? 1 : -1;
+  const branch = short * (.557 + .066 * Math.sin(x + z * 2.21));
+  const cut = long * (.5 + .085 * Math.cos(x * .811 - z * .56));
+  const range = (u, v, length, span, grade) => ({
+    x: along ? u : v,
+    z: along ? v : u,
+    width: along ? length : span,
+    depth: along ? span : length,
+    rise: Math.min(rise * grade, Math.min(length, span) * .335),
+  });
+  const center = side * (short - branch) * .5;
+  return [
+    range(0, -side * branch * .5, long, short - branch, 1),
+    range((cut - long) * .5, center, cut, branch, .84),
+    range(cut * .5, center, long - cut, branch, .66 + .11 * Math.cos(z)),
+  ];
+}
+
 // Trace the rounded cover tiles above the pans. A shallow view shifts the
 // visible rim towards the neighbouring course. Filter with the original
 // derivatives, since the hit point jumps at a silhouette.
@@ -203,29 +232,47 @@ export default function rooflines(b, random) {
   }
 
   function houseRoof(y, width, depth, rise, site, district) {
-    const wings = sharedRoof(width, depth, rise, site, district);
+    const hall = hallRoof(width, depth, rise, site, district);
+    const wings = (hall ? null : returnRoof(width, depth, rise, site, district))
+      ?? sharedRoof(width, depth, rise, site, district);
     if (!wings) {
-      roof(0, y, 0, width, depth, rise, clay, hallRoof(width, depth, rise, site, district));
+      roof(0, y, 0, width, depth, rise, clay, hall);
       return;
     }
     for (const part of wings) roof(part.x, y, part.z, part.width, part.depth, part.rise);
   }
 
   // 高臺上的瞭望廊與風亭。重心偏向建築一角，這樣街坊仍有相鄰屋頂露臺。
-  function pavilion(w, d, y, high) {
-    const width = Math.min(10.2, w * random(.48, .76));
-    const depth = Math.min(9.8, d * random(.58, .8));
-    const drum = high ? random(6.1, 10.3) : .34;
-    const h = high ? 4.2 : 3.3;
+  function pavilion(w, d, y, high, plot, recessed = false) {
+    // Long sheltered loggias alternate with square lookouts. Do not
+    // advance the parcel stream or shift the surveyed quay shops.
+    const bias = plot ? Math.sin(plot.x * .351 - plot.z * .763) : 0;
+    const exposure = plot ? Math.cos(plot.x * .791 + plot.z * .245) : 0;
+    const span = random(.48, .76);
+    const run = random(.58, .8);
+    const width = bias > .5 ? Math.min(14.2, w * .81) : Math.min(10.2, w * span);
+    const depth = bias < -.5 ? Math.min(12.8, d * .79) : Math.min(9.8, d * run);
+    // Keep a tower on a setback to a single masonry storey. A taller
+    // drum sits only above walls that run directly to the foundation.
+    const drum = high ? random(6.1, 10.3) * (recessed ? .61 : 1) : .34;
+    const h = (high ? 4.2 : 3.3) + .37 * bias;
     const wood = random() < .54 ? 'paint' : 'wood';
     const corner = random() < .5 ? -1 : 1;
-    b.group(corner * (w - width) * .37, y, -(d - depth) * .36, 0, () => {
+    const dx = (w - width) * .37;
+    const dz = (d - depth) * .36;
+    const x = plot ? Math.max(0, Math.min(dx, (w - width) / 2 - .43)) : dx;
+    const z = plot ? Math.max(0, Math.min(dz, (d - depth) / 2 - .43)) : dz;
+    b.group(corner * x, y, exposure > .17 ? z : -z, 0, () => {
       if (high) {
         b.box(random() > .3 ? 'plaster' : 'red', 0, drum / 2, 0, width, drum, depth);
         b.box('wood', 0, drum - 1.2, 0, width + .26, .22, depth + .26);
         flanks.forEach((s) => {
-          b.box('shadow', 0, drum - 2.65, s * depth / 2, .64, 1.96, .17);
-          b.box('shadow', s * width / 2, drum - 2.65, 0, .17, 1.96, .64);
+          const aperture = 1.96 - .41 * Math.abs(bias);
+          const slots = exposure < -.21 ? flanks : [0];
+          for (const slot of slots) {
+            b.box('shadow', slot * width * .17, drum - 2.65, s * depth / 2, .64, aperture, .17);
+            b.box('shadow', s * width / 2, drum - 2.65, slot * depth * .17, .17, aperture, .64);
+          }
         });
       }
       b.box('limestone', 0, drum, 0, width + .79, .6, depth + .79);
@@ -238,7 +285,15 @@ export default function rooflines(b, random) {
         }
         b.box(wood, s * (width - .51) / 2, drum + h / 2, 0, .46, h, .46);
       });
-      roof(0, drum + h + .45, 0, width + 1.66, depth + 1.66, high ? 3.35 : 2.04,
+      // A solid windbreak on one return, with the opposite end open.
+      // Its short sill rail closes against the existing timber posts.
+      if (Math.abs(exposure) > .63) {
+        b.box('plaster', corner * (width - .51) / 2, drum + h / 2, 0, .32, h, depth - .51);
+        b.box(wood, 0, drum + 1.46, (depth - .51) / 2, width - .51, .18, .23);
+      }
+      const rise = (high ? 3.35 : 2.04) * (1 - .23 * bias);
+      const peak = plot ? Math.min(rise, .33 * (Math.min(width, depth) + 1.66)) : rise;
+      roof(0, drum + h + .45, 0, width + 1.66, depth + 1.66, peak,
         random() < .22 ? 'teal' : clay);
     });
   }

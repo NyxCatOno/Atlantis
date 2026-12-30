@@ -104,6 +104,14 @@ export const harborFinish = `
       groundTint *= 1.-lane*.12;
       groundTint *= 1.-cracks*(.084+yard*.31);
       groundTint *= .896+.23*smoothstep(.12,.5,wear);
+      // Litter extends past the crown. The irregular edge uses the same
+      // stone and soil samples as the path, so it stays in place as we move.
+      float canopy = smoothstep(.035,.78,.64*roots+.36*lot.g+drift.x*.51);
+      float planting = canopy*(1.-trade)*(.56+.44*shoal);
+      groundTint = mix(groundTint,grass*vec3(.73,.83,.65),planting*.85);
+      float sheltered = smoothstep(.055,.63,lot.r+.31*drift.y+.12*(wear-.51));
+      groundTint *= 1.-sheltered*vec3(.22,.19,.16)*(1.-trade*.79);
+      groundTint *= 1.-commonPlot*(1.-passage)*(.07+.26*shoal);
       diffuseColor.rgb *= mix(vec3(1.),groundTint,traffic*(.62+.38*max(yard,apron)));
       diffuseColor.rgb *= 1.-lot.r*(.35+.18*traffic);
       #if NUM_DIR_LIGHTS > 0

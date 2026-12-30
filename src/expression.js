@@ -16,28 +16,37 @@ export function expressionAt(actor, now, other) {
   const rest = .13 * profile.x + .064 * sin(t * .64 + cos(t * .82));
   const focus = .063 * cos(t * .92) - .064 * profile.y;
   if (!talk || actor.spectator) {
+    // 街上短促的側目有時伴隨眉梢抬起，隨後才牽動一側嘴角。
+    const turn = actor.journey?.attention ?? 0;
+    const glance = sin(t * .73 + phase) + .78 * cos(t * 1.24);
+    const notice = smoothstep(glance, 1.08, 1.76);
+    const reaction = smoothstep(sin(t * .73 + phase - .27) + .78 * cos(t * 1.24 - .46), 1.08, 1.76);
     diction.set(0, 0, 0, .24 * inhale);
-    expression.set(rest, focus, 0);
-    articulation.set(.046 * bias, .063 * cos(t), .09 + .088 * sin(t * 1.31), 0);
+    const brow = focus + .15 * notice + .09 * smoothstep(Math.abs(turn), .04, .38);
+    expression.set(rest + reaction * (.08 + .14 * shape.z), brow, 0);
+    articulation.set(
+      (.046 + reaction * .092) * bias, .063 * cos(t) + .1 * bias * notice + .12 * turn,
+      .09 + .088 * sin(t * 1.31) + .11 * reaction, 0,
+    );
     return undefined;
   }
   const cue = dialogue(actor, other, now);
   const { speech, jaw, round, smile, brow, asymmetry, breath } = cue;
   // 兩套基礎唇形的嘴角起始高度不同，讓各自保留細小的左右差。
   const lift = rest + (actor.outfit?.female ? 1.29 : .96) * smile
-    + .159 * cue.interest - .119 * round - .037 * breath;
+    + .159 * cue.interest - .119 * round - .037 * breath + .059 * cue.release;
   // 雙唇壓合、下唇靠齒、上唇提拉、鼻翼換氣。鼻翼保留安靜呼吸，
   // 發聲前隨胸腔吸氣擴張，說話收尾時再放鬆。
   const flare = .17 * inhale + .59 * breath + .12 * cue.cheek + .11 * jaw;
   diction.set(cue.press, cue.bite, cue.raise, flare);
-  const cheek = (actor.outfit?.female ? .32 : .145) * cue.cheek;
+  const cheek = (actor.outfit?.female ? .32 : .145) * cue.cheek + .093 * cue.release;
   // 上眼皮合上時下瞼也略微上抬。眼下肌肉稍後才放鬆，眉頭和顴部
   // 只帶動少量行程，避免把每次眨眼變成微笑。
   const blink = blinkAngle(now - .024, phase) / .355;
   const gather = blink + (1 - blink) * cue.flutter;
   expression.set(lift, focus + brow + .089 * cue.interest - .15 * cheek - .052 * gather, round);
   articulation.set(
-    .05 * bias + asymmetry * (.216 * smile + .107 * jaw),
+    .05 * bias + asymmetry * (.165 * smile + .084 * jaw) + cue.corner,
     .054 * cos(t) + asymmetry * (.42 * brow + .17 * smile) + .022 * bias * gather,
     .078 + cheek + .17 * max(0, lift) + .091 * max(0, -brow) + .117 * gather,
     jaw,

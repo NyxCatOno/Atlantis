@@ -2,6 +2,9 @@
 // 只在原來的人物著色器裡改變髮色、反光和髮根覆蓋，不另疊透明表面。
 export default `
   roughnessFactor = .71 + noise*.064;
+  float closeRoot = facialDetail ? (1.-smoothstep(1.05,2.21,vViewPosition.z))
+    * smoothstep(1.63,1.666,vCloth.y)*smoothstep(.006,.053,vCloth.z) : 0.;
+  float hairEdge = .0;
   if (vMask.y > .001 || vMask.y < -.001) {
     bool baseHair = vMask.y > .001;
     float rise = abs(vMask.y);
@@ -36,11 +39,15 @@ export default `
         * smoothstep(-.014,.012,vCloth.z)*(1.-smoothstep(1.646,1.673,vCloth.y));
       if (!gl_FrontFacing && temple>.12) discard;
       line -= temple*(.039+.027*(glints-.5));
-      if (line<.074) discard;
+      // 髮束先隨頭皮起伏，最外緣改由實際散髮補齊。縮小切口的振幅，
+      // 讓側光下的髮線不再沿著底層網格呈鋸齒狀。
+      line -= closeRoot*(.029*(glints-.5)*medium+.04*(rootsFlow-.5)*fine+.33*irregular);
+      if (line<.074-.013*closeRoot) discard;
       float roots = 1.-smoothstep(.072,.138,line);
       vec3 scalp = vec3(.35,.16,.085)*(.61+.31*rootsFlow)*(1.-.16*living.x);
       diffuseColor.rgb = mix(diffuseColor.rgb,scalp,roots*(.27+.31*glints+.25*roots));
       diffuseColor.rgb += vec3(.069,.038,.018)*temple*(.36+.72*clump);
+      hairEdge = closeRoot*(1.-smoothstep(.069,.133,line))*(.99-.23*rootsFlow);
     }
     // 相鄰髮束的朝向不同。將法線差納入粗糙度估算，避免整個頭頂像光滑硬殼。
     vec3 across = cross(normal,tangent);
@@ -60,6 +67,9 @@ export default `
       float along = dot(halfLight,tangent)+.16*(clump-.5);
       float sun = max(0.,dot(normal,directionalLights[0].direction));
       sheen = exp(-37.*along*along)*(.19+.81*sun)*medium;
+      if (facialDetail && vViewPosition.z<2.24) {
+        hairTransmission = (.11+.24*glints)*medium*exp(-9.*along*along);
+      }
     #endif
     diffuseColor.rgb *= max(.32,1.14+1.04*filament+.13*sharp*noise);
     diffuseColor.rgb += vec3(.041,.029,.018)*sheen*(.31+glints);
@@ -73,19 +83,31 @@ export default `
       diffuseColor.rgb += vec3(.031,.016,.009)*max(0.,strand+.25)*(.36+.67*sheen);
       roughnessFactor -= .064+.149*strand;
       if (plait) {
-        // 編辮的長纖維有共同的光帶，束與束之間留細窄的陰影。
-        float bundle = grain(vec2(flow*.26,.83*rise));
-        float gleam = smoothstep(.47,.81,bundle)*(.26+.74*medium);
-        float stroke = grain(vec2(flow*.66+.17*tuft,rise*.9));
-        float threads = smoothstep(.59,.89,stroke) * medium;
-        diffuseColor.rgb *= .27 + .82*bundle + .45*stroke;
-        diffuseColor.rgb += vec3(.094,.058,.031)*(.63*gleam+threads)*(.54+.77*sheen);
-        roughnessFactor = clamp(roughnessFactor-.12*gleam,.46,.91);
+        // 每股辮子有緩緩分岔、收攏的髮綹。近距離由細絲打散反光，
+        // 對焦落在眼睛時仍能讀出較寬髮綹的轉折與遮蔽。
+        float bend = flow*.19 + .37*sin(3.9*rise+.15*flow);
+        float bundle = grain(vec2(bend,.81*rise));
+        float stroke = grain(vec2(flow*.48+.78*bundle,rise*1.32));
+        float fringe = smoothstep(.43,.89,stroke)*medium;
+        float crest = smoothstep(.27,.84,bundle) * (.36+.64*fringe);
+        float groove = sin(flow*1.24+2.1*bundle+.54*rise+living.z);
+        float streak = smoothstep(.19,.95,groove)*medium;
+        float split = (.78*stroke+.48*bundle-.63)*medium;
+        float lay = (.19+.84*medium)*(.35+.65*sheen);
+        normal = normalize(normal + across*(1.06*split+.29*strand+.22*groove*medium));
+        nonPerturbedNormal = normalize(normal + across*(filament+.62*strand));
+        diffuseColor.rgb *= (.26+.46*stroke+.34*bundle+.77*crest)*(.99+.45*groove*medium);
+        diffuseColor.rgb += vec3(.231,.134,.077)*lay*(.47*crest+.36*fringe
+          +streak*(.47+1.18*crest))*(.87+.49*filament);
+        roughnessFactor = clamp(.86-.21*crest-.106*strand,.54,.93);
+        hairTransmission *= .39+1.21*fringe;
       }
     }
   } else {
     // 細鬚和鬢角的末梢讓膚色透出，保留個人的底髮色和灰白鬚。
     float tip = smoothstep(.29,.99,-vMask.x);
+    // 極近距離的前額散髮在髮根處比一個像素還細，降低黑色斷點的對比。
+    hairEdge = closeRoot*(1.-smoothstep(.034,.54,-vMask.x))*.57;
     if (vMask.x < -1.5) {
       float strand = follicle(vec2(floor(-vMask.x),.53));
       float grey = smoothstep(.48,.84,living.x)*smoothstep(.59,.76,strand);
@@ -96,6 +118,12 @@ export default `
     }
     diffuseColor.rgb *= 1.08+.19*sharp*noise;
     diffuseColor.rgb += vec3(.039,.022,.014)*(.11+.48*tip);
+  }
+  if (hairEdge>.0) {
+    vec3 tint = vec3(.41,.197,.114)*skinTone*(.84+.19*sharp*noise);
+    diffuseColor.rgb = mix(diffuseColor.rgb,tint,hairEdge);
+    // 前額細絲側面的反光隨覆蓋率降低。
+    roughnessFactor = mix(roughnessFactor,.79,hairEdge);
   }
 `;
 

@@ -11,8 +11,15 @@ import springWater from './springs.js';
 import * as THREE from 'three';
 import { reflectionGLSL, floorLight } from './reflection.js';
 import { lamplight } from './lamps.js';
-import { ambientGLSL } from './skylight.js';
+import { ambientGLSL, shareSky } from './skylight.js';
 import { vertex, vary, fragment, functions, relief, illumination } from './surfaces.js';
+
+// 地坪的投影只屬於鋪面與大理石。金屬依舊讀取殿內環境探針。
+const slabReflection = `
+  #if !defined(METAL_CRAFT) && !defined(PORTICO_SILVER) && !defined(TREASURY_FINISH)
+  ${floorLight}
+  #endif
+`;
 
 const stoneSets = {
   pale: ['white_sandstone_blocks_02', 2.35],
@@ -110,6 +117,7 @@ export async function loadMaterials(cover, progress, renderer) {
     const m = new THREE.MeshStandardMaterial({ color, map, normalMap, roughness, metalness });
     m.name = name;
     m.userData.zPrepass = true;
+    m.userData.batchStone = m.id;
     // 快速材質與原版共用掃描圖的尺寸、亮度校正和對比，複製雕像材質時一併保留。
     m.userData.scan = [1 / scale, stoneSets[id][1], contrast];
     if (height) m.defines.STREET_PAVING = 1;
@@ -148,12 +156,14 @@ export async function loadMaterials(cover, progress, renderer) {
       shader.vertexShader = vary + shader.vertexShader.replace(
         '#include <project_vertex>', `${vertex}\n#include <project_vertex>`,
       );
-      shader.fragmentShader = vary + volumeGLSL + ambientGLSL + reflectionGLSL + functions
+      shader.fragmentShader = vary + volumeGLSL + reflectionGLSL + functions
         + fireVisibility + votiveFunctions + shader.fragmentShader
+        .replace('void main() {', ambientGLSL + '\nvoid main() {')
         .replace('#include <map_fragment>', height ? fragment + streetWear : fragment)
         .replace('#include <normal_fragment_maps>', height ? relief + resetRelief : relief)
-        .replace('#include <aomap_fragment>', illumination + galleryLight + lamplight + floorLight + chamberLight + votiveLighting);
+        .replace('#include <aomap_fragment>', illumination + galleryLight + lamplight + slabReflection + chamberLight + votiveLighting);
     };
+    if (name === 'plaster') shareSky(m, cover);
     mats[name] = m;
   });
   mats.shadow = new THREE.MeshStandardMaterial({ color: 0x19130f, roughness: 1 });

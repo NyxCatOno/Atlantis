@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import plantSun from './plantSun.js';
 
 const varyings = `
   varying vec3 petalCoords;
@@ -161,13 +162,21 @@ const relief = `
 // 城內只有一盞日月方向光。沿用 Three 已套用投影的入射光，樹蔭下不會額外發光。
 const backlight = `
   #if NUM_DIR_LIGHTS > 0 && defined(RE_Direct)
-    float through = max(0., -dot(normal, directLight.direction));
-    float angle = max(0., -dot(directLight.direction, normalize(vViewPosition)));
+    vec3 petalEye = normalize(vViewPosition);
+    float facing = dot(normal,petalEye);
+    float through = max(0., -dot(normal, directLight.direction)*sign(facing));
+    float angle = max(0., -dot(directLight.direction, petalEye));
     float halo = angle * angle * angle * angle;
     vec3 transmitted = diffuseColor.rgb * scatterTint * thin * RECIPROCAL_PI;
     outgoingLight += transmitted * directLight.color * through * (.74 + .68 * halo);
-    float grazing = saturate(1.-abs(dot(normal,normalize(vViewPosition))));
-    outgoingLight += diffuseColor.rgb * directLight.color * thin * (.02 + .03*pow(grazing,3.));
+    float grazing = saturate(1.-abs(facing));
+    // The outer lamina is thinner than its root or veins. Do not light
+    // stems and pollen with the transparent petal response.
+    float rim = plantRim(facing,through,angle,directLight.color);
+    float petalTip = smoothstep(.19,.97,max(t,abs(s)*.84));
+    float laminate = step(.5,kind)*(1.-step(3.5,kind)) * (.54+.91*petalTip);
+    outgoingLight += transmitted * directLight.color * vec3(1.26,1.09,.83)
+      * rim * laminate * min(1.,thin*1.84);
     // Broad skylight also passes through thin tissue in the shade. Reuse
     // irradiance from the scene so the effect follows dusk and moonlight.
     float silk = thin * (.38 + .26 * grazing) * (1. - .62 * through);
@@ -194,7 +203,7 @@ export default function petals() {
         petalCoords = ribs;
         petalTint = vec2(pigment.x, fract(pigment.y / 256. + dot(instanceMatrix[3].xz,vec2(.37,.13))));
       `);
-    shader.fragmentShader = varyings + cells + shader.fragmentShader
+    shader.fragmentShader = plantSun + varyings + cells + shader.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>\n${tissue}`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = petalRoughness;')
       .replace('#include <normal_fragment_maps>', relief)

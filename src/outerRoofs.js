@@ -14,14 +14,18 @@ export function roofForms(sector, ring) {
   // The other workshops clip the two ends, or combine a gable and a hip.
   const long = a > .34 ? 1 : .63 + .76 * a;
   const upper = b < .46 ? 1 : .63 + .284 * b;
+  // Houses extended over a rear court sometimes turn the second roof
+  // across the first. Keep the valley on the original party wall.
+  const cross = fract(.613 * sector + .317 * ring) < .47;
+  const drift = .58 * (fract(.279 * sector - .741 * ring) - .5);
   return [
-    { kind: 'long', spans: [[-.5, .5, long, -.062 + .154 * b, 1, false]] },
-    { kind: 'hip', spans: [[-.5, .5, .076 + .26 * b, .097 - .139 * a, .978, b > .43]] },
+    { kind: 'long', drift, spans: [[-.5, .5, long, -.062 + .154 * b, 1, false]] },
+    { kind: 'hip', drift, spans: [[-.5, .5, .076 + .26 * b, .097 - .139 * a, .978, b > .43]] },
     {
-      kind: 'paired',
+      kind: 'paired', drift, cross,
       spans: [
         [-.5, joint, upper, .094 * a, .954 + .039 * a, transverse],
-        [joint, .5, .41 + .433 * a, -.092 * b, .914 + .042 * b, transverse],
+        [joint, .5, cross ? .18 + .23 * a : .41 + .433 * a, -.092 * b, .914 + .042 * b, transverse],
       ],
     },
   ];
@@ -33,29 +37,41 @@ export function roofForms(sector, ring) {
 export function pitchedFaces(profile, face) {
   const split = profile.spans.length === 2;
   for (const [start, end, length, shift, height, across] of profile.spans) {
+    const turn = profile.cross && end === .5;
+    const run = turn ? end - start : 1;
+    const span = turn ? 1 : end - start;
     const mid = (start + end) * .5;
-    const center = mid + shift * (end - start);
     const p = (u, y, v) => (across ? [-v, y, u] : [u, y, v]);
     const corners = [
       p(-.5, eave, end), p(.5, eave, end), p(.5, eave, start), p(-.5, eave, start),
     ];
-    const peak = [p(-length * .5, height, center), p(length * .5, height, center)];
+    // Slide clipped ridges between their two hips. A full gable must
+    // still terminate exactly above the wall, regardless of the offset.
+    const slip = (profile.drift ?? 0) * (1 - length);
+    const peak = [-.5, .5].map((side) => {
+      const along = (slip + side * length) * run;
+      return turn ? p(-shift, height, mid + along) : p(along, height, mid + shift * span);
+    });
     const rise = (height - eave) / (1 - eave);
     // Both halves drain into the same sheltered valley. The lower span
     // is often the later repair, fired with a slightly different batch.
     const ends = [end, end, start, start].map((value) => (
       split && Math.abs(value) < .49 ? .48 : .8
     ));
+    if (turn) {
+      corners.unshift(corners.pop());
+      ends.unshift(ends.pop());
+    }
     const crest = split && end === .5 ? .959 : 1.11;
     for (let i = 0; i < 4; i += 1) {
       const a = corners[i];
       const b = corners[(i + 1) % 4];
       if (i % 2 === 0) {
         face([a, b, peak[1 - i / 2], peak[i / 2]], [ends[i], ends[i + 1], crest, crest],
-          [[0, 1, rise], [1, 0, rise], [length, 0, 0], [0, length, 0]]);
+          [[0, run, rise], [run, 0, rise], [run * length, 0, 0], [0, run * length, 0]]);
       } else {
         face([a, b, peak[(3 - i) / 2]], [ends[i], ends[(i + 1) % 4], crest],
-          [[0, end - start, 99], [end - start, 0, 99], [0, 0, 99]]);
+          [[0, span, 99], [span, 0, 99], [0, 0, 99]]);
       }
     }
   }
@@ -107,6 +123,21 @@ export function neighbourhoodHeight(x, z, height, district, tradition = streetTr
   const scale = .89 + .22 * district + .247 * tradition
     - .24 * Number(salt < .176 - .15 * district);
   return Math.max(5.9, height * scale);
+}
+
+// Timber upper storeys cluster along the busier frontages. The same
+// building custom changes gradually across administrative boundaries.
+export function streetHeightLimit(x, z, level, span, use, tradition) {
+  const custom = workshops(x * .0052 - z * .0021, z * .0052 + x * .0021);
+  const frontage = Math.max(0, 1 - use.street / 144);
+  const trade = .55 * custom + .28 * tradition + .31 * frontage;
+  const household = fract(.617 * x - .973 * z);
+  const rebuilt = household < .19 + .63 * trade;
+  const extra = rebuilt ? 4.4 + 1.6 * custom : 0;
+  const ceiling = Math.max(6.32, span * (1.08 + .45 * use.density + .2 * tradition));
+  const floor = 5.7 + .93 * household;
+  const range = level * (.72 + .28 * use.density + .28 * trade);
+  return Math.min(ceiling, Math.max(floor, range + extra));
 }
 
 // Find the widest unobstructed strip beside an upper room. Project both

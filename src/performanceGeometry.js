@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 // Alternate indices share the original attributes, including baked shading.
 // Remap complete faces so disconnected islands never acquire new edges.
-function remap(geometry, vertices) {
+export function remap(geometry, vertices) {
   const source = geometry.index.array;
   const index = new source.constructor(source.length);
   let count = 0;

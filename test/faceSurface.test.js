@@ -29,22 +29,80 @@ test('極近臉部細分保留六種頭形的眼唇邊界、原始蒙皮與完�
     const coarse = figure.finish();
     const fine = refine(coarse, face.order.length);
     const first = coarse.attributes.position.count;
-    const { position, skinWeight, normal, color, surface } = fine.attributes;
+    const { position, skinIndex, skinWeight, normal, color, surface } = fine.attributes;
     assert.ok(position.count > first + 2000);
     assert.equal(fine.index.count - coarse.index.count, (position.count - first) * 6);
     assert.deepEqual(boundary(coarse, coarse.index.count), boundary(fine, fine.index.count));
     for (const [key, attr] of Object.entries(coarse.attributes)) {
       assert.deepEqual(fine.attributes[key].array.subarray(0, attr.array.length), attr.array);
     }
+    let transition = 0;
     for (let i = first; i < position.count; i += 1) {
       assert.equal(surface.getX(i), 3);
       assert.ok(Math.abs(vector.fromBufferAttribute(normal, i).length() - 1) < 1e-5);
       assert.ok(Number.isFinite(vector.fromBufferAttribute(position, i).length()));
       assert.ok(color.getX(i) > 0 && color.getX(i) < 3);
-      assert.ok(Math.abs(skinWeight.getX(i) + skinWeight.getY(i) - 1) < 1e-6);
+      const neck = skinWeight.getZ(i);
+      assert.ok(Math.abs(skinWeight.getX(i) + skinWeight.getY(i) + neck - 1) < 1e-6);
+      if (neck) {
+        assert.deepEqual([skinIndex.getX(i), skinIndex.getY(i), skinIndex.getZ(i)], [2, 14, 1]);
+        assert.ok(neck <= .501 && skinWeight.getY(i) <= .501);
+        assert.ok(position.getY(i) < 1.564);
+        transition += 1;
+      }
     }
+    assert.ok(transition > 0 && transition < 64);
     coarse.dispose();
     fine.dispose();
+  }
+});
+
+test('近拍下巴只平滑下頜，保留原網格、眼睛、唇緣及服飾', () => {
+  const choose = closeFaces();
+  for (const [seed, { face }] of forms.entries()) {
+    const figure = new Figure(true);
+    skin(figure, costume(seed), face);
+    const source = figure.finish();
+    const original = source.attributes.position.clone();
+    const close = choose(source, face.order.length);
+    const { position } = close.attributes;
+    let moved = 0;
+    for (let i = 0; i < original.count; i += 1) {
+      const p = new THREE.Vector3().fromBufferAttribute(original, i);
+      const delta = p.distanceTo(new THREE.Vector3().fromBufferAttribute(position, i));
+      if (!delta) continue;
+      assert.ok(delta < .000581 && p.z > .04 && p.y >= 1.495 && p.y < 1.558);
+      assert.ok(Math.abs(p.x) > .023 || p.y < 1.544);
+      moved += 1;
+    }
+    assert.ok(moved > 20);
+    assert.deepEqual(source.attributes.position.array, original.array);
+    source.dispose();
+  }
+});
+
+test('近拍只鬆開前額髮根的急折，髮帶、髮辮、散髮及衣物保留原位', () => {
+  const choose = closeFaces();
+  for (const seed of [1, 7, 20, 42]) {
+    const style = costume(seed);
+    const source = citizenBody(style, forms);
+    const face = forms[style.type].face;
+    const { position, surface, uv } = source.attributes;
+    const target = choose(source, face.order.length).attributes.position;
+    let before = 0;
+    let after = 0;
+    const bend = (p, i) => Math.abs(p.getY(i - 1) + p.getY(i + 1) - 2 * p.getY(i));
+    for (let i = face.points.length / 10; i < position.count; i += 1) {
+      if (target.getX(i) === position.getX(i) && target.getY(i) === position.getY(i)
+        && target.getZ(i) === position.getZ(i)) continue;
+      assert.equal(surface.getX(i), 2);
+      assert.ok(position.getZ(i) > .008 && uv.getY(i) > 0 && uv.getY(i) < .16);
+      assert.ok(Math.abs(target.getY(i) - position.getY(i)) < .001601);
+      before += bend(position, i);
+      after += bend(target, i);
+    }
+    assert.ok(after < before);
+    source.dispose();
   }
 });
 

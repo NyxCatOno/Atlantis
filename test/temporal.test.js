@@ -96,6 +96,30 @@ test('跳轉、旋轉、改變人口與日照、靜止、下潛及快門均不�
   assert.ok(step());
 });
 
+test('空拍容許小幅平移，越過街面、切換鏡頭或大幅跳轉即丟棄歷史', () => {
+  const { camera, history, step } = fixture();
+  const { position } = camera;
+  position.y = 340;
+  assert.equal(step(false), false);
+  position.x += 5;
+  assert.ok(step());
+  position.y = 1400;
+  assert.equal(step(), false);
+  position.x += 23;
+  assert.equal(step(), false);
+  assert.equal(history.uniforms.priorSurface.value, null);
+  position.x += 15;
+  assert.ok(step());
+  camera.zoom = 2;
+  assert.equal(step(), false);
+  position.y = 15;
+  assert.equal(step(), false);
+  position.x += 1.4;
+  assert.equal(step(), false);
+  position.x += .35;
+  assert.ok(step());
+});
+
 test('切換 AO 取樣檔位後，重建的材質各自保有一次重投影與正確的歷史來源', () => {
   const { camera, history, light } = fixture();
   const ao = new N8AOPass(new THREE.Scene(), camera, 128, 128);

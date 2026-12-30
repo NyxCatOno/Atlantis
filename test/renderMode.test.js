@@ -60,16 +60,28 @@ test('Performance keeps native desktop pixels up to QHD without upscaling small 
   assert.equal(budget.movingRate, 60);
 });
 
-test('a stationary close portrait has a separate cadence only at full cinematic quality', () => {
+test('固定視角仍有海浪、船隻與光影，僅在減少動態且暫停時停止重畫', () => {
+  for (const mode of ['cinematic', 'performance']) {
+    for (const percent of [0, 25, 50, 75, 100]) {
+      const budget = resolveBudget(percent, {}, false, mode);
+      assert.equal(frameRateFor(budget, false, false, false), budget.movingRate);
+      assert.equal(frameRateFor(budget, false, false, true), budget.movingRate);
+      assert.equal(frameRateFor(budget, false, true, false), budget.movingRate);
+      assert.equal(frameRateFor(budget, false, true, true), 0);
+      assert.equal(frameRateFor(budget, true, true, true), budget.movingRate);
+    }
+  }
+});
+
+test('全畫質跟隨螢幕更新，從省電恢復或切換檔位不繼承舊期限', () => {
   const full = resolveBudget(100, {}, false, 'cinematic');
-  const medium = resolveBudget(50, {}, false, 'cinematic');
-  const fast = resolveBudget(100, {}, false, 'performance');
-  assert.equal(frameRateFor(full, false, .9), 30);
-  assert.equal(frameRateFor(full, false, .04), 24);
-  assert.equal(frameRateFor(full, true, .9), full.movingRate);
-  assert.equal(frameRateFor(medium, false, .9), medium.idleRate);
-  assert.equal(frameRateFor(fast, false, .9), 60);
-  for (const rate of [21, 24, 30]) {
+  const rate = frameRateFor(full, false, false, true);
+  assert.equal(rate, Infinity);
+  for (const now of [0, 4, 16.7, 10000]) assert.equal(nextFrameTime(now, 80, rate), now);
+});
+
+test('有限幀率會保留等候垂直同步的餘數', () => {
+  for (const rate of [21, 24, 30, 40, 60]) {
     let due = 0;
     let frames = 0;
     for (let tick = 0; tick < 300; tick += 1) {

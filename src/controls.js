@@ -551,18 +551,24 @@ export default function prepareControls(view, walk) {
     if (canvas.inert && !takingPhoto) return;
     requestAnimationFrame(frame);
     if (takingPhoto) return;
-    if (document.hidden || dialog.open) { last = now; return; }
+    if (document.hidden || dialog.open) {
+      last = now;
+      intervalStart = 0;
+      return;
+    }
     const elapsed = Math.max(0, now - last) / 1000;
     const moving = journey.playing || zoom || gait > .001 || keys.size || changed || drag || velocity.lengthSq() || stick.lengthSq()
       || lift || scroll || (walking && Math.abs(position.y - walk.floor(position.x, position.z)) > .001);
-    const rate = frameRateFor(camera.userData.quality, moving, camera.userData.portrait);
-    if (!changed && rate === previousRate && now + .5 < due) return;
-    if (!moving && reduced.matches && clock.paused) {
+    const rate = frameRateFor(camera.userData.quality, moving, reduced.matches, clock.paused);
+    if (!rate) {
       // A still frame can last minutes. Never charge that time on resume.
       last = now;
+      previousRate = 0;
       if (!fps.hidden && (frameCount || frameRate)) meter(now);
       return;
     }
+    if (!changed && rate === previousRate && now + .5 < due) return;
+    if (!previousRate) intervalStart = 0;
     due = nextFrameTime(now, rate === previousRate ? due : now, rate);
     previousRate = rate;
     const dt = Math.min(elapsed, .068);
@@ -607,7 +613,10 @@ export default function prepareControls(view, walk) {
   clock.set(Number.isFinite(hour) ? hour : 9);
   pauseTime(options.has('hold') ? options.get('hold') === '1' : reduced.matches);
   updateClock();
-  document.addEventListener('visibilitychange', () => { last = performance.now(); });
+  document.addEventListener('visibilitychange', () => {
+    last = performance.now();
+    intervalStart = 0;
+  });
   const requested = Number(options.get('statue'));
   const visiting = Number.isInteger(requested) && requested >= 1 && requested <= 100;
   if (visiting) statue = requested;

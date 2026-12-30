@@ -30,16 +30,18 @@ export function saveMode(browser, value) {
   return mode;
 }
 
-// 鏡頭雖然停住，近處臉部仍在說話。只在全畫質且臉部入鏡時提高靜止幀率。
-export function frameRateFor(quality, moving, portrait) {
+// 暫停時鐘只固定日照。減少動態同時停住海面與角色，才可略過整幀。
+// 操作、航行或設定變更仍須立即重畫。
+export function frameRateFor(quality, moving, reduced, paused) {
   if (moving) return quality.movingRate;
-  if (quality.percent === 100 && !quality.performance && portrait > .04) return 30;
+  if (reduced && paused) return 0;
   return quality.idleRate;
 }
 
 // 保留上一幀等候垂直同步的餘數。否則在 60 Hz 螢幕上，逐幀從零
 // 計時會把 24 FPS 降到 20。長時間停留在背景時不追趕舊幀。
 export function nextFrameTime(now, due, rate) {
+  if (rate === Infinity) return now;
   const period = 1000 / rate;
   return (now < due - .5 || now - due >= period ? now : due) + period;
 }

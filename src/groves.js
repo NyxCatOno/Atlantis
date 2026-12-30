@@ -81,19 +81,26 @@ function crowns(random, tips) {
     const variation = Array.from({ length: 4 }, () => random(.75, 1.19));
     for (let tip = 0; tip < 2; tip += 1) {
       const bearing = angle + tilt + tip * (index % 2 ? .92 : -.92);
+      const phase = index * 2.396 + tip * 4.17;
+      const roll = .56 * Math.sin(phase + tilt) + tip * .36;
       const sprig = new THREE.PlaneGeometry(width, height, 2, 2);
       const { position, uv, normal } = sprig.attributes;
       const tint = [];
       for (let k = 0; k < position.count; k += 1) {
         const u = uv.getX(k) - .5;
         const v = uv.getY(k) - .5;
-        // Each quadrant carries its own twig. Turn the lobes around the
-        // attachment, leaving skylight between successive flushes of leaves.
-        const swing = Math.sin(index * 1.76 + k * 2.315 + tip);
-        const edge = u * u + v * v;
-        const depth = edge * (.46 * swing - .41) + v * sway + u * v * tilt;
-        position.setXYZ(k, u * width * variation[0] * (1 + swing * .12) + v * sway,
-          v * height * variation[1] + u * tilt * .12, width * depth);
+        // Stagger the five lateral forks in depth. The first rosette
+        // bends back to the trunk while the upper flush turns skyward.
+        // Keep the central node fixed on the original woody tip.
+        const r = Math.hypot(u, v);
+        const azimuth = Math.atan2(v, u);
+        const swing = Math.sin(phase + 3 * azimuth);
+        const lobe = Math.cos(phase * 3.7 + 5 * azimuth);
+        const lean = .31 * swing + .18 * lobe + .19 * Math.cos(azimuth - roll);
+        const depth = r * (lean - .42 * r - .12) + v * sway + u * v * roll;
+        const span = 1.11 + .12 * swing + .09 * lobe - .17 * r;
+        position.setXYZ(k, u * width * variation[0] * span + v * sway,
+          v * height * variation[1] * span + u * tilt * .12, width * depth);
       }
       sprig.rotateZ(tilt * 1.24 + tip * .73);
       sprig.rotateX(-.24 - tip * .84 + .86 * tilt);
@@ -103,9 +110,9 @@ function crowns(random, tips) {
       for (let k = 0; k < position.count; k += 1) {
         p.fromBufferAttribute(position, k);
         const n = new THREE.Vector3(p.x, p.y - .54, p.z);
-        n.x += (p.x - x) * 1.38;
-        n.y += (p.y - y) * 1.36;
-        n.z += (p.z - z) * 1.38;
+        n.x += (p.x - x) * 2.35;
+        n.y += (p.y - y) * 2.03;
+        n.z += (p.z - z) * 2.35;
         n.normalize();
         normal.setXYZ(k, n.x, n.y, n.z);
         const light = variation[k % 4] * (.64 + .32 * y + .09 * tip + .11 * n.y);

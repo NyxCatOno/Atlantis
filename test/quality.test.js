@@ -40,6 +40,17 @@ test('Texture quality starts at Medium, respects overrides and remembers Minimum
   }
 });
 
+test('五檔畫質的固定視角與移動視角採相同動畫更新預算', () => {
+  const rates = [24, 30, 40, 60, Infinity];
+  for (const mobile of [false, true]) {
+    rates.forEach((rate, index) => {
+      const budget = qualityBudget(index * 25, mobile);
+      assert.equal(budget.idleRate, rate);
+      assert.equal(budget.movingRate, rate);
+    });
+  }
+});
+
 test('換檔會先釋放舊紋理，再以原始影像重建，兩次往返不累積模糊', (t) => {
   const source = { width: 2048, height: 1024 };
   const texture = new Texture(source);

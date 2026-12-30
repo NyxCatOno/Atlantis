@@ -72,7 +72,8 @@ const occlude = `
 const shapes = { colossus: 1, nereid: 2, dolphin: 3, vessel: 4 };
 export default function treasury(stock, form) {
   const surface = stock.clone();
-  const common = 'varying vec3 vAlloy;\n';
+  // 標記跟隨 onBeforeCompile，神像衣褶再次 clone 後仍沿用相同的鏨刻底層。
+  const common = '#define TREASURY_FINISH\nvarying vec3 vAlloy;\n';
   surface.onBeforeCompile = (shader, renderer) => {
     stock.onBeforeCompile(shader, renderer);
     shader.uniforms.metalShape = { value: shapes[form] };

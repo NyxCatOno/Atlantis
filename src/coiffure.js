@@ -16,7 +16,8 @@ const white = new THREE.Color(0xd5c4ad);
 white.surface = 7;
 const lash = new THREE.Color(0x291913);
 const waterline = new THREE.Color(0x9d695a);
-waterline.surface = 10;
+// 與耳飾分開處理，避免下瞼淚線出現與珠寶相同的鏡面高光。
+waterline.surface = 16;
 
 // 細髮採沿著頭皮或臉部的雙面窄帶，主髮綹另有隆起的中脊。
 // 方向在生成時以頭部座標取樣，人物轉身後不會隨攝影機旋轉。

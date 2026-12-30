@@ -186,15 +186,21 @@ function blossom(work, kind, point, normal, opening, rng, level) {
     const turn = cos(5.12 * phi + first);
     const unfurl = mature * mature * (.091 + .074 * turn - .049 * inset);
     const crimp = kind === 3 ? .14 : .44;
+    const skew = sin(3.79 * first - phi * 7.51);
+    const wound = Math.max(0, cos(11.27 * phi) - .71) * mature;
+    const rim = .63 * skew;
     work.grid(near ? 8 : 2, columns, 2, tint, (t, s) => {
-      const shoulder = kind === 3 ? .053 : .12 + .037 * turn;
+      const shoulder = kind === 3 ? .073 + .044 * turn : .12 + .037 * turn;
       const profile = .026 + sin(PI * t ** 1.25 * (1 - shoulder * mature)) ** (kind === 3 ? .64 : .42);
       const wave = sin(s * 8 + phi + 5 * t);
       const w = profile * width * len * (.27 + .73 * opening)
         * (s * (1 + .053 * wave) + t * twist);
-      const notch = kind === 3 ? 0 : .037 * (1 - Math.abs(s)) ** 9;
+      // An occasional split in the exposed rim curls inward. Both
+      // the close and intermediate petal use the same growth axis.
+      const split = wound * Math.max(0, 1 - Math.abs(s - rim) * 3.1) ** 2;
+      const notch = (kind === 3 ? .014 : .037) * (1 - Math.abs(s)) ** 9 + .23 * split;
       const reach = .046 + t * opening + (1 - opening) * .21 * sin(PI * t)
-        - mature * t ** 4 * (.12 * s * s + notch + .03 * sin(phi + s * 9)
+        - mature * t ** 4 * (.12 * s * s + notch + .03 * sin(phi + s * 9) + .047 * skew * s
           - .041 * turn + .044 * inset);
       const lip = (.034 * sin(7 * s + phi) * t ** 4 + .022 * wave * t
         + .023 * sin(15 * s + 2 * phi) * t ** 3
@@ -202,14 +208,15 @@ function blossom(work, kind, point, normal, opening, rng, level) {
         * (1 + crimp) * profile;
       // The top lip of each tepal curls out at its own angle. Its two
       // shoulders unfold at different rates as the bud opens.
-      const reflex = mature * (.078 + .046 * turn) * (1. - s * s) * t ** 6;
+      const reflex = mature * ((.078 + .046 * turn) * (1. - s * s)
+        + .037 * skew * s - .17 * split) * t ** 6;
       const lift = (1 - opening) * t + opening * bowl * t ** 1.79
         + .124 * sin(PI * t) + .107 * s * s * profile + lip + .026 * inset
         + mature * t * (s * twist + .039 * inset) - unfurl * t ** 4;
       const p = point.clone().addScaledVector(outward, len * (reach + .57 * reflex))
         .addScaledVector(lateral, w).addScaledVector(normal, len * (lift - reflex));
       const edge = .66 + .34 * t + .081 * wave + .14 * Math.abs(s) + .095 * turn;
-      const shadow = .84 + .16 * t + inset * .11 * (1 - t);
+      const shadow = .84 + .16 * t + inset * .11 * (1 - t) - .93 * split * t ** 6;
       return [p, edge * shadow];
     }, kind);
   }

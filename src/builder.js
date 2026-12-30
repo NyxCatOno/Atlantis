@@ -64,7 +64,9 @@ export default function createBuilder(scene, mats) {
     const radius = Math.max(top, base, 1e-6);
     const id = `${segments}.${(top / radius).toFixed(3)}.${(base / radius).toFixed(3)}`;
     if (!cylinders.has(id)) {
-      cylinders.set(id, new THREE.CylinderGeometry(top / radius, base / radius, 1, segments));
+      const shape = new THREE.CylinderGeometry(top / radius, base / radius, 1, segments);
+      shape.userData.roundShaft = segments >= 12;
+      cylinders.set(id, shape);
     }
     add(mat, cylinders.get(id), x, y, z, ry, rx, rz, radius, height, radius);
   }

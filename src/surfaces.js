@@ -12,7 +12,16 @@ varying vec4 vMargin;
 varying float vBreak;
 varying vec3 vSalt;
 varying vec4 vStock;
-uniform float craft;
+// 既有專用材質共用固定工藝編碼，讓編譯器移除永遠不會進入的工藝分支。
+#if defined(STREET_PAVING) || defined(HIPPODROME_SAND)
+  const float craft = 0.;
+#elif defined(BONDED_ASHLAR)
+  const float craft = 1.;
+#elif defined(PORTICO_SILVER)
+  const float craft = 14.;
+#else
+  uniform float craft;
+#endif
 `;
 
 export const vertex = `
@@ -21,7 +30,10 @@ export const vertex = `
   vBreak = max(0.,-uv.x-3.);
   vSalt = vec3(0.);
   vStock = vec4(0.);
-  #ifdef USE_INSTANCING
+  #ifdef USE_BATCHING
+    mat4 instanceMatrix = batchingMatrix;
+  #endif
+  #if defined(USE_INSTANCING) || defined(USE_BATCHING)
     stonePos = instanceMatrix * stonePos;
     vec3 size = vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),
       length(instanceMatrix[2].xyz));
@@ -106,7 +118,8 @@ export const fragment = `
   vec2 plane = vStone.zy*w.x + vStone.xz*w.y + vStone.xy*w.z;
   float dust = texture2D(weather, local*.029).r;
   float speck = texture2D(weather, plane*.256 + vSalt.xy).g;
-  float cover = skyBlock(vStone,f);
+  vec4 localSky = streetSky(vStone,f);
+  float cover = localSky.x;
   float edge = min(min(vMargin.x,vMargin.y),min(vMargin.z,vMargin.w));
   float roundEdge = .019 + .018 * speck;
   float lip = max(0.,1. - edge / roundEdge);
@@ -164,13 +177,15 @@ export const fragment = `
   diffuseColor.rgb *= 1. - (1.-w.y)*baseDirt*(.21 + .34*salt);
   diffuseColor.rgb *= 1. - (.7-dust)*.27*cover;
   float patina = 0.;
-  #if defined(METAL_CRAFT) || defined(PORTICO_SILVER)
+  #ifdef METAL_CRAFT
   if (surface.z>.5) {
     patina = smoothstep(.53,.97,flow*1.18 + bottom*.095 + dust*.61 + (1.-value)*.22);
     diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.054,.156,.122),patina*.68);
   }
   #endif
   vec3 orm = vec3(1.,.74,0.);
+  // 銀柱的 cavities 綁定柱廊光照，只供後段的環境反射使用。
+  #ifndef PORTICO_SILVER
   if(surface.y>.5) {
     orm = flatCut ? texture2D(cavities,cutTex).rgb : projectStone(cavities,p,w);
     #ifdef STREET_PAVING
@@ -178,6 +193,7 @@ export const fragment = `
     #endif
     diffuseColor.rgb *= mix(.36,1.02,orm.r*orm.r);
   }
+  #endif
   // 受踩踏的淺色石板與暗色接縫。
   float seam = 0.;
   float chips = 0.;
@@ -205,13 +221,17 @@ export const fragment = `
     #if defined(METAL_CRAFT) || defined(PORTICO_SILVER)
     if (substrate.y>0.) {
       float tarnish = smoothstep(.24,.66,2.12*coarse.g - fine.r*.55 + .29*patina);
+      #ifdef METAL_CRAFT
       float oxidized = smoothstep(.62,1.18,mottled+tarnish*.19+.11*salt);
+      #endif
       diffuseColor.rgb *= 1.+proximity*(pores*.164-.13*tarnish);
+      #ifdef METAL_CRAFT
       if (surface.z>.5) {
         float oxide = oxidized*proximity*.43;
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.042,.145,.111)*(.47+grain),oxide);
         patina = max(patina,oxide);
       }
+      #endif
     }
     #endif
   }
@@ -295,10 +315,16 @@ export const relief = `
     vec2 bz = w.z>.001 ? texture2D(normalMap,p.xy).rg*2.-1. : vec2(0.);
     bumpWorld = vec3(0.,bx.y,bx.x)*w.x + vec3(by.x,0.,by.y)*w.y + vec3(bz,0.)*w.z;
   }
+  // 紋理座標的導數仍跨越距離界線。只有微凹凸權重非零時才讀取石粒。
   vec2 gritUv = plane*1.37 + vSalt.xy;
-  vec2 micro = (substrate.z < -.5 ? texture2D(normalMap,gritUv).rg : texture2D(stoneGrain,gritUv).rg)*2.-1.;
-  vec3 detail = vec3(0.,micro.y,micro.x)*w.x + vec3(micro.x,0.,micro.y)*w.y
-    + vec3(micro,0.)*w.z;
+  vec2 grainX = dFdx(gritUv), grainY = dFdy(gritUv);
+  vec3 detail = vec3(0.);
+  if (closeUp > 0.) {
+    vec2 micro = (substrate.z < -.5 ? textureGrad(normalMap,gritUv,grainX,grainY).rg
+      : textureGrad(stoneGrain,gritUv,grainX,grainY).rg)*2.-1.;
+    detail = vec3(0.,micro.y,micro.x)*w.x + vec3(micro.x,0.,micro.y)*w.y
+      + vec3(micro,0.)*w.z;
+  }
   vec3 bevelN = addRelief(f,vStone,-roundEdge*.38*lip*lip - .004*seam + finishHeight,closeUp);
   float rough = substrate.x*(1.+chips*1.56);
   float raised = -.00046*pores - .0014*erosion - .0011*chips;
@@ -310,16 +336,30 @@ export const relief = `
   #endif
   normal = normalize(mat3(viewMatrix) * (bevelN + relief*flank));
   #ifdef STREET_PAVING
-  float polish = surface.x>0. ? .26*clamp(.67 + (dust-.13)*2. - cover*.37,0.,1.) : 0.;
+  float polish = surface.x>0. ? .204*clamp(.67 + (dust-.13)*2. - cover*.37,0.,1.) : 0.;
   #else
   float polish = 0.;
   #endif
   roughnessFactor = clamp(roughnessFactor + nearCraft*finishRoughness + (.98-value)*.133 - wetness*.14
     + (orm.g-.74)*.52 - polish + (salt-.54)*.18 - .14*lip + proximity*(.22*chips+.16*pores+.08*substrate.y*erosion),.11,.99);
+  #ifdef STREET_PAVING
+    // Unresolved stone faces redistribute the specular lobe. The
+    // vanished relief must not leave a flat white stripe facing the sun.
+    float spread = farPaving*(.37+.09*smoothstep(.05,.28,dust));
+    roughnessFactor = min(.98,sqrt(roughnessFactor*roughnessFactor+spread+.038*(1.-wetness)));
+  #endif
   metalnessFactor *= 1.-clamp(patina*.88+wear*.5,0.,.88);
 `;
 
 export const illumination = `
+  #ifdef STREET_PAVING
+    // A glancing highlight on dry, worn limestone retains the aggregate
+    // below it. Compress the hot core in linear RGB, keeping the sun hue.
+    vec3 glare = reflectedLight.directSpecular;
+    float peak = max(glare.r,max(glare.g,glare.b));
+    float grainLimit = (.41+.74*clamp(value,.0,1.))*(1.-wetness);
+    reflectedLight.directSpecular *= 1./(1.+grainLimit*max(.0,peak-.29));
+  #endif
   // 近岸波紋把日照反射上碼頭和橋墩，離水愈高，反光愈散。
   if (vStone.y < 4.5 && range < 66.) {
     vec2 q = vStone.xz + vStone.y*(f.xz*.51+vec2(.67,.41));
@@ -347,6 +387,7 @@ export const illumination = `
   ${transport}
   ${templeTransport}
   ${porticoReflection}
+  reflectedLight.indirectDiffuse += diffuseColor.rgb*localSky.yzw*(1.-inHall);
   float bounce = inHall*(skylight*.225*(1.-.92*nightLight) + altar*.046);
   reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(1.,.76,.46) * bounce;
   #ifndef HIPPODROME_SAND

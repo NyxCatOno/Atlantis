@@ -48,6 +48,7 @@ function makeBlock(trim) {
   geo.clearGroups();
   geo.setIndex(indices);
   geo.userData.chamfer = true;
+  geo.userData.trim = trim;
   return geo;
 }
 

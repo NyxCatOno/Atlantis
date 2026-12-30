@@ -210,6 +210,21 @@ test('Looking behind without translation changes selected branches and a short s
   assert.equal(visible()[0].instanceMatrix.array[14], 1);
 });
 
+test('Clipping clearance uses the nearest visible spray and resets outside the canopy', () => {
+  const { scene, update } = orchard([-.21, -3].map((z) => new THREE.Matrix4().makeTranslation(0, 0, z)));
+  const camera = new THREE.PerspectiveCamera(50, 1.6, .16, 1000);
+  const eye = camera.position;
+  update(eye, 100, camera);
+  const close = scene.userData.nearestSpray;
+  assert.ok(Math.abs(close - .21) < .001);
+  update(eye, 100, camera);
+  assert.equal(scene.userData.nearestSpray, close);
+  update(eye, 0, camera);
+  assert.equal(scene.userData.nearestSpray, Infinity);
+  update(eye.set(0, 160, 0), 100, camera);
+  assert.equal(scene.userData.nearestSpray, Infinity);
+});
+
 test('Minimum quality releases cached leaf geometry and can rebuild it without moving the eye', () => {
   const { update, visible } = orchard([new THREE.Matrix4()]);
   const eye = new THREE.Vector3();

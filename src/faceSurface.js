@@ -14,8 +14,15 @@ function formEdges(source, length) {
     const b = ids[i % 3 === 2 ? i - 2 : i + 1];
     if (surface.getX(a) !== 3 || surface.getX(b) !== 3) continue;
     if (position.getZ(a) < .023 || position.getZ(b) < .023) continue;
-    if (skinIndex.getX(a) !== 2 || skinIndex.getX(b) !== 2
-        || skinIndex.getY(a) !== skinIndex.getY(b)) continue;
+    if (skinIndex.getX(a) !== 2 || skinIndex.getX(b) !== 2) continue;
+    const leftBone = skinIndex.getY(a);
+    const rightBone = skinIndex.getY(b);
+    // 下頜交界兩端各受頭骨與另一根骨頭影響。中點同時保留頸部與下顎，
+    // 讓開口時的下巴輪廓也能細分。其餘跨骨骼的邊仍保留原狀。
+    if (leftBone !== rightBone) {
+      if (position.getY(a) > 1.562 || position.getY(b) > 1.562) continue;
+      if (!(leftBone === 14 && rightBone === 1) && !(leftBone === 1 && rightBone === 14)) continue;
+    }
     const prev = edges.get(b * stride + a);
     if (prev === undefined) {
       edges.set(a * stride + b, i);
@@ -103,7 +110,7 @@ export function refine(source, length) {
     }
     refined.setAttribute(name, attribute);
   }
-  const { position, normal } = refined.attributes;
+  const { position, normal, skinIndex, skinWeight } = refined.attributes;
   const edge = new THREE.Vector3();
   const left = new THREE.Vector3();
   const right = new THREE.Vector3();
@@ -112,6 +119,14 @@ export function refine(source, length) {
     const a = pairs[j];
     const b = pairs[j + 1];
     const q = first + j / 2;
+    const jointA = skinIndex.getY(a);
+    const jointB = skinIndex.getY(b);
+    if (jointA !== jointB) {
+      const jaw = Math.round(skinWeight.getY(jointA === 14 ? a : b) * 32767.5);
+      const neck = Math.round(skinWeight.getY(jointA === 1 ? a : b) * 32767.5);
+      skinIndex.setXYZ(q, 2, 14, 1);
+      skinWeight.setXYZ(q, (65535 - jaw - neck) / 65535, jaw / 65535, neck / 65535);
+    }
     left.fromBufferAttribute(normal, a);
     right.fromBufferAttribute(normal, b);
     edge.fromBufferAttribute(position, b).sub(point.fromBufferAttribute(position, a));
@@ -125,6 +140,65 @@ export function refine(source, length) {
   refined.setIndex(tessellate(source, length, halves, position.count));
   Object.assign(refined.userData, source.userData);
   return refined;
+}
+
+// 分割後沿表面法線鬆開下巴折角。只處理鄰面圍成完整一圈的頂點，
+// 避免拉開圖集接縫或影響唇緣。每個造型進入近拍快取時只計算一次。
+function softenJaw(geometry, length) {
+  const { position, normal, surface } = geometry.attributes;
+  const ids = geometry.index.array;
+  const ring = new Map();
+  for (let i = 0; i < length; i += 1) {
+    const a = ids[i];
+    const y = position.getY(a);
+    if (y < 1.495 || y > 1.558 || surface.getX(a) !== 3) continue;
+    const z = position.getZ(a);
+    if (z < .04) continue;
+    const x = position.getX(a);
+    const side = THREE.MathUtils.smoothstep(Math.abs(x), .023, .048);
+    const falloff = 1 - THREE.MathUtils.smoothstep(y, 1.532 + .012 * side, 1.544 + .014 * side);
+    if (!falloff) continue;
+    const b = ids[i % 3 === 2 ? i - 2 : i + 1];
+    const c = ids[i % 3 === 0 ? i + 2 : i - 1];
+    if (!ring.has(a)) {
+      const weight = falloff * THREE.MathUtils.smoothstep(z, .04, .067);
+      ring.set(a, { balance: 0, shift: 0, count: 0, weight });
+    }
+    const node = ring.get(a);
+    node.balance += b - c;
+    node.count += 1;
+    node.shift += (position.getX(b) - x) * normal.getX(a)
+      + (position.getY(b) - y) * normal.getY(a) + (position.getZ(b) - z) * normal.getZ(a);
+  }
+  ring.forEach(({ balance, shift, count, weight }, id) => {
+    if (balance || count < 4) return;
+    const amount = THREE.MathUtils.clamp(.74 * shift / count, -.00058, .00058) * weight;
+    position.setXYZ(id, position.getX(id) + amount * normal.getX(id),
+      position.getY(id) + amount * normal.getY(id), position.getZ(id) + amount * normal.getZ(id));
+  });
+}
+
+// 髮際的底層網格沿經度排列，額頭一側約每四毫米一點。近拍時只將
+// 最前幾排的高低突變沿髮根平滑。散髮、髮帶與後髻維持原來的輪廓。
+function softenRoots(geometry, source) {
+  const { position, surface, uv } = source.attributes;
+  const target = geometry.attributes.position;
+  const { smoothstep } = THREE.MathUtils;
+  for (let i = 2; i < position.count - 2; i += 1) {
+    if (surface.getX(i) !== 2) continue;
+    const row = uv.getY(i);
+    if (row <= 0 || row >= .16 || row !== uv.getY(i - 2) || row !== uv.getY(i + 2)) continue;
+    const z = position.getZ(i);
+    if (z < .008) continue;
+    const weight = smoothstep(z, .008, .054) * (1 - smoothstep(row, .068, .16));
+    for (let k = 0; k < 3; k += 1) {
+      const a = position.getComponent(i - 2, k) + position.getComponent(i + 2, k);
+      const b = position.getComponent(i - 1, k) + position.getComponent(i + 1, k);
+      const center = position.getComponent(i, k);
+      const offset = (a + 4 * b - 10 * center) / 16;
+      target.setComponent(i, k, center + weight * THREE.MathUtils.clamp(offset, -.0016, .0016));
+    }
+  }
 }
 
 // 極近景只保留最近使用的四套服飾與臉部網格，避免沿路把整座城市的模型複製一遍。
@@ -143,6 +217,8 @@ export default function closeFaces() {
       cache.delete(oldest);
     }
     const geometry = refine(source, length);
+    softenJaw(geometry, length + geometry.index.count - source.index.count);
+    softenRoots(geometry, source);
     cache.set(source, geometry);
     return geometry;
   };

@@ -3,7 +3,8 @@
 <p align="center">
   <strong><a href="https://atlantis.luckyfish.app/">Explore in 3D</a></strong> ·
   <a href="#controls">Controls</a> ·
-  <a href="#run-locally">Run locally</a>
+  <a href="#run-locally">Run locally</a> ·
+  <a href="#license">License</a>
 </p>
 
 [![The Temple of Poseidon, gardens and sailing ships on the innermost ring, seen from above](docs/images/royal-island.webp)](https://atlantis.luckyfish.app/?view=15&hour=15.6&hold=1)
@@ -279,3 +280,9 @@ npm run build
 ```
 
 </details>
+
+## License
+
+The original code, artwork, and documentation in Atlantis are available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and the other parties it defines. Redistributed copies and derivative works must retain that exclusion.
+
+Third-party software and assets retain their own licenses. See the [asset credits](public/credits.txt) and the [Basis Universal notices](public/basis/NOTICE.txt).

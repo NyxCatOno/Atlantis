@@ -6,20 +6,57 @@ const sides = [-1, 1];
 const bar = (x, y, z, w, h, d, tilt = 0) => new THREE.BoxGeometry(w, h, d)
   .rotateX(tilt).translate(x, y, z);
 
+// A worn arris is broader at one end. Give the clipped facet its own
+// normal so the sun catches a different edge on each course.
+function cornerStone(w, h, d, wear, taper) {
+  const cut = .001 + .007 * wear;
+  const ring = (y, size) => [
+    [-w, y, -d], [-w, y, 0], [-size, y, 0], [0, y, -size * taper], [0, y, -d],
+  ];
+  const low = ring(0, cut);
+  const high = ring(h, cut * (.34 + .51 * taper));
+  const points = [...high, ...low];
+  const uv = points.flatMap(([x, , z]) => [-x / w, -z / d]);
+  const index = [0, 1, 2, 0, 2, 3, 0, 3, 4, 5, 7, 6, 5, 8, 7, 5, 9, 8];
+  for (let i = 0; i < low.length; i += 1) {
+    const next = (i + 1) % low.length;
+    const base = points.length;
+    points.push(low[i], low[next], high[next], high[i]);
+    uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+    index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  const stone = new THREE.BufferGeometry();
+  stone.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3));
+  stone.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  stone.setIndex(index);
+  stone.computeVertexNormals();
+  return stone;
+}
+
 // Alternate long and short stones around each corner. The narrow gaps
 // reveal the backing wall. The projection stays inside the stone foot.
 function quoins(stories) {
   const blocks = [];
+  const random = seeded(stories * 8219);
   const courses = stories * 9;
   for (const side of sides) {
     for (const end of sides) {
+      const yaw = Math.atan2(side, end) - Math.PI / 4;
+      let bottom = 0;
       for (let i = 0; i < courses; i += 1) {
-        const long = .041 + .004 * Math.sin(i * 27 + side + end);
-        const short = .023 + .003 * Math.cos(i * 43 - side);
+        const long = .036 + .012 * random();
+        const short = .019 + .009 * random();
         const w = i % 2 ? long : short;
         const d = i % 2 ? short : long;
-        blocks.push(bar(side * (.504 - w / 2), (i + .5) / courses,
-          end * (.504 - d / 2), w, .964 / courses, d));
+        const top = i === courses - 1 ? 1 : (i + .86 + .28 * random()) / courses;
+        const height = top - bottom - (.026 + .033 * random()) / courses;
+        const wear = (i < 4 ? 1 : .51) * random();
+        const offset = .504 - wear * .002;
+        const block = wear > .26
+          ? cornerStone(w, height, d, wear, .61 + .72 * random())
+          : bar(-w / 2, height / 2, -d / 2, w, height, d);
+        blocks.push(block.rotateY(yaw).translate(side * offset, bottom, end * offset));
+        bottom = top;
       }
     }
   }
@@ -66,8 +103,9 @@ export default function houseEaves(b, front, site, w, d, h, stories, porch, wing
   const random = seeded(Math.imul(Math.round(site.x * 100), 49663) ^ Math.round(site.z * 100));
   const { openings } = front.userData;
   if (random() < .42 && openings.every(({ x, w }) => Math.abs(x) + w / 2 < .451)) {
-    b.add(random() < .76 ? 'ashlar' : 'red', corners[stories - 1],
-      0, .59, 0, 0, 0, 0, w, h - 1.02, d);
+    const turn = Math.floor(2 + 2 * Math.sin(site.x * .713 + site.z * 2.18)) % 4;
+    b.add(random() < .76 ? 'ashlar' : 'red', corners[stories - 1], 0, .59, 0,
+      turn * Math.PI / 2, 0, 0, turn % 2 ? d : w, h - 1.02, turn % 2 ? w : d);
   }
   if (stories < 2 || random() > .78) return;
   const side = random() < .5 ? 1 : 3;

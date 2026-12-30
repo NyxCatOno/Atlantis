@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seeded } from './builder.js';
-import { bark, blade, limb, rootFlare } from './botany.js';
+import { bark, blade, dormantSpur, limb, rootFlare } from './botany.js';
 import { canopy, leafLight, sprayMap } from './innerCanopy.js';
 import { frondPattern } from './frondPattern.js';
 
@@ -82,20 +82,27 @@ function form(olive, rng, broad = false) {
   function stem(points, radii, sides) {
     far.push(limb(points, radii, sides, 0.02));
     const thick = sides >= 7;
-    wood.push(limb(points, radii, thick ? sides * 3 : sides * 2, thick ? 0.17 : 0.13));
+    wood.push(limb(points, radii, thick ? sides * 3 - 2 : sides * 2, thick ? 0.17 : 0.13));
   }
 
   function spray(x, y, z, yaw, tilt, width, height, tone, tips) {
     const geo = new THREE.PlaneGeometry(width, height, 2, 2);
     const { position, uv } = geo.attributes;
-    // 近處影響剪影的枝束保留葉尖上揚與枝側彎垂。
+    const phase = yaw * 7.37 + y * 17.4;
+    // The two sides of a spray curl independently around the stalk.
+    // Scales spiral away from the cypress leader. An olive twig arches
+    // under the weight of its leaves before turning back toward the sky.
     for (let i = 0; i < position.count; i += 1) {
       const u = uv.getX(i) - 0.5;
       const v = uv.getY(i);
-      const twist = Math.sin(yaw * 7.37 + v * 3.64);
-      const flex = u * u * -.72 + (v - .32) ** 2 * .33;
-      position.setZ(i, width * (flex + u * twist * .44));
-      position.setX(i, width * (u + .082 * v * v * twist));
+      const twist = Math.sin(phase + v * 4.67);
+      const spread = Math.cos(phase * 2.03 + v * 7.28 + u * 2.82);
+      const dip = (.89 + .37 * spread) * u * u;
+      const arch = olive ? (v - .35) ** 2 * .44 : .091 * v * twist;
+      const tiltOut = u * twist * (olive ? .49 : .59);
+      const reach = 1 + .18 * spread - (olive ? .041 : .16) * v * v;
+      position.setZ(i, width * (arch - dip + tiltOut));
+      position.setX(i, width * (u * reach + .082 * v * v * twist));
     }
     geo.rotateZ((rng() - 0.5) * (olive ? 1.41 : 0.79));
     geo.rotateX(tilt);
@@ -159,6 +166,7 @@ function form(olive, rng, broad = false) {
       const scale = .84 + .19 * Math.cos(5.1 * a);
       const radii = [.031, .024, .016, .009, .002].map((r) => r * scale);
       stem([[0.023, 0.174 + offset, 0.004], flare, joint, elbow, [x, y, z]], radii, 4);
+      if (i % 2 === 0) wood.push(dormantSpur(joint, a + .91 + .61 * twist, radii[2], twist * .83));
       const tips = [new THREE.Vector3(x, y, z)];
       for (let p = -1; p <= 1; p += 2) {
         const lead = .73 + .104 * p * twist;
@@ -194,18 +202,20 @@ function form(olive, rng, broad = false) {
       const t = i / 76;
       // 兩種主枝姿態都有下垂、分叉和局部稀葉。用枝序取樣，不改植穴的亂數。
       const phi = i * 2.4 + Math.sin(i * 1.938) * .42;
-      const knots = Math.sin(phi * 3 + 14 * t) * .12 + Math.sin(19.7 * t + phi) * .16;
+      const knots = Math.sin(phi * 3 + 14 * t) * .16 + Math.sin(19.7 * t + phi) * .19;
+      const flush = Math.sin(27.1 * t + Math.sin(phi + 1.74 * t) * 1.87);
       const span = (1 - t ** (broad ? 1.82 : 3.14)) ** (broad ? .66 : .92);
       const r = span * (broad ? .99 : .83) * (.041 + rng() * .034) * (1 + knots);
-      const y = .17 + t * .803 + Math.sin(phi * 3.17) * .027;
+      const y = .17 + t * .803 + Math.sin(phi * 3.17) * .027 + .018 * flush * span;
       const w = (.096 + rng() * .055) * span * (1 + knots * .79) + .019;
       const h = (.12 + rng() * .082) * span * (1 - knots) + .076;
       const lift = .015 + rng() * .44;
       const yaw = phi + (rng() - .5) * .86;
       const lean = t * t * (broad ? .038 : -.017);
-      const side = Math.sin(t * 11.8) * t * .013;
+      const side = Math.sin(t * 11.8) * t * .019;
       spray(r * Math.sin(phi) + lean, y, r * Math.cos(phi) + side,
-        yaw, lift * (.32 + span * .39), w, h, .76 + .57 * t);
+        yaw, lift * (.32 + span * .39), w * (1 + .14 * flush),
+        h * (1 + .095 * flush), .76 + .57 * t + .113 * flush);
     }
   }
   const close = mergeGeometries(wood);

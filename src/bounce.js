@@ -21,8 +21,6 @@ vec3 viewPoint(vec2 at) {
 }
 void main() {
   vec3 p = viewPoint(vUv);
-  vec3 n = cross(dFdx(p),dFdy(p));
-  vec3 normal = n*inversesqrt(max(1e-21,dot(n,n)));
   float depth = length(p);
   float reach = mix(4.6,17.,smoothstep(19.,103.,depth));
   if (depth>166. || depth<.08) {
@@ -31,6 +29,26 @@ void main() {
   }
   vec2 lens = vec2(projectionInv[0][0],projectionInv[1][1]);
   vec2 stepUV = 1./vec2(textureSize(surfaceDepth,0));
+  // The derivative of the reduced image spans several pixels of the
+  // full depth buffer. Fit each tangent on the same side of a silhouette
+  // as the receiver, avoiding light streaks across a face or a column.
+  vec3 left = p-viewPoint(vUv-vec2(stepUV.x,0.));
+  vec3 right = viewPoint(vUv+vec2(stepUV.x,0.))-p;
+  vec3 down = p-viewPoint(vUv-vec2(0.,stepUV.y));
+  vec3 up = viewPoint(vUv+vec2(0.,stepUV.y))-p;
+  vec3 dx = abs(left.z) < abs(right.z) ? left : right;
+  vec3 dy = abs(down.z) < abs(up.z) ? down : up;
+  vec3 n = cross(dx,dy);
+  float pitch = max(.00001,-2.*p.z*stepUV.y*lens.y);
+  float discontinuity = max(abs(dx.z),abs(dy.z));
+  vec3 normal = n*inversesqrt(max(1e-24,dot(n,n)));
+  float confidence = 1.-smoothstep(.024+6.*pitch,.091+21.*pitch,discontinuity);
+  // 保留原始距離供雙邊濾波辨識前後景，權重為零時不用追蹤二十條光路。
+  float blend = (1.-smoothstep(91.,164.,depth))*(1.-smoothstep(67.,119.,height));
+  if (confidence <= 0. || blend <= 0.) {
+    gl_FragColor = vec4(0.,0.,0.,depth);
+    return;
+  }
   // Limit the projected radius in pixels, keeping the footprint round on
   // wide screens. Nearby corners need more samples than the far arcades.
   vec2 limit = .5 * min(.46*lens.y,reach/-p.z)/lens;
@@ -64,14 +82,14 @@ void main() {
     float mid = viewPoint((vUv+at)*.5).z;
     float intercept = mid - 2.*p.z*q.z/(p.z+q.z);
     weight *= 1.-smoothstep(.044,.17,intercept/(.42+len2*invLen));
+    if (weight <= 0.) continue;
     vec3 source = max(texture2D(image,at).rgb,vec3(0.));
     // Limit highlights with one scalar, keeping the hue of a hot oil lamp.
     float peak = max(source.r,max(source.g,source.b));
     light += (source/(1.+.28*peak))*weight*smoothstep(0.,.026,edge);
   }
-  float blend = (1.-smoothstep(91.,164.,depth))*(1.-smoothstep(67.,119.,height));
   vec3 pavement = streetReturn(p,normal,seed);
-  gl_FragColor = vec4((light/20.+pavement)*blend,depth);
+  gl_FragColor = vec4((light/20.+pavement)*blend*confidence,depth);
 }`;
 
 // The first gather stores *incoming* radiance and distance along the ray.
@@ -116,7 +134,7 @@ void main() {
     ivec2 cell = here + ivec2(round(dir*(1.6+t*(.21+.79*t)*radius/pitch)));
     if (any(lessThan(cell,ivec2(1))) || any(greaterThanEqual(cell,ivec2(size)-1))) continue;
     vec4 incoming = texelFetch(firstLight,cell,0);
-    if (abs(incoming.a-first.a) > radius) continue;
+    if (abs(incoming.a-first.a) > radius || all(equal(incoming.rgb,vec3(0.)))) continue;
     vec2 uv = (vec2(cell)+.5)/size;
     vec3 q = pointOnRay(uv,incoming.a);
     vec3 v = q-p;
@@ -134,6 +152,7 @@ void main() {
     float blocker = texelFetch(firstLight,mid,0).a;
     float gap = length(mix(p,q,p.z/(p.z+q.z)))-blocker;
     float clear = 1.-smoothstep(.02+pitch,.05+pitch*2.+.09*d,gap);
+    if (clear <= 0.) continue;
     vec3 color = max(texture2D(image,uv).rgb,vec3(0.));
     float peak = max(color.r,max(color.g,color.b));
     vec3 pigment = sqrt(color/max(.13,peak))*(.43+.41*smoothstep(.0,.38,peak));

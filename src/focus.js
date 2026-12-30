@@ -1,6 +1,20 @@
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
+// 同一視點的中央與雙眼測距對整幅畫面都一樣。全螢幕三角形
+// 各頂點重讀本幀深度，flat 直接傳遞，避免全畫面重複取樣與插值誤差。
+const measurement = `
+  varying vec2 vUv;
+  flat varying vec3 vLens;
+  uniform sampler2D surfaceDepth;
+  uniform mat4 projectionInv;
+  float opticalPower(vec2 uv) {
+    float z = textureLod(surfaceDepth,uv,0.).r;
+    vec4 view = projectionInv*vec4(0.,0.,z*2.-1.,1.);
+    return -view.w/view.z;
+  }
+`;
+
 // 近看時優先對焦近眼或畫面中央，按照屈光度差計算散焦圓，避免遠景跨越前景輪廓。
 export default function inspection(camera, source) {
   const pass = new ShaderPass({
@@ -15,30 +29,14 @@ export default function inspection(camera, source) {
       iris: { value: new THREE.Vector3(0, 0, 15) },
     },
     vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = vec4(position.xy,0.,1.);
-      }
-    `,
-    fragmentShader: `
-      varying vec2 vUv;
-      uniform sampler2D tDiffuse;
-      uniform sampler2D surfaceDepth;
-      uniform mat4 projectionInv;
+      ${measurement}
       uniform vec4 eyeFocus;
       uniform float aperture;
       uniform float photographic;
-      uniform float aspect;
-      uniform vec3 iris;
-      float opticalPower(vec2 uv) {
-        float z = texture2D(surfaceDepth,uv).r;
-        vec4 view = projectionInv*vec4(0.,0.,z*2.-1.,1.);
-        return -view.w/view.z;
-      }
       void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy,0.,1.);
         float focus = opticalPower(vec2(.5));
-        float pixel = opticalPower(vUv);
         // 特寫才打開光圈。取中央三點的中位焦距，避免一片薄葉搶走焦點。
         float lens = aperture;
         if (photographic > .5) {
@@ -54,7 +52,26 @@ export default function inspection(camera, source) {
           tracking = eyeFocus.w*(1.-smoothstep(.027,.070,abs(surface-eyeFocus.z)));
           focus = mix(focus,1./eyeFocus.z,tracking);
         }
-        float radius = min(.0065+.002*tracking,abs(pixel-focus)*(.012+.004*tracking))*lens;
+        vLens = vec3(focus,lens,tracking);
+      }
+    `,
+    fragmentShader: `
+      ${measurement}
+      uniform sampler2D tDiffuse;
+      uniform float aspect;
+      uniform vec3 iris;
+      void main() {
+        float focus = vLens.x;
+        float lens = vLens.y;
+        float tracking = vLens.z;
+        float pixel = opticalPower(vUv);
+        // A narrower vertical angle magnifies the defocus disc. Keep the
+        // eyes inside a small in-focus band, even with an oblique face.
+        float tele = tracking*(1.-smoothstep(.105,.31,projectionInv[1][1]));
+        float delta = pixel-focus;
+        float defocus = max(0.,abs(delta)-tracking*.014);
+        float radius = min(.0065+.002*tracking+.003*tele,
+          defocus*(.012+.004*tracking+.0085*tele))*lens;
         vec3 color = texture2D(tDiffuse,vUv).rgb;
         float count = 1.;
         if(radius>.00035) {
@@ -67,9 +84,9 @@ export default function inspection(camera, source) {
           vec2 ray = vec2(cos(angle),sin(angle));
           float offset = fract((pattern.z+pattern.y)*pattern.x + iris.y);
           float steps = iris.z;
-          vec2 edge = vUv-.5;
+          vec2 edge = (vUv-.5)*vec2(aspect,1.);
           vec2 axis = edge/max(.001,length(edge));
-          float squeeze = smoothstep(.19,.73,length(edge))*.178;
+          float squeeze = smoothstep(.24,1.,length(edge))*.178;
           float centre = mix(.086,.93,1.-smoothstep(.00035,.0016,radius));
           color *= centre;
           count = centre;
@@ -77,11 +94,21 @@ export default function inspection(camera, source) {
             if (float(i)>=steps) break;
             ray = mat2(-.737369,-.67549,.67549,-.737369)*ray;
             vec2 lensPoint = ray * sqrt((float(i)+offset)/steps);
-            // 畫面邊緣斜看鏡筒，徑向略窄。只累加同一深度或遮擋物後方的色光。
+            // A nearer, sharp strand occludes a blurred wall. A nearer
+            // blurred cheek must not borrow the wall on its other side,
+            // either. Compare dioptres to avoid a fixed world-space edge.
             lensPoint -= squeeze * dot(lensPoint,axis) * axis;
             vec2 uv = vUv + lensPoint*radius*vec2(1./aspect,1.);
             float other = opticalPower(uv);
-            float weight = 1.-smoothstep(.02,.1,other-pixel);
+            float separation = other-pixel;
+            float weight = 1.-smoothstep(.02,.10,separation);
+            float inFront = smoothstep(-.02,.034,delta);
+            float crossing = smoothstep(.065,.23,-separation);
+            weight *= 1.-inFront*crossing;
+            // A sharply focused iris or leaf inside a more distant
+            // sample's blur disc contributes only within its own radius.
+            float coverage = abs(other-focus)/max(.0001,abs(delta));
+            weight *= smoothstep(-.14,.07,coverage-length(lensPoint));
             color += weight*texture2D(tDiffuse,uv).rgb;
             count += weight;
           }

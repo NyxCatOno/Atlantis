@@ -4,6 +4,7 @@ import * as THREE from 'three';
 export const gem = new THREE.MeshStandardMaterial({
   name: '海豚眼鑲石', metalness: .18, roughness: .129, envMapIntensity: 1.77,
 });
+gem.userData.fixedInlay = true;
 gem.onBeforeCompile = (shader) => {
   const vary = 'varying vec2 vInlay; varying vec3 vCornea;\n';
   shader.vertexShader = 'attribute vec2 inlay;\n' + vary + shader.vertexShader

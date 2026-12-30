@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 import * as THREE from 'three';
 import { seeded } from '../src/builder.js';
-import { bark, limb } from '../src/botany.js';
+import { bark, dormantSpur, limb } from '../src/botany.js';
 import groves from '../src/groves.js';
 import createTrees from '../src/trees.js';
 
@@ -142,6 +142,33 @@ test('Garden trees keep curved distant clusters and separate side shoots inside 
   }
 });
 
+test('側看時主枝兩側的葉簇仍保留深度，六種樹形沿用原網格額度', () => {
+  const budgets = { grove: [1894, 154], olive: [2732, 178], cypress: [664, 132] };
+  for (const [species, [near, far]] of Object.entries(budgets)) {
+    for (const tree of variants.get(species)) {
+      const { position, leafFan } = tree.attributes;
+      assert.ok(tree.index.count / 3 <= near);
+      assert.ok(tree.userData.distant.index.count / 3 <= far);
+      const depth = [];
+      for (let start = 0; leafFan.getX(start) > 0; start += 9) {
+        // Measure only the depth perpendicular to this fork's local axes.
+        // Rotating a flat sheet cannot make it pass the test.
+        const point = (i) => new THREE.Vector3().fromBufferAttribute(position, start + i);
+        const width = point(5).sub(point(3));
+        const stalk = point(1).sub(point(7));
+        const axis = new THREE.Vector3().crossVectors(width, stalk).normalize();
+        const sides = Array.from({ length: 9 }, (_, i) => point(i).dot(axis));
+        const extent = Math.max(...sides) - Math.min(...sides);
+        depth.push(extent / Math.sqrt(width.length() * stalk.length()));
+      }
+      depth.sort((a, b) => a - b);
+      assert.ok(depth[0] > .25);
+      assert.ok(depth[Math.floor(depth.length / 2)] > .5);
+      assert.ok(depth.at(-1) < 1.5);
+    }
+  }
+});
+
 test('彎曲枝幹的樹皮接縫共用位置、法線及等價的環繞座標', () => {
   const geo = limb([[0, 0, 0], [0.16, 0.42, 0.17], [0.72, 0.61, 0.18]],
     [0.125, 0.069, 0.032], 9);
@@ -156,5 +183,51 @@ test('彎曲枝幹的樹皮接縫共用位置、法線及等價的環繞座標',
     });
     assert.equal(uv.getY(j), uv.getY(j + 9));
     assert.ok(Number.isInteger(uv.getX(j + 9) - uv.getX(j)));
+  }
+});
+
+test('Rounding a short fork keeps its socket in the wood and bends the grain with it', () => {
+  const anchors = [[0, 0, 0], [.016, .023, .004], [.125, .24, -.07], [.12, .43, .036]];
+  const radii = [.026, .023, .015, .005];
+  const sides = 8;
+  const tree = limb(anchors, radii, sides, .12);
+  const { position, uv } = tree.attributes;
+  const steps = (anchors.length - 1) * 2;
+  assert.equal(tree.index.count, 6 * steps * sides);
+  const twists = new Set();
+  anchors.forEach((anchor, j) => {
+    const first = (steps - j * 2) * (sides + 1);
+    const axis = new THREE.Vector3();
+    for (let i = 0; i < sides; i += 1) {
+      axis.add(new THREE.Vector3().fromBufferAttribute(position, first + i));
+    }
+    axis.divideScalar(sides);
+    assert.ok(axis.distanceTo(new THREE.Vector3(...anchor)) < radii[j] * .65);
+    twists.add(uv.getX(first));
+    assert.equal(uv.getX(first + sides) - uv.getX(first), 1);
+  });
+  assert.equal(twists.size, anchors.length);
+});
+
+test('Scaffold joints retain their sockets after redistributing the bark rings', () => {
+  const nodes = [[0, .18, 0], [.056, .23, .012], [.104, .36, -.03],
+    [.171, .57, .015], [.24, .66, .024]];
+  const radii = [.031, .024, .016, .009, .002];
+  const branch = limb(nodes, radii, 8, .13);
+  const { position } = branch.attributes;
+  const { radialSegments, heightSegments } = branch.parameters;
+  assert.equal(heightSegments, 10);
+  assert.ok(branch.index.count / 3 <= 140);
+  const center = new THREE.Vector3();
+  const point = new THREE.Vector3();
+  for (const [joint, row] of [[1, 8], [2, 5], [3, 2]]) {
+    const spur = dormantSpur(nodes[joint], .7, radii[joint], -.61);
+    assert.equal(spur.index.count, 48);
+    center.set(0, 0, 0);
+    for (let k = 0; k < radialSegments; k += 1) {
+      center.add(point.fromBufferAttribute(position, row * (radialSegments + 1) + k));
+    }
+    center.divideScalar(radialSegments);
+    assert.ok(center.distanceTo(point.fromArray(nodes[joint])) < radii[joint] * .67);
   }
 });

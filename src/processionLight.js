@@ -16,7 +16,7 @@ export default function processionLight(lamps) {
   const shader = `
     uniform vec4 torchReach[35], torchPos[${sources.length}];
     vec3 fireCast(vec3 p, vec3 delta, vec3 face, vec3 reflection, float rough, float metal,
-                  vec3 color, float power) {
+                  vec3 color, float power, int first) {
       float d2 = dot(delta,delta);
       if(d2>=324.) return vec3(0.);
       vec3 L = delta*inversesqrt(d2+.03);
@@ -27,7 +27,7 @@ export default function processionLight(lamps) {
       // 銅盞遮擋垂直往下的光線。鄰牆、地面再回彈一點偏紅的漫反射。
       energy *= 1.-.84*smoothstep(.47,.98,L.y);
       energy /= 1. + .126*energy;
-      float access = flameReach(p+delta,p,face,1.);
+      float access = flameReachFrom(p+delta,p,face,1.,first);
       // 石板將部分光反射到背光面，尤其是背向火盆的衣褶與臉頰。
       float bounce = (.077+.046*max(0.,-face.y))*(.38+.62*access);
       vec3 direct = color*(bounce+.89*incidence*access)
@@ -42,9 +42,9 @@ export default function processionLight(lamps) {
       for (int k=int(band.x); k<int(band.y); ++k) {
         vec4 flame = torchPos[k];
         vec3 delta = flame.xyz-p;
-        sum += fireCast(p,delta,face,reflection,rough,metal,color,flame.w);
+        sum += fireCast(p,delta,face,reflection,rough,metal,color,flame.w,0);
         delta.x -= 2.*flame.x;
-        sum += fireCast(p,delta,face,reflection,rough,metal,color,flame.w*.974);
+        sum += fireCast(p,delta,face,reflection,rough,metal,color,flame.w*.974,0);
       }
       return sum;
     }

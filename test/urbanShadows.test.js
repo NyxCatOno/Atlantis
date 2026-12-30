@@ -1,6 +1,47 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { groundPlan } from '../src/outskirts.js';
+import fieldPaths from '../src/fieldPaths.js';
+
+test('樹影從樹心向冠緣降低，格點之間的柏樹仍遮蔽地面', () => {
+  const { height, tex } = groundPlan();
+  const { data, width } = tex.image;
+  const at = (i, j) => data[((width / 2 + j) * width + width / 2 + i) * 4 + 3];
+  height(0, 0, 2.6, 2.6, 0, 13, true);
+  assert.ok(at(0, 0) > 0 && at(0, 0) < 65);
+  assert.equal(at(0, 0), at(-1, -1));
+  assert.equal(at(1, 0), 0);
+  height(0, 0, 22, 22, 0, 21, true);
+  assert.ok(at(0, 0) > at(1, 0) && at(1, 0) > at(1, 1));
+  const peak = at(0, 0);
+  height(0, 0, 18, 18, 0, 4);
+  assert.equal(at(0, 0), peak);
+  tex.dispose();
+});
+
+test('跨格土徑只穿過空地，避開庭樹與房基，並保留耕地、遮蔽和高度通道', () => {
+  const width = 64;
+  const cells = new Uint8Array(width * width * 4);
+  for (let k = 0; k < cells.length; k += 4) cells.set([255, 92, 255, 0], k);
+  for (let row = 0; row < width; row += 1) {
+    cells.set([155, 231, 215, 0], (row * width + 18) * 4);
+    cells.set([255, 83, 255, 44], (row * width + 22) * 4);
+  }
+  const plain = cells.slice();
+  fieldPaths(cells, width, [14, 26, 29, 26, 54, 42]);
+  const trail = [];
+  for (let i = 0; i < cells.length; i += 1) {
+    if (cells[i] === plain[i]) continue;
+    const x = (i / 4) % width;
+    assert.equal(i % 4, 0);
+    assert.ok(x >= 14 && x <= 29 && x !== 18 && x !== 22);
+    trail.push(x);
+  }
+  assert.ok(trail.includes(17) && trail.includes(25));
+  const replay = cells.slice();
+  fieldPaths(cells, width, [14, 26, 29, 26, 54, 42]);
+  assert.deepEqual(cells, replay);
+});
 
 test('街屋接觸陰影與高度圖以同一個像素中心落地，且在世界原點兩側對稱', () => {
   const { height, mark, tex } = groundPlan();

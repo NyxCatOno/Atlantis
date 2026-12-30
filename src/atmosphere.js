@@ -79,27 +79,50 @@ export const grade = `
   rgb = mix(vec3(luma),rgb,.953 + high*.011 - .15*top - .094*shade);
   rgb += (daylight*.018+.006)*shade*vec3(.84,1.,1.26);
   rgb = (rgb-.5)*(1.044+.005*high)+.5;
-  float depth = texture2D(viewDepth,vUv).r;
-  float movingWater = 0.;
-  vec2 oldUv = vec2(-1.);
-  if (depth < .99999995) {
-    vec4 vp = inverseProjection*vec4(vUv*2.-1.,depth*2.-1.,1.);
-    vec3 ground = (eyeToWorld*vec4(vp.xyz/vp.w,1.)).xyz;
-    vec2 prior;
-    if (reuseFrame && ground.y > 1.2 && oldSurface(vp.xyz/vp.w,vUv,prior)) {
-      // 先保存對應座標，等本幀色調與顆粒處理完成再做變異裁切。
-      oldUv = prior;
-    }
-    float basin = abs(mod(ground.y-12.65+4.5,9.)-4.5);
-    movingWater = max(1.-smoothstep(.35,.72,abs(ground.y)),
-      (1.-smoothstep(.04,.102,basin))*smoothstep(.022,.08,rgb.b-rgb.r));
-  }
+  float blueBias = rgb.b-rgb.r;
   vec2 fromCenter = vUv - .5;
   rgb *= 1.013 - (.31-high*.11) * dot(fromCenter,fromCenter);
   rgb += (1.-smoothstep(.02,.69,luma))*vec3(.008,.021,.035);
   float grain = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
   rgb += (grain-.5)*.011*(1.-high);
-  vec3 old = texture2D(history, vUv).rgb;
+  // 快門子曝光只做等權累積。換鏡或第一幀既無可用重投影，也沒有歷史權重。
+  if (shutter == 1.) {
+    gl_FragColor = vec4(mix(rgb,texture2D(history,vUv).rgb,retention),1.);
+    return;
+  }
+  if (retention == 0. && !reuseFrame) {
+    gl_FragColor = vec4(rgb,1.);
+    return;
+  }
+  float depth = texture2D(viewDepth,vUv).r;
+  float movingWater = 0.;
+  vec2 oldUv = vec2(-1.);
+  bool distant = false;
+  if (depth < .99999995) {
+    vec4 vp = inverseProjection*vec4(vUv*2.-1.,depth*2.-1.,1.);
+    vec3 ground = (eyeToWorld*vec4(vp.xyz/vp.w,1.)).xyz;
+    vec2 prior;
+    distant = -vp.z/vp.w > 152.;
+    if (reuseFrame && ground.y > 1.2 && historyPoint(vp.xyz/vp.w,vUv,prior,distant)) {
+      // 先保存對應座標，水面仍採用當前畫面的移動容限。
+      oldUv = prior;
+    }
+    float basin = abs(mod(ground.y-12.65+4.5,9.)-4.5);
+    movingWater = max(1.-smoothstep(.35,.72,abs(ground.y)),
+      (1.-smoothstep(.04,.102,basin))*smoothstep(.022,.08,blueBias));
+  }
+  // 移動時若已找到前一幀的同一個點，只讀重投影位置的歷史。
+  if (oldUv.x > 0. && movingWater < .01) {
+    vec3 resolved = distant ? distantAverage(rgb,detail,vUv,oldUv)
+      : movingAverage(tDiffuse,rgb,center,vUv,oldUv);
+    gl_FragColor = vec4(resolved,1.);
+    return;
+  }
+  if (retention == 0.) {
+    gl_FragColor = vec4(rgb,1.);
+    return;
+  }
+  vec3 old = textureLod(history,vUv,0.).rgb;
   // 固定鏡位下也會有行人、車船經過。限制歷史顏色以免移動輪廓殘留。
   vec3 margin = .037 + (.18+.26*high)*abs(neighborhood-center);
   vec3 memory = clamp(old, rgb - margin, rgb + margin);
@@ -107,8 +130,5 @@ export const grade = `
   float stable = high*(1.-shutter);
   vec3 temporal = mix(rgb,memory,
     retention*(1.-max(movingWater*(.86-.46*stable),change*(1.-.67*stable))));
-  if (oldUv.x > 0. && movingWater < .01) {
-    temporal = movingAverage(tDiffuse,rgb,center,vUv,oldUv);
-  }
-  gl_FragColor = vec4(mix(temporal,mix(rgb,old,retention),shutter),1.);
+  gl_FragColor = vec4(temporal,1.);
 `;

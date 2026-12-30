@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // still grows from the same side of the tree when the viewer flies past.
 export default function outerSprays(sprays, kind, stem, girth) {
   const upright = kind >= 5;
-  const span = upright ? .225 : .386;
+  const span = upright ? .195 : .386;
   const points = [];
   const normals = [];
   const light = [];
@@ -29,16 +29,17 @@ export default function outerSprays(sprays, kind, stem, girth) {
 
   function lobe(centre, radius, turn, tilt, shade, id) {
     const out = new THREE.Vector3(Math.cos(turn), tilt, Math.sin(turn)).normalize();
-    const right = up.clone().cross(out).normalize().applyAxisAngle(out, id * 2.71);
+    const roll = upright ? .84 * Math.sin(id * 2.71) : id * 2.71;
+    const right = up.clone().cross(out).normalize().applyAxisAngle(out, roll);
     const lift = out.clone().cross(right);
-    const tile = (kind + id) % 4;
+    const tile = upright ? 3 : (kind + id) % 3;
     const first = points.length / 3;
     // Tilt and bow each branch independently. Neighbours can still
     // occlude its sides when the view crosses the top of the tree.
     for (let j = 0; j < 5; j += 1) {
       const u = j === 4 ? .5 : j % 2;
       const v = j === 4 ? .5 : Math.floor(j / 2);
-      const edge = right.clone().multiplyScalar(2.18 * (u - .5))
+      const edge = right.clone().multiplyScalar((upright ? 2.72 : 2.18) * (u - .5))
         .addScaledVector(lift, 2.04 * (v - .5));
       const n = out.clone().addScaledVector(edge, .79).normalize();
       const bulge = j === 4 ? .43 : -.32 + .19 * Math.sin(2.61 * j + id);
@@ -80,8 +81,11 @@ export default function outerSprays(sprays, kind, stem, girth) {
   }
   // The innermost forks fill the spaces behind the open outer branch tips.
   for (let i = 0; i < 3; i += 1) {
-    const centre = new THREE.Vector3(stem.x, .43 + i * .149, stem.z);
-    lobe(centre, upright ? .62 - .118 * i : .61, kind + 2.4 * i, .71 * i, .66 + .18 * i, i);
+    const turn = kind * 2.31 + .28 + Math.PI * i;
+    const offset = upright ? 0 : .091 * i;
+    const centre = new THREE.Vector3(stem.x + Math.cos(turn) * offset,
+      .43 + i * (upright ? .149 : .112), stem.z + Math.sin(turn) * offset);
+    lobe(centre, upright ? .62 - .118 * i : .54 - i * .05, kind + 2.4 * i, .71 * i, .66 + .18 * i, i);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));

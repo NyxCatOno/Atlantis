@@ -94,8 +94,8 @@ vec4 incomingLight(vec3 p, vec3 n) {
 `;
 
 export const transport = `
-  vec4 field = incomingLight(vStone,f);
   float density = (1.-smoothstep(1680.,1745.,length(vStone.xz)))*(1.-smoothstep(70.,84.,vStone.y));
+  vec4 field = density > 0. ? incomingLight(vStone,f) : vec4(0.);
   // A wall sees the lit pavement below, while horizontal surfaces receive
   // more of their illumination from the sky. Avoid counting the old fill twice.
   float bounceWeight = 1. - max(f.y,0.)*.71;

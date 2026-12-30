@@ -86,7 +86,7 @@ function enclose(plot, stone, trees, mark, height, seed) {
   trees.push(tx, streetHeight(tx, tz) - .59, tz, tall, x + z, r, r,
     slim ? 0x435639 : 0x829059, .87 + .21 * seed);
   mark(tx, tz, r, true);
-  height(tx, tz, r * 1.5, r * 1.5, 0, tall * .72);
+  height(tx, tz, r * 1.5, r * 1.5, 0, tall * .72, true);
 }
 
 export function precincts(houses, roofs, stone, trees, layout) {

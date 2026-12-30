@@ -6,6 +6,16 @@ const { sin, cos, PI } = Math;
 export const daySeconds = 300;
 export const wrapHour = (hour) => ((hour % 24) + 24) % 24;
 
+// Approximate the extra path through a finite atmosphere relative to
+// local noon. A low sun loses more blue than red. Return relative energy
+// separately so that the disc and the directional lamp share one tint.
+export function solarBeam(y, tint) {
+  const elevation = Math.max(0, y);
+  const length = Math.max(0, 1 / Math.hypot(elevation, .047) - 1 / Math.hypot(.719, .047));
+  tint.setRGB(1, .928 * Math.exp(-.138 * length), .827 * Math.exp(-.315 * length));
+  return smoothstep(y, -.027, .11) * Math.exp(-.049 * length);
+}
+
 export function skyTime(hour, state = { sun: new Vector3(), moon: new Vector3() }) {
   state.hour = wrapHour(hour);
   const angle = (state.hour - 6) * PI / 12;

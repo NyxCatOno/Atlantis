@@ -177,7 +177,7 @@ export function waterMirror(water, shore, mobile, sea) {
     if (!camera.userData.quality?.performance) shore.update(camera.position);
     const { quality, population, settingsRevision } = camera.userData;
     if (mirrorSize(uniforms, quality, mobile)) lastTime = NaN;
-    if (!uniforms.mirrorsEnabled.value || camera.position.y >= 260) {
+    if (sea.occluded || !uniforms.mirrorsEnabled.value || camera.position.y >= 260) {
       uniforms.eye.value.copy(camera.position);
       lastTime = NaN;
       return;
@@ -202,7 +202,9 @@ export function waterMirror(water, shore, mobile, sea) {
       && pose.equals(camera.matrixWorld)
       && light.distanceToSquared(sun) <= (advancing ? .0018 ** 2 : 0)) return;
     lastTime = NaN;
-    root.userData.withSilhouettes(() => renderMirror(renderer, root, camera), 'sea');
+    const draw = () => renderMirror(renderer, root, camera);
+    const { hiZ } = root.userData;
+    root.userData.withSilhouettes(hiZ?.reflectedDraw ? () => hiZ.reflectedDraw(draw) : draw, 'sea');
     lastTime = time;
     lastOffset = passage?.offset;
     lastVessel = passage?.aboard;

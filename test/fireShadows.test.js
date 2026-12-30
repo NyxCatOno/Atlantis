@@ -117,3 +117,36 @@ test('合併紋理時保留王島及環城所有原始日光、斜陽與遮蔽�
     }
   }
 });
+
+test('火影保留中心在近燈範圍外的大物件，重排角色時逐面沿用當幀順序', () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.copy(lampCenter(lamp));
+  const actors = [23, 4, 24].map((distance) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry());
+    mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 3);
+    mesh.position.copy(camera.position);
+    mesh.position.x += distance;
+    mesh.updateMatrixWorld();
+    return mesh;
+  });
+  scene.userData.movingCasters = actors;
+  const calls = [];
+  const renderer = {
+    autoClear: true, shadowMap: { needsUpdate: true },
+    getRenderTarget: () => null,
+    setRenderTarget() {},
+    clearDepth() {},
+    render(layer) {
+      if (layer.children.length) calls.push(layer.children.map((mesh) => mesh.id));
+    },
+  };
+  const { update } = fireShadows(renderer, scene, [], [lamp], false);
+  const [large, close] = actors;
+  update(camera, { night: 1 }, .1);
+  assert.deepEqual(calls[0], [large.id, close.id]);
+  actors.reverse();
+  calls.length = 0;
+  update(camera, { night: 1 }, .2);
+  assert.deepEqual(calls[0], [close.id, large.id]);
+});
